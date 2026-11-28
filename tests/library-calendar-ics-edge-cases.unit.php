@@ -32,8 +32,8 @@ $eq = static function (mixed $actual, mixed $expected, string $label) use (&$pas
     echo "FAIL {$label}\n       expected " . json_encode($expected) . "\n       actual   " . json_encode($actual) . "\n";
 };
 
-/** The events of a calendar holding these VEVENT bodies, as [start, end, yearly] triples. */
-$parse = static function (string ...$events): array {
+/** The events of a calendar holding these VEVENT bodies, as [start, end, yearly] triples, read in $timezone. */
+$parseIn = static function (string $timezone, string ...$events): array {
     $ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n";
     foreach ($events as $body) {
         $ics .= "BEGIN:VEVENT\r\n" . str_replace("\n", "\r\n", trim($body)) . "\r\nEND:VEVENT\r\n";
@@ -41,9 +41,11 @@ $parse = static function (string ...$events): array {
     $ics .= "END:VCALENDAR\r\n";
     return array_map(
         static fn (array $e): array => [$e['start'], $e['end'], $e['yearly']],
-        LibraryCalendar::parseIcs($ics, 1000, 'Europe/Rome')
+        LibraryCalendar::parseIcs($ics, 1000, $timezone)
     );
 };
+/** The same, read in Europe/Rome. */
+$parse = static fn (string ...$events): array => $parseIn('Europe/Rome', ...$events);
 
 // ── A. DURATION ────────────────────────────────────────────────────────────
 $eq($parse("DTSTART;VALUE=DATE:20261224\nDURATION:P14D\nSUMMARY:Christmas"), [['2026-12-24', '2027-01-06', false]],
@@ -78,6 +80,18 @@ $eq($parse("DTSTART:20260328T223000Z\nDURATION:P1D"), [['2026-03-28', '2026-03-3
 // Rome: still the 8th. A day on Rome's clock would reach 00:30 on the 9th.
 $eq($parse("DTSTART;TZID=America/New_York:20260307T183000\nDURATION:P1D"), [['2026-03-08', '2026-03-08', false]],
     'A8c a TZID DTSTART adds its days on its own clock (New York changes on 8 March)');
+// A DATE has no time and no zone: its days are counted on the calendar. In
+// Africa/Cairo the clocks went forward at midnight on 24 April 2009, so that
+// day has no 00:00: an end worked out as a local time lands on 01:00, which
+// no longer reads as "midnight, the day before is the last one".
+$eq($parseIn('Africa/Cairo', "DTSTART;VALUE=DATE:20090423\nDURATION:P1D"), [['2009-04-23', '2009-04-23', false]],
+    'A8d an all-day P1D is one day also when the next midnight does not exist (Cairo, 24 April 2009)');
+$eq($parseIn('Africa/Cairo', "DTSTART;VALUE=DATE:20090423\nDURATION:P2D"), [['2009-04-23', '2009-04-24', false]],
+    'A8e and P2D is two');
+$eq($parseIn('Africa/Cairo', "DTSTART;VALUE=DATE:20090424\nDURATION:P1D"), [['2009-04-24', '2009-04-24', false]],
+    'A8f an all-day P1D that starts on the day with no midnight is that day');
+$eq($parseIn('Africa/Cairo', "DTSTART;VALUE=DATE:20090423\nDURATION:P1D\nRRULE:FREQ=YEARLY"), [['2009-04-23', '2009-04-23', true]],
+    'A8g the same for a yearly all-day event');
 $eq($parse("DTSTART;VALUE=DATE:20261224\nDTEND;VALUE=DATE:20261226\nDURATION:P14D"), [['2026-12-24', '2026-12-25', false]],
     'A9 a DTEND, when present, is what counts');
 foreach (['-P3D', 'P', '14D', 'PT', 'P1Y', 'garbage'] as $i => $invalid) {

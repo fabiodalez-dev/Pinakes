@@ -1859,7 +1859,11 @@ final class LibraryCalendar
      *
      * The duration runs in DTSTART's own zone (RFC 5545 §3.3.6: a day is a
      * day on that clock), so a UTC DTSTART adds its days in UTC; the end is
-     * then converted to $timezone, where the midnight rule applies.
+     * then converted to $timezone, where the midnight rule applies. A DATE
+     * has no time and no zone: its days are counted on the calendar (in UTC,
+     * where every day has a midnight), not as local times. In a zone whose
+     * clocks go forward at midnight (Africa/Cairo) the day after has no
+     * 00:00, and an end worked out there would close a day too many.
      *
      * @param string $source DTSTART as written: date, or date and time
      * @param string $zone   the zone $source is in (icsDateTime()'s 'zone')
@@ -1871,6 +1875,10 @@ final class LibraryCalendar
         }
         $days = (int) ($m[1] ?? 0) * 7 + (int) ($m[2] ?? 0);
         $seconds = (int) ($m[3] ?? 0) * 3600 + (int) ($m[4] ?? 0) * 60 + (int) ($m[5] ?? 0);
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $source) === 1) {
+            $zone = 'UTC';
+            $timezone = 'UTC';
+        }
         try {
             $start = new \DateTimeImmutable($source, new \DateTimeZone($zone));
             // Days are calendar days, the time part is elapsed time: modify()
