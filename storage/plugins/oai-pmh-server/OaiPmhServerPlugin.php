@@ -3062,8 +3062,14 @@ class OaiPmhServerPlugin
         // offset exactly the way activating Emeroteca does, so it belongs in the
         // marker: a token minted before it is refused, and the harvester
         // restarts instead of losing whatever crossed the boundary.
+        //
+        // The marker also names the reach of that arm. Until 0.9.7-beta.1 it
+        // only listed the withdrawals of the last 30 or 90 days ("book_delisted");
+        // it now lists them all, so an older withdrawal sorts before the
+        // offset of a token minted on the bounded arm. That token is refused
+        // like any other minted on a different union.
         if ($arms['book'] && $this->hasActiveTriggers() && \App\Support\BookVisibility::hasDesiderata($this->db)) {
-            $parts[] = 'book_delisted';
+            $parts[] = 'book_delisted_unbounded';
         }
 
         return implode('|', $parts);

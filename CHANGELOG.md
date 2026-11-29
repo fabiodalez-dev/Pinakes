@@ -6,7 +6,8 @@ Full version-by-version history for Pinakes. The README shows only the last thre
 
 - CSV and TSV exports keep the existing apostrophe format and continue to protect formula cells. Imports preserve literal doubled apostrophes from older files.
 - An exception to an annual ICS closure affects only its occurrence. The upgrade adds a column for the exception years.
-- OAI-PMH includes older catalogue withdrawals in both list verbs. SRU 2.0 accepts negative scan positions.
+- OAI-PMH includes older catalogue withdrawals in both list verbs. A resumption token issued before the upgrade is answered with `badResumptionToken`, so a harvest that was open restarts instead of repeating a record and skipping a withdrawal.
+- SRU 2.0 accepts negative scan positions. A negative `responsePosition` is left out of the echoed request, which the response schema types as non-negative.
 
 ## [0.9.7-beta.1]
 

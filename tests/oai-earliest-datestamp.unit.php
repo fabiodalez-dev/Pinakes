@@ -222,6 +222,33 @@ try {
     $earliest = $earliestOf($oai(['verb' => 'Identify']));
     $check($earliest === $utc('2002-03-04 05:06:07'),
         "09 a soft-deleted row is not a datestamp source, the remaining tombstone is ({$earliest})");
+
+    // ── 4. A resumption token minted before the withdrawals became unbounded
+    // Until 0.9.7-beta.1 the list verbs read the withdrawals of the last 30 or
+    // 90 days only. A harvest that was open across the upgrade holds a token
+    // whose offset was counted on that shorter list: resumed on the full one
+    // it would repeat a record and skip an old withdrawal. It is refused, and
+    // the harvester starts again.
+    $compositionOf = new ReflectionMethod($plugin, 'harvestComposition');
+    $composition = (string) $compositionOf->invoke($plugin, '', 'oai_dc');
+    $check(in_array('book_delisted_unbounded', explode('|', $composition), true),
+        "11 the list verbs read the withdrawals arm here, and the token marker names it as unbounded ({$composition})");
+    $storeToken = static function (string $marker) use ($db): string {
+        $token = bin2hex(random_bytes(24));
+        $payload = (string) json_encode(['metadataPrefix' => 'oai_dc', 'from' => '', 'until' => '', 'set' => '', 'cursor' => 0, 'composition' => $marker]);
+        $stmt = $db->prepare('INSERT INTO oai_resumption_tokens (token, payload, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 1 HOUR))');
+        $stmt->bind_param('ss', $token, $payload);
+        $stmt->execute();
+        $stmt->close();
+        return $token;
+    };
+    $errorOf = static fn (string $body): string => preg_match('/<error code="([^"]*)"/', $body, $m) === 1 ? $m[1] : '';
+    $legacy = implode('|', array_map(static fn (string $arm): string => $arm === 'book_delisted_unbounded' ? 'book_delisted' : $arm, explode('|', $composition)));
+    $check($legacy !== $composition && $errorOf($oai(['verb' => 'ListIdentifiers', 'resumptionToken' => $storeToken($legacy)])) === 'badResumptionToken',
+        '12 a token minted on the bounded withdrawals arm (0.9.7-beta.1 and earlier) answers badResumptionToken');
+    $resumed = $oai(['verb' => 'ListIdentifiers', 'resumptionToken' => $storeToken($composition)]);
+    $check($errorOf($resumed) === '' && str_contains($resumed, '<header'),
+        '13 a token minted on the current union resumes (the refusal of 12 is the marker, nothing else)');
 } catch (\Throwable $e) {
     $check(false, 'unexpected ' . get_class($e) . ': ' . $e->getMessage());
 } finally {

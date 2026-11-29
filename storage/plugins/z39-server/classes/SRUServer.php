@@ -2102,7 +2102,13 @@ class SRUServer
             $echoed->appendChild($this->envelopeElement($xml, $env, 'version', $this->escapeXml($version)));
         }
         $echoed->appendChild($this->envelopeElement($xml, $env, 'scanClause', $this->escapeXml($scanClause)));
-        $echoed->appendChild($this->envelopeElement($xml, $env, 'responsePosition', (string) $responsePosition));
+        // SRU 2.0 accepts a negative responsePosition in the request, but its
+        // response schema (scan.xsd) types the echoed element as
+        // xs:nonNegativeInteger and makes it optional: a negative value is
+        // left out of the echo, which stays valid, instead of being written.
+        if ($responsePosition >= 0) {
+            $echoed->appendChild($this->envelopeElement($xml, $env, 'responsePosition', (string) $responsePosition));
+        }
         $echoed->appendChild($this->envelopeElement($xml, $env, 'maximumTerms', (string) $maximumTerms));
 
         return $xml->saveXML();

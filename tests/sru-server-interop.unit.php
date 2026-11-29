@@ -459,9 +459,18 @@ try {
     $check($scanTerms(['version' => '2.0', 'scanClause' => $title('beta'), 'maximumTerms' => '2', 'responsePosition' => '-1'])
         === ["{$run} Gamma", $literal], 'D11e SRU 2.0 position -1 starts at the second term after beta');
     $negative = $xpathOf($sru(['operation' => 'scan', 'version' => '2.0', 'scanClause' => $title('c'), 'maximumTerms' => '1', 'responsePosition' => '-1']));
-    $check($text($negative, '//scan:term[1]/scan:value') === $literal
-        && $text($negative, '//scan:echoedScanRequest/scan:responsePosition') === '-1',
-        'D11f SRU 2.0 skips after the nearest term when the start term is absent and echoes the signed value');
+    $check($text($negative, '//scan:term[1]/scan:value') === $literal,
+        'D11f SRU 2.0 skips after the nearest term when the start term is absent');
+    // scan.xsd: echoedScanRequest/responsePosition is an optional
+    // xs:nonNegativeInteger, so "-1" in the echo would make the response
+    // invalid for a client that validates it.
+    $check($count($negative, '//scan:echoedScanRequest/scan:responsePosition') === 0
+        && $text($negative, '//scan:echoedScanRequest/scan:scanClause') === $title('c')
+        && $text($negative, '//scan:echoedScanRequest/scan:maximumTerms') === '1',
+        'D11f2 the echo of a negative position keeps scanClause and maximumTerms and leaves responsePosition out');
+    $zero = $xpathOf($sru(['operation' => 'scan', 'version' => '2.0', 'scanClause' => $title('c'), 'maximumTerms' => '1', 'responsePosition' => '0']));
+    $check($text($zero, '//scan:echoedScanRequest/scan:responsePosition') === '0',
+        'D11f3 position 0, the lowest value the schema allows, is still echoed');
     $negativeV1 = $xpathOf($sru(['operation' => 'scan', 'version' => '1.2', 'scanClause' => $title('beta'), 'maximumTerms' => '2', 'responsePosition' => '-1']));
     $check($text($negativeV1, '//d1:diagnostic/d1:uri') === 'info:srw/diagnostic/1/6',
         'D11g SRU 1.2 still rejects negative positions');
