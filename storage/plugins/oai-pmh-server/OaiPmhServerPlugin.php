@@ -876,8 +876,7 @@ class OaiPmhServerPlugin
      * included, and not the creation date of the oldest live book: a harvester
      * that starts at from=earliestDatestamp would otherwise never be told
      * about a deletion dated before it. Taken from the union the list verbs
-     * read, across every set, with the de-listing tombstones unbounded because
-     * GetRecord answers them at any age.
+     * read, across every set, including titles withdrawn from the catalogue.
      *
      * A static epoch stands in for an empty repository, never the current time.
      */
@@ -891,7 +890,6 @@ class OaiPmhServerPlugin
                 'archival_unit' => $this->isArchivesSetExposed(),
                 'periodical'    => $this->isPeriodicalsSetExposed(),
             ],
-            null,
             null,
             null
         );
@@ -3091,8 +3089,7 @@ class OaiPmhServerPlugin
         [$union, $types, $vals] = $this->harvestUnion(
             $this->harvestArms($set, $metadataPrefix),
             $fromMysql,
-            $untilMysql,
-            $fromMysql !== null ? 90 : 30
+            $untilMysql
         );
         if ($union === null) {
             return [];
@@ -3141,12 +3138,10 @@ class OaiPmhServerPlugin
      * mirror it.
      *
      * @param array{book:bool, archival_unit:bool, periodical:bool} $arms
-     * @param int|null $delistWindowDays how far back the de-listing tombstone
-     *        arm reaches; null leaves it unbounded
      * @return array{0:?string, 1:string, 2:list<string>} the SQL (null when no
      *         arm applies), then the bind types and values of its placeholders
      */
-    private function harvestUnion(array $arms, ?string $fromMysql, ?string $untilMysql, ?int $delistWindowDays): array
+    private function harvestUnion(array $arms, ?string $fromMysql, ?string $untilMysql): array
     {
         $doBooks    = $arms['book'];
         $doArchives = $arms['archival_unit'];
@@ -3191,9 +3186,8 @@ class OaiPmhServerPlugin
             // are excluded, so one id is never both active and deleted in a
             // single response.
             //
-            // Bounded like the ResourceSync tombstone windows (90 days with a
-            // from=, 30 without), so a from=1970 harvest cannot walk out with
-            // the library's entire wish list as identifiers.
+            // With persistent deletions, these headers remain harvestable
+            // for every requested range that includes their datestamp.
             //
             // Gated on hasActiveTriggers() for conformance, not for capability:
             // this arm derives its tombstones from libri directly and would work
@@ -3211,9 +3205,6 @@ class OaiPmhServerPlugin
             // timestamps of the library's wish list. Only a row that was once
             // in the catalogue can have been withdrawn from it.
             $w = ['l.deleted_at IS NULL', $delisted, \App\Support\BookVisibility::everCatalogued($this->db, 'l')];
-            if ($delistWindowDays !== null) {
-                $w[] = 'l.updated_at >= DATE_SUB(NOW(), INTERVAL ' . $delistWindowDays . ' DAY)';
-            }
             if ($fromMysql !== null)  { $w[] = 'l.updated_at >= ?'; $types .= 's'; $vals[] = $fromMysql; }
             if ($untilMysql !== null) { $w[] = 'l.updated_at <= ?'; $types .= 's'; $vals[] = $untilMysql; }
             // CI-SOFT-DELETE-EXEMPT: $w is initialized for this UNION arm with l.deleted_at IS NULL.

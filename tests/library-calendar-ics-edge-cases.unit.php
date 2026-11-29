@@ -32,18 +32,19 @@ $eq = static function (mixed $actual, mixed $expected, string $label) use (&$pas
     echo "FAIL {$label}\n       expected " . json_encode($expected) . "\n       actual   " . json_encode($actual) . "\n";
 };
 
-/** The events of a calendar holding these VEVENT bodies, as [start, end, yearly] triples, read in $timezone. */
-$parseIn = static function (string $timezone, string ...$events): array {
+/** The events of a calendar holding these VEVENT bodies, read in $timezone. */
+$eventsIn = static function (string $timezone, string ...$events): array {
     $ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n";
     foreach ($events as $body) {
         $ics .= "BEGIN:VEVENT\r\n" . str_replace("\n", "\r\n", trim($body)) . "\r\nEND:VEVENT\r\n";
     }
     $ics .= "END:VCALENDAR\r\n";
-    return array_map(
-        static fn (array $e): array => [$e['start'], $e['end'], $e['yearly']],
-        LibraryCalendar::parseIcs($ics, 1000, $timezone)
-    );
+    return LibraryCalendar::parseIcs($ics, 1000, $timezone);
 };
+$parseIn = static fn (string $timezone, string ...$events): array => array_map(
+    static fn (array $e): array => [$e['start'], $e['end'], $e['yearly']],
+    $eventsIn($timezone, ...$events)
+);
 /** The same, read in Europe/Rome. */
 $parse = static fn (string ...$events): array => $parseIn('Europe/Rome', ...$events);
 
@@ -125,27 +126,44 @@ $master = "UID:xmas@example\nDTSTART;VALUE=DATE:20261224\nRRULE:FREQ=YEARLY\nSUM
 $eq($parse($master), [['2026-12-24', '2026-12-24', true]],
     'C0 control: the recurring event alone is one yearly closure');
 $moved = "UID:xmas@example\nRECURRENCE-ID;VALUE=DATE:20261224\nDTSTART;VALUE=DATE:20261227\nSUMMARY:Closed (moved)";
-$eq($parse($master, $moved), [['2026-12-27', '2026-12-27', false]],
+$eq($parse($master, $moved), [['2026-12-24', '2026-12-24', true], ['2026-12-27', '2026-12-27', false]],
     'C1 an occurrence moved to another day closes that day, not both');
-$eq($parse($moved, $master), [['2026-12-27', '2026-12-27', false]],
+$eq($parse($moved, $master), [['2026-12-27', '2026-12-27', false], ['2026-12-24', '2026-12-24', true]],
     'C2 the same when the override comes first in the file');
 $eq($parse($master, "UID:xmas@example\nRECURRENCE-ID;VALUE=DATE:20261224\nDTSTART;VALUE=DATE:20261224\nSUMMARY:Closed (renamed)"),
-    [['2026-12-24', '2026-12-24', false]],
-    'C3 an override that keeps the day does not import it twice');
-$eq($parse($master, "UID:xmas@example\nRECURRENCE-ID;VALUE=DATE:20271224\nDTSTART;VALUE=DATE:20271227"),
-    [['2026-12-24', '2026-12-24', false], ['2027-12-27', '2027-12-27', false]],
-    'C4 a later occurrence moved: the first one once (a stored closure cannot skip a year), plus the moved day');
-$eq($parse($master, "UID:xmas@example\nRECURRENCE-ID;VALUE=DATE:20261224\nDTSTART;VALUE=DATE:20261224\nSTATUS:CANCELLED"), [],
-    'C5 an occurrence cancelled through its override closes nothing');
+    [['2026-12-24', '2026-12-24', true], ['2026-12-24', '2026-12-24', false]],
+    'C3 an override that keeps the day preserves the series and provides the individual occurrence');
+$later = "UID:xmas@example\nRECURRENCE-ID;VALUE=DATE:20271224\nDTSTART;VALUE=DATE:20271227";
+$laterEvents = $eventsIn('Europe/Rome', $master, $later);
+$eq($laterEvents[0]['excludedYears'] ?? null, [2027], 'C4 the moved occurrence excludes only 2027');
+$calendar = new LibraryCalendar([], $laterEvents);
+$eq(array_map($calendar->isOpen(...), ['2026-12-24', '2027-12-24', '2027-12-27', '2028-12-24', '2038-12-24']),
+    [false, true, false, false, false], 'C4b the moved annual closure resumes in 2028 and keeps recurring');
+$cancelled = $eventsIn('Europe/Rome', $master, "UID:xmas@example\nRECURRENCE-ID;VALUE=DATE:20261224\nSTATUS:CANCELLED");
+$calendar = new LibraryCalendar([], $cancelled);
+$eq(array_map($calendar->isOpen(...), ['2026-12-24', '2027-12-24']),
+    [true, false], 'C5 cancelling the first occurrence leaves the following ones');
 $eq($parse($master, "UID:other@example\nRECURRENCE-ID;VALUE=DATE:20261224\nDTSTART;VALUE=DATE:20261227"),
     [['2026-12-24', '2026-12-24', true], ['2026-12-27', '2026-12-27', false]],
     'C6 the override of another event leaves this one yearly');
 $timedMaster = "UID:late@example\nDTSTART;TZID=Europe/Rome:20261224T090000\nDTEND;TZID=Europe/Rome:20261224T180000\nRRULE:FREQ=YEARLY";
 $eq($parse($timedMaster, "UID:late@example\nRECURRENCE-ID;TZID=Europe/Rome:20261224T090000\nDTSTART;TZID=Europe/Rome:20261228T090000\nDTEND;TZID=Europe/Rome:20261228T180000"),
-    [['2026-12-28', '2026-12-28', false]],
+    [['2026-12-24', '2026-12-24', true], ['2026-12-28', '2026-12-28', false]],
     'C7 a timed occurrence is matched by its date and time');
 $eq($parse($moved), [['2026-12-27', '2026-12-27', false]],
     'C8 an override whose recurring event is not in the file is its own day');
+
+$wrapped = $eventsIn('Europe/Rome',
+    "UID:new-year\nDTSTART;VALUE=DATE:20261230\nDTEND;VALUE=DATE:20270103\nRRULE:FREQ=YEARLY\nEXDATE;VALUE=DATE:20271230");
+$calendar = new LibraryCalendar([], $wrapped);
+$eq(array_map($calendar->isOpen(...), ['2026-12-30', '2027-01-02', '2027-12-31', '2028-01-02', '2029-01-02']),
+    [false, false, true, true, false], 'C9 a cross-year exception reopens the whole occurrence, including January');
+$eq($calendar->nextOpenDay('2028-01-01'), '2028-01-01', 'C9b a forward scan does not jump across an excluded occurrence');
+$eq($calendar->nextOpenDay('2029-01-01'), '2029-01-03', 'C9c a forward scan still jumps across subsequent occurrences');
+
+$timed = $eventsIn('Europe/Rome',
+    "UID:ny\nDTSTART;TZID=America/New_York:20260308T193000\nRRULE:FREQ=YEARLY\nEXDATE;TZID=America/New_York:20270308T193000,20280308T183000");
+$eq($timed[0]['excludedYears'] ?? null, [2027], 'C10 timed exceptions match DTSTART in its own time zone and time of day');
 
 echo "\n{$passed} PASS, {$failed} FAIL\n";
 exit($failed === 0 ? 0 : 1);

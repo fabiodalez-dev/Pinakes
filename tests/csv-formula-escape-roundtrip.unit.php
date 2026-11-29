@@ -4,21 +4,9 @@ declare(strict_types=1);
 /**
  * CSV formula escape: every export -> import round-trip is byte-stable.
  *
- * The exports write their cells through App\Support\Csv with the "'" formula
- * prefix (league/csv EscapeFormula). Since league/csv 9.29 that prefix is also
- * put in front of a cell that already starts with "'": "'Twas the night" is
- * exported as "''Twas the night". The three importers that undo the prefix
- * (books CSV, LibraryThing TSV, patrons) each kept their own copy of the old
- * rule, which only knew = + - @ (and tab/CR), so the title came back with an
- * extra apostrophe on every round-trip.
- *
- * For each importer this suite writes the values through the real export
- * writer, reads them back with the real reader, runs the importer's own
- * unescape step and expects the original value. A value that was never
- * exported and starts with "'" ('Twas, typed in a spreadsheet) is kept as is.
- *
- * Discriminating: on the pre-fix importers the "'"-leading values fail (and,
- * for patrons, the tab-leading one too).
+ * The books, LibraryThing and patrons importers must preserve literal
+ * apostrophes from older and external files while undoing the prefix on
+ * formula cells produced by the real export writer.
  *
  * Run: php tests/csv-formula-escape-roundtrip.unit.php
  */
@@ -52,6 +40,7 @@ $values = [
     '-Anon',
     '@note',
     "\tTab first",
+    "\rCarriage return first",
     'Plain title',
     "O'Brien, Flann",
 ];
@@ -83,7 +72,10 @@ $importers = [
 ];
 
 $exported = $roundTrip(';');
-$check(($exported[0] ?? null) === "''Twas the night before Christmas", "precondition: the export writer prefixes a leading apostrophe (got '" . ($exported[0] ?? '') . "')");
+$check(array_slice($exported, 0, 3) === array_slice($values, 0, 3),
+    'export keeps literal apostrophes in the 0.9.6 file format');
+$check(array_slice($exported, 3, 6) === array_map(static fn (string $cell): string => "'" . $cell, array_slice($values, 3, 6)),
+    'export still protects each of the six formula starters');
 
 foreach ($importers as $name => [$delimiter, $unescape]) {
     echo "\n{$name}\n";
@@ -94,8 +86,10 @@ foreach ($importers as $name => [$delimiter, $unescape]) {
         $got = $unescape((string) ($cells[$i] ?? ''));
         $check($got === $expected, sprintf('export -> import keeps %s (got %s)', json_encode($expected), json_encode($got)));
     }
-    $raw = $unescape("'Twas the night");
-    $check($raw === "'Twas the night", "a never-exported leading apostrophe is kept (got " . json_encode($raw) . ')');
+    $legacyLine = "\"''Edizione storica\"{$delimiter}\"'Il catalogo\"{$delimiter}\"'=SUM(A1)\"\n";
+    $legacy = iterator_to_array(Csv::readerFromString($legacyLine, $delimiter)->getRecords(), false)[0];
+    $check(array_map($unescape, $legacy) === ["''Edizione storica", "'Il catalogo", '=SUM(A1)'],
+        'unmodified 0.9.6 or external file preserves apostrophes and decodes the historical formula prefix');
 }
 
 echo "\n{$passed} passed, {$failed} failed\n";

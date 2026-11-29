@@ -1145,9 +1145,7 @@ class CsvImportController
      * Parse a single CSV row into normalized book data
      */
     /**
-     * Reverse the CSV formula-injection escaping applied on export (League\Csv
-     * EscapeFormula with the "'" prefix), so an export→import round-trip is
-     * byte-stable. The rule is the library's own: see Csv::unescapeFormula().
+     * Reverse the formula-injection prefix applied by the export writer.
      */
     private function unescapeCsvFormula(string $value): string
     {

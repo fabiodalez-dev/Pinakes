@@ -51,7 +51,7 @@ final class LibraryCalendar
     /** @var array<int, true> */
     private array $closedWeekdays = [];
 
-    /** @var list<array{start: string, end: string, yearly: bool, sede: ?int}> */
+    /** @var list<array{start: string, end: string, yearly: bool, sede: ?int, excludedYears: array<int, true>}> */
     private array $closures = [];
 
     /** @var list<array<string, mixed>> selected holiday rules, evaluated for any year (dataset countries: the years of their file) */
@@ -73,7 +73,7 @@ final class LibraryCalendar
 
     /**
      * @param list<int>|array<int, int> $closedWeekdays 0 = Sunday … 6 = Saturday
-     * @param list<array{data_inizio?: string, data_fine?: string, start?: string, end?: string, ricorrente_annuale?: int|string|bool, yearly?: bool, sede_id?: int|string|null, sede?: int|null}> $closures
+     * @param list<array{data_inizio?: string, data_fine?: string, start?: string, end?: string, ricorrente_annuale?: int|string|bool, yearly?: bool, sede_id?: int|string|null, sede?: int|null, eccezioni_annuali?: ?string, excludedYears?: list<int>}> $closures
      * @param list<array<string, mixed>> $holidayRules
      */
     public function __construct(array $closedWeekdays = [], array $closures = [], array $holidayRules = [])
@@ -107,10 +107,20 @@ final class LibraryCalendar
             // as the interval it names, instead of closing every day.
             $yearly = (bool) ($row['ricorrente_annuale'] ?? $row['yearly'] ?? false)
                 && self::spanDays($start, $end) <= self::MAX_YEARLY_SPAN_DAYS;
+            $excluded = $row['excludedYears'] ?? json_decode($row['eccezioni_annuali'] ?? '[]', true);
+            $excludedYears = [];
+            if ($yearly && is_array($excluded)) {
+                foreach ($excluded as $year) {
+                    if (is_int($year) && $year >= 1 && $year <= 9999) {
+                        $excludedYears[$year] = true;
+                    }
+                }
+            }
             $this->closures[] = [
                 'start' => $start,
                 'end' => $end,
                 'yearly' => $yearly,
+                'excludedYears' => $excludedYears,
                 'sede' => ($sede === null || $sede === '' || (int) $sede <= 0) ? null : (int) $sede,
             ];
         }
@@ -118,7 +128,7 @@ final class LibraryCalendar
 
     /**
      * Add a manual closure without discarding the computed holiday dates.
-     * @param array{data_inizio:string, data_fine:string, ricorrente_annuale:int, sede_id:?int} $row
+     * @param array{data_inizio:string, data_fine:string, ricorrente_annuale:int, sede_id:?int, eccezioni_annuali?: ?string} $row
      */
     public function withAdditionalClosure(array $row): self
     {
@@ -1334,7 +1344,7 @@ final class LibraryCalendar
                 continue;
             }
             if ($closure['yearly']) {
-                if (self::recurringCovers($closure['start'], $closure['end'], $ymd, $monthDay)) {
+                if (self::recurringCovers($closure['start'], $closure['end'], $ymd, $monthDay, $closure['excludedYears'])) {
                     return false;
                 }
             } elseif ($ymd >= $closure['start'] && $ymd <= $closure['end']) {
@@ -1525,7 +1535,7 @@ final class LibraryCalendar
                 continue;
             }
             if ($closure['yearly']) {
-                if (!self::recurringCovers($closure['start'], $closure['end'], $ymd, $monthDay)) {
+                if (!self::recurringCovers($closure['start'], $closure['end'], $ymd, $monthDay, $closure['excludedYears'])) {
                     continue;
                 }
                 $year = (int) substr($ymd, 0, 4);
@@ -1659,10 +1669,10 @@ final class LibraryCalendar
      * any other recurrence (a bounded one with COUNT/UNTIL, an interval of
      * more than a year, a positional one with BYDAY/BYSETPOS, a BYMONTH or
      * BYMONTHDAY that is not DTSTART's…) is imported as its first occurrence
-     * only. So is a yearly event with an EXDATE: a stored closure cannot skip
-     * a year. An event whose DTSTART is itself excluded has no occurrence to
-     * import and is left out. A UTC DATE-TIME (trailing Z) and one with a
-     * TZID parameter are read in $timezone (app.timezone by default) before
+     * only. For a supported yearly rule, EXDATE and RECURRENCE-ID exclude the
+     * named occurrences while preserving the rest of the series. A UTC
+     * DATE-TIME (trailing Z) and one with a TZID parameter are read in
+     * $timezone (app.timezone by default) before
      * their day is taken. Without a DTEND, a DURATION gives the end the same
      * way. An event with STATUS:CANCELLED closes nothing. An event with a
      * RECURRENCE-ID replaces one occurrence of the recurring event with its
@@ -1670,7 +1680,7 @@ final class LibraryCalendar
      * an EXDATE of the recurring event. The spans are not validated here: the
      * import applies the same limits as the form.
      *
-     * @return list<array{start: string, end: string, description: string, yearly: bool}>
+     * @return list<array{start: string, end: string, description: string, yearly: bool, excludedYears?: list<int>}>
      */
     public static function parseIcs(string $ics, int $maxEvents = 1000, ?string $timezone = null): array
     {
@@ -1702,10 +1712,10 @@ final class LibraryCalendar
                     $current['exdates'] += $overridden[$current['uid']] ?? [];
                 }
                 // RRULE and EXDATE may come before DTSTART: judged at the end.
-                // An EXDATE removes the occurrence with DTSTART's date and
-                // time (RFC 5545): another time the same day leaves it.
-                if (!$current['cancelled'] && $current['start'] !== null && !isset($current['exdates'][$current['startKey']])) {
-                    $start = $current['start'];
+                $start = $current['start'];
+                $yearly = !$current['override'] && $start !== null && $current['rrule'] !== null
+                    && self::isPlainYearlyRule($current['rrule'], $start);
+                if (!$current['cancelled'] && $start !== null && ($yearly || !isset($current['exdates'][$current['startKey']]))) {
                     $end = $current['end'];
                     if ($end === null) {
                         $end = $current['duration'] === null
@@ -1717,12 +1727,19 @@ final class LibraryCalendar
                     if ($end < $start) {
                         $end = $start;
                     }
-                    $events[] = [
+                    $event = [
                         'start' => $start,
                         'end' => $end,
                         'description' => mb_substr(trim($current['summary']), 0, 255),
-                        'yearly' => !$current['override'] && $current['rrule'] !== null && $current['exdates'] === [] && self::isPlainYearlyRule($current['rrule'], $start),
+                        'yearly' => $yearly,
                     ];
+                    if ($yearly && $current['exdates'] !== []) {
+                        $years = self::icsExcludedYears($start, (string) $current['startSource'], (string) $current['startZone'], $current['exdates']);
+                        if ($years !== []) {
+                            $event['excludedYears'] = $years;
+                        }
+                    }
+                    $events[] = $event;
                     if (count($events) >= $maxEvents) {
                         break;
                     }
@@ -1787,7 +1804,7 @@ final class LibraryCalendar
                 foreach (explode(',', $value) as $excluded) {
                     $parsed = self::icsDateTime($excluded, $timezone, $tzid);
                     if ($parsed !== null) {
-                        $current['exdates'][$parsed['key']] = true;
+                        $current['exdates'][$parsed['key']] = $parsed;
                     }
                 }
             }
@@ -1796,12 +1813,11 @@ final class LibraryCalendar
     }
 
     /**
-     * UID => the occurrences (icsDateTime() keys) that an event with that UID
-     * and a RECURRENCE-ID replaces. A cancelled override counts too: it is how
-     * a calendar app cancels one occurrence.
+     * UID => the occurrences that a RECURRENCE-ID with that UID replaces.
+     * Cancelled overrides count too.
      *
      * @param list<string> $lines unfolded lines
-     * @return array<string, array<string, true>>
+     * @return array<string, array<string, array{date: string, midnight: bool, key: string, source: string, zone: string}>>
      */
     private static function icsOverriddenOccurrences(array $lines, string $timezone): array
     {
@@ -1822,7 +1838,7 @@ final class LibraryCalendar
             }
             if (strcasecmp($line, 'END:VEVENT') === 0) {
                 if ($uid !== null && $uid !== '' && $occurrence !== null) {
-                    $overridden[$uid][$occurrence] = true;
+                    $overridden[$uid][$occurrence['key']] = $occurrence;
                 }
                 $inEvent = false;
                 continue;
@@ -1845,10 +1861,40 @@ final class LibraryCalendar
                 $uid = trim(substr($line, $colon + 1));
             } elseif ($name === 'RECURRENCE-ID') {
                 $tzid = preg_match('/;TZID=("?)([^;:"]+)\1/i', $rawParams, $tz) === 1 ? $tz[2] : null;
-                $occurrence = self::icsDateTime(substr($line, $colon + 1), $timezone, $tzid)['key'] ?? null;
+                $occurrence = self::icsDateTime(substr($line, $colon + 1), $timezone, $tzid);
             }
         }
         return $overridden;
+    }
+
+    /**
+     * Match exceptions on DTSTART's clock, which can change offset from the
+     * library clock across years. Stored years refer to the local occurrence
+     * start, including a DTSTART that crosses New Year in conversion.
+     *
+     * @param array<string, array{source: string, zone: string}> $exceptions
+     * @return list<int>
+     */
+    private static function icsExcludedYears(string $start, string $source, string $zone, array $exceptions): array
+    {
+        $years = [];
+        $yearOffset = (int) substr($start, 0, 4) - (int) substr($source, 0, 4);
+        foreach ($exceptions as $exception) {
+            $candidate = $exception['source'];
+            if (strlen($candidate) !== strlen($source)) {
+                continue;
+            }
+            if (strlen($source) > 10 && $exception['zone'] !== $zone) {
+                $candidate = (new \DateTimeImmutable($candidate, new \DateTimeZone($exception['zone'])))
+                    ->setTimezone(new \DateTimeZone($zone))->format('Y-m-d\TH:i:s');
+            }
+            if ($candidate >= $source && substr($candidate, 4) === substr($source, 4)) {
+                $year = (int) substr($candidate, 0, 4) + $yearOffset;
+                $years[$year] = $year;
+            }
+        }
+        sort($years, SORT_NUMERIC);
+        return $years;
     }
 
     /**
@@ -1928,15 +1974,21 @@ final class LibraryCalendar
      * crosses New Year (12-24 → 01-06) wraps. The constructor keeps only
      * spans shorter than a year recurring, so $ymd is closed only when its
      * month-day falls inside the span: no span closes every day.
+     * @param array<int, true> $excludedYears
      */
-    private static function recurringCovers(string $start, string $end, string $ymd, string $monthDay): bool
+    private static function recurringCovers(string $start, string $end, string $ymd, string $monthDay, array $excludedYears): bool
     {
         $from = substr($start, 5);
         $to = substr($end, 5);
+        $year = (int) substr($ymd, 0, 4);
         if ($to < $from) {
-            return $monthDay >= $from || $monthDay <= $to; // wraps over New Year
+            // January belongs to the occurrence that started the previous year.
+            if ($monthDay <= $to) {
+                return !isset($excludedYears[$year - 1]);
+            }
+            return $monthDay >= $from && !isset($excludedYears[$year]);
         }
-        return $monthDay >= $from && $monthDay <= $to;
+        return $monthDay >= $from && $monthDay <= $to && !isset($excludedYears[$year]);
     }
 
     /**
@@ -2104,7 +2156,8 @@ final class LibraryCalendar
             if ($rulesFromSelection) {
                 $filter .= ($filter === '' ? ' WHERE ' : ' AND ') . 'regola_festivita IS NULL';
             }
-            $result = $db->query('SELECT data_inizio, data_fine, ricorrente_annuale, sede_id FROM calendario_chiusure' . $filter);
+            $exceptions = self::hasAnnualExceptionsColumn($db) ? ', eccezioni_annuali' : '';
+            $result = $db->query('SELECT data_inizio, data_fine, ricorrente_annuale, sede_id' . $exceptions . ' FROM calendario_chiusure' . $filter);
             if ($result === false) {
                 throw new \RuntimeException('closures query failed');
             }
@@ -2113,6 +2166,15 @@ final class LibraryCalendar
             SecureLogger::warning('LibraryCalendar: closures not readable: ' . $e->getMessage());
             throw new \RuntimeException('LibraryCalendar: closures not readable', 0, $e);
         }
+    }
+
+    public static function hasAnnualExceptionsColumn(\mysqli $db): bool
+    {
+        $result = $db->query("SHOW COLUMNS FROM calendario_chiusure WHERE Field = 'eccezioni_annuali'");
+        if (!$result instanceof \mysqli_result) {
+            throw new \RuntimeException('Calendar annual exceptions column lookup failed');
+        }
+        return $result->num_rows > 0;
     }
 
     /**

@@ -992,7 +992,7 @@ class LibraryThingImportController
      * Reverse the formula-injection escaping both LibraryThing exports apply
      * (a leading "'" so spreadsheets do not evaluate the cell). Without this,
      * an export->import round-trip stores that apostrophe in the title,
-     * author, notes... The rule is the library's own: see Csv::unescapeFormula().
+     * author and notes.
      */
     private static function unescapeFormula(string $value): string
     {

@@ -137,6 +137,35 @@ test.describe.serial('#544 admin list pagination', () => {
     });
   }
 
+  test('books: page size 100 brings the next page into view from the bottom pager', async ({ page }) => {
+    const tag = `E2E-544-100-${Date.now()}-`;
+    const { path, table, count } = LISTS[0];
+    try {
+      const needed = Math.max(0, 112 - F.dbInt(count));
+      if (needed > 0) {
+        const rows = Array.from({ length: needed }, (_, i) => `(${F.sqlStr(tag + i)})`);
+        F.dbQuery(`INSERT INTO libri (titolo) VALUES ${rows.join(',')}`);
+      }
+      await page.goto(F.BASE + path);
+      const { wrapper, pagers } = parts(page, table);
+      await wrapper.locator('.dt-length select').selectOption('100');
+      await expect(page.locator(`${table} tbody tr`)).toHaveCount(100);
+      await expect(pagers).toHaveCount(2);
+
+      await pagers.last().scrollIntoViewIfNeeded();
+      expect(await wrapperTop(page, table)).toBeLessThan(0);
+      const before = await firstRowText(page, table);
+      await pagers.last().locator('.dt-paging-button.next').click();
+      await waitForNewPage(page, table, before);
+      await settledScrollY(page);
+      await expect(pagers.first().locator('[aria-current="page"]')).toHaveText('2');
+      const firstRow = await page.locator(`${table} tbody tr`).first().boundingBox();
+      expect(firstRow && firstRow.y >= 0 && firstRow.y < 520, 'first row of page 2 is visible').toBeTruthy();
+    } finally {
+      F.dbQuery(`DELETE FROM libri WHERE titolo LIKE ${F.sqlStr(tag + '%')}`);
+    }
+  });
+
   test('books: from the keyboard, the focus goes up with the window to the pager above', async ({ page }) => {
     test.skip(F.dbInt(LISTS[0].count) <= 30, 'needs more than 30 books');
     const table = LISTS[0].table;

@@ -443,6 +443,29 @@ test.describe('Closures calendar — admin page', () => {
     await expect(page.locator(`[data-calendar-day="${farYear}-09-21"]`)).toHaveAttribute('data-closed', '1');
   });
 
+  test('ICS 9: a moved annual closure is stored as an exception and the series resumes', async () => {
+    const exceptionYear = farYear + 1;
+    const resumedYear = farYear + 2;
+    const file = [
+      'BEGIN:VCALENDAR', 'VERSION:2.0',
+      'BEGIN:VEVENT', 'UID:annual@e2e', `DTSTART;VALUE=DATE:${farYear}0821`, 'RRULE:FREQ=YEARLY', `SUMMARY:${TAG} annual series`, 'END:VEVENT',
+      'BEGIN:VEVENT', 'UID:annual@e2e', `RECURRENCE-ID;VALUE=DATE:${exceptionYear}0821`, `DTSTART;VALUE=DATE:${exceptionYear}0824`,
+      `SUMMARY:${TAG} moved occurrence`, 'END:VEVENT', 'END:VCALENDAR', '',
+    ].join('\r\n');
+
+    await importIcs(file, String(sedeId));
+    await expect(page.locator('body')).toContainText(/2 chiusure aggiunte, 0 già presenti/);
+    expect(db(`SELECT eccezioni_annuali FROM calendario_chiusure WHERE descrizione='${TAG} annual series'`)).toBe(JSON.stringify([exceptionYear]));
+    await importIcs(file, String(sedeId));
+    await expect(page.locator('body')).toContainText(/0 chiusure aggiunte, 2 già presenti/);
+
+    await page.goto(`${BASE}/admin/calendar?month=${exceptionYear}-08&sede=${sedeId}`);
+    await expect(page.locator(`[data-calendar-day="${exceptionYear}-08-21"]`)).toHaveAttribute('data-closed', '0');
+    await expect(page.locator(`[data-calendar-day="${exceptionYear}-08-24"]`)).toHaveAttribute('data-closed', '1');
+    await page.goto(`${BASE}/admin/calendar?month=${resumedYear}-08&sede=${sedeId}`);
+    await expect(page.locator(`[data-calendar-day="${resumedYear}-08-21"]`)).toHaveAttribute('data-closed', '1');
+  });
+
   test('ICS 5: a file that is not a calendar is refused', async () => {
     const before = db('SELECT COUNT(*) FROM calendario_chiusure');
     await importIcs('this is not a calendar');

@@ -767,8 +767,9 @@ test.describe('Catalog facets', () => {
     await expect(chip).toHaveText(named(genre.nome));
 
     // The address the click produced, opened again as a saved or shared link.
-    const saved = page.url();
-    await page.goto(saved, { waitUntil: 'networkidle', timeout: 30000 });
+    const saved = new URL(page.url());
+    saved.searchParams.set('page', '1');
+    await page.goto(saved.href, { waitUntil: 'networkidle', timeout: 30000 });
     await expect(chip).toHaveCount(1);
     await expect(chip).toHaveText(named(genre.nome));
 

@@ -641,7 +641,7 @@ class SRUServer
     {
         $version = $this->sanitizeString($params['version'] ?? '1.2');
         $scanClause = $this->sanitizeString($params['scanClause'] ?? '');
-        $positionRaw = $this->integerParam($params, 'responsePosition');
+        $positionRaw = $this->integerParam($params, 'responsePosition', signed: $version === '2.0');
         $termsRaw = $this->integerParam($params, 'maximumTerms');
         if ($positionRaw === false || $termsRaw === false) {
             $bad = $positionRaw === false ? 'responsePosition' : 'maximumTerms';
@@ -668,7 +668,7 @@ class SRUServer
             $ast = $parser->parse($scanClause);
             $condition = $this->extractScanCondition($ast, $scanClause);
 
-            $terms = $this->performScanQuery($condition['index'], $condition['value'], $maximumTerms, $responsePosition);
+            $terms = $this->performScanQuery($condition['index'], $condition['value'], $maximumTerms, $responsePosition, $version === '2.0');
 
             return $this->formatScanResponse($version, $scanClause, $terms, $responsePosition, $maximumTerms);
         } catch (\Z39Server\Exceptions\UnsupportedIndexException $e) {
@@ -2004,12 +2004,20 @@ class SRUServer
      * A larger N (SRU 2.0) moves the list further back: it still begins
      * N - 1 terms before the start term and holds $limit of them, so the
      * terms nearest to the start term are left out.
+     * SRU 2.0 also accepts a negative position, skipping that many terms
+     * after the nearest term. For a missing start term, the next existing
+     * term is the nearest, just as it is for a position of 1.
      * Either side comes back shorter when the index ends there.
      *
      * @return list<array{value:string, frequency:int}>
      */
-    private function performScanQuery(string $index, string $start, int $limit, int $responsePosition = 1): array
-    {
+    private function performScanQuery(
+        string $index,
+        string $start,
+        int $limit,
+        int $responsePosition,
+        bool $v2
+    ): array {
         $index = strtolower($index);
         $sources = $this->scanTermSources($index);
         if ($sources === null) {
@@ -2021,7 +2029,9 @@ class SRUServer
         $start = trim($start);
 
         if ($responsePosition <= 0) {
-            return $this->scanTerms($sources, '>', $start, $limit);
+            return $v2
+                ? $this->scanTerms($sources, '>=', $start, $limit, 1 - $responsePosition)
+                : $this->scanTerms($sources, '>', $start, $limit);
         }
 
         // The list begins $preceding terms before the start term. When that is
@@ -2158,16 +2168,16 @@ class SRUServer
      *
      * @param array<string,mixed> $params
      * @return int|null|false null when absent/empty, false when it is not a
-     *         non-negative integer (the caller answers diagnostic 6)
+     *         valid integer (non-negative unless signed positions are allowed)
      */
-    private function integerParam(array $params, string $name): int|null|false
+    private function integerParam(array $params, string $name, bool $signed = false): int|null|false
     {
         if (!array_key_exists($name, $params)) {
             return null;
         }
         $raw = $params[$name];
         if (is_int($raw)) {
-            return $raw >= 0 ? $raw : false;
+            return ($signed || $raw >= 0) && $raw >= -999999999 && $raw <= 999999999 ? $raw : false;
         }
         if (!is_string($raw)) {
             return false;
@@ -2176,8 +2186,9 @@ class SRUServer
         if ($raw === '') {
             return null;
         }
-        // Bounded length keeps the cast inside the int range.
-        if (strlen($raw) > 9 || !ctype_digit($raw)) {
+        // Bounded length keeps the cast and any derived offset inside the int range.
+        $pattern = $signed ? '/^[+-]?[0-9]{1,9}$/D' : '/^[0-9]{1,9}$/D';
+        if (preg_match($pattern, $raw) !== 1) {
             return false;
         }
         return (int) $raw;

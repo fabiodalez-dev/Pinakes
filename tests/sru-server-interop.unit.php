@@ -456,6 +456,15 @@ try {
     $check($count($far, '//d2:diagnostic') === 0 && count($farTerms) <= 2
         && array_filter($farTerms, static fn(string $term): bool => str_starts_with($term, $run . ' ')) === [],
         'D11d a position far before the start term answers what the index holds there, none of the terms next to it, and no diagnostic');
+    $check($scanTerms(['version' => '2.0', 'scanClause' => $title('beta'), 'maximumTerms' => '2', 'responsePosition' => '-1'])
+        === ["{$run} Gamma", $literal], 'D11e SRU 2.0 position -1 starts at the second term after beta');
+    $negative = $xpathOf($sru(['operation' => 'scan', 'version' => '2.0', 'scanClause' => $title('c'), 'maximumTerms' => '1', 'responsePosition' => '-1']));
+    $check($text($negative, '//scan:term[1]/scan:value') === $literal
+        && $text($negative, '//scan:echoedScanRequest/scan:responsePosition') === '-1',
+        'D11f SRU 2.0 skips after the nearest term when the start term is absent and echoes the signed value');
+    $negativeV1 = $xpathOf($sru(['operation' => 'scan', 'version' => '1.2', 'scanClause' => $title('beta'), 'maximumTerms' => '2', 'responsePosition' => '-1']));
+    $check($text($negativeV1, '//d1:diagnostic/d1:uri') === 'info:srw/diagnostic/1/6',
+        'D11g SRU 1.2 still rejects negative positions');
     $xp = $xpathOf($sru(['operation' => 'scan', 'version' => '1.2', 'scanClause' => $title('e'), 'maximumTerms' => '3', 'responsePosition' => '2']));
     $check($text($xp, '//zs:echoedScanRequest/zs:responsePosition') === '2' && $text($xp, '//zs:echoedScanRequest/zs:maximumTerms') === '3',
         'D12 the request is echoed with its responsePosition and maximumTerms');

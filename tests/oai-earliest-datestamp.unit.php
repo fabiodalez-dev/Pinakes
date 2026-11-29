@@ -22,7 +22,6 @@ declare(strict_types=1);
  */
 
 use App\Plugins\OaiPmhServer\OaiPmhServerPlugin;
-use App\Support\BookVisibility;
 use App\Support\HookManager;
 use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Response as SlimResponse;
@@ -68,6 +67,10 @@ $plugin = new OaiPmhServerPlugin($db, new HookManager($db));
 // the transaction because DDL commits implicitly.
 $schema = $plugin->ensureSchema();
 $check(($schema['failed'] ?? ['x']) === [], '01 the plugin schema is in place');
+if ($db->query("SHOW COLUMNS FROM libri WHERE Field IN ('is_desiderata', 'catalogued_at')")->num_rows !== 2) {
+    require_once $root . '/storage/plugins/desiderata/DesiderataPlugin.php';
+    (new DesiderataPlugin($db, new HookManager($db)))->ensureSchema();
+}
 
 /** One OAI request through the real dispatcher; returns the response body. */
 $oai = static function (array $query) use ($plugin): string {
@@ -89,6 +92,7 @@ $utc = static fn(string $local): string => gmdate('Y-m-d\TH:i:s\Z', (int) strtot
  */
 $harvest = static function (array $query) use ($oai): array {
     $headers = [];
+    $verb = $query['verb'];
     for ($page = 0; $page < 2000; $page++) {
         $body = $oai($query);
         if (preg_match('/<error code="([^"]*)"/', $body, $error)) {
@@ -108,7 +112,7 @@ $harvest = static function (array $query) use ($oai): array {
             // No token, or the empty one that closes the list: complete.
             return $headers;
         }
-        $query = ['verb' => 'ListIdentifiers', 'resumptionToken' => html_entity_decode($t[1], ENT_QUOTES | ENT_XML1)];
+        $query = ['verb' => $verb, 'resumptionToken' => html_entity_decode($t[1], ENT_QUOTES | ENT_XML1)];
     }
     throw new RuntimeException('harvest not finished after 2000 pages: a resumption token is still open');
 };
@@ -124,11 +128,7 @@ $staleAt = '2000-06-07 08:09:10';
 // already holds something that old cannot run them, and says so instead of
 // failing on a datestamp nobody recognises.
 //
-// Two questions, because neither verb sees everything the other does. The
-// list verb does not answer a book withdrawn from the catalogue more than 90
-// days ago, which Identify counts at any age. Identify answers 1970-01-01 for
-// an empty repository, its fallback and not a record, so that exact value is
-// not taken as one.
+// Identify answers 1970-01-01 for an empty repository, its fallback and not a record.
 $emptyRepository = '1970-01-01T00:00:00Z';
 $listed = $harvest(['verb' => 'ListIdentifiers', 'metadataPrefix' => 'oai_dc', 'from' => '1970-01-01T00:00:00Z', 'until' => '2002-12-31T23:59:59Z']);
 $identified = $earliestOf($oai(['verb' => 'Identify']));
@@ -149,19 +149,19 @@ try {
     $stmt->execute();
     $stmt->close();
 
-    // A book withdrawn from the catalogue 60 days ago. Its deleted header is
-    // only listed inside a window that depends on the request (90 days with a
-    // from=, 30 without), so this one is in a from= harvest and not in a
-    // bare one: the two are not the same list, by design.
-    $withdrawn = BookVisibility::hasDesiderata($db) && BookVisibility::hasCataloguedAt($db);
-    if ($withdrawn) {
-        $stmt = $db->prepare('INSERT INTO libri (titolo, is_desiderata, catalogued_at, created_at, updated_at)'
-            . ' VALUES (?, 1, DATE_SUB(NOW(), INTERVAL 200 DAY), DATE_SUB(NOW(), INTERVAL 200 DAY), DATE_SUB(NOW(), INTERVAL 60 DAY))');
-        $withdrawnTitle = $staleTitle . ' withdrawn';
-        $stmt->bind_param('s', $withdrawnTitle);
-        $stmt->execute();
-        $stmt->close();
-    }
+    // Both harvest verbs must keep exposing withdrawals past the old 90-day cap.
+    $stmt = $db->prepare('INSERT INTO libri (titolo, is_desiderata, catalogued_at, created_at, updated_at)'
+        . ' VALUES (?, 1, ?, DATE_SUB(NOW(), INTERVAL 200 DAY), DATE_SUB(NOW(), INTERVAL 120 DAY))');
+    $withdrawnTitle = $staleTitle . ' withdrawn';
+    $cataloguedAt = '2000-01-01 12:00:00';
+    $stmt->bind_param('ss', $withdrawnTitle, $cataloguedAt);
+    $stmt->execute();
+    $withdrawnId = (int) $stmt->insert_id;
+    $withdrawnTitle = $staleTitle . ' never catalogued';
+    $cataloguedAt = null;
+    $stmt->execute();
+    $neverCataloguedId = (int) $stmt->insert_id;
+    $stmt->close();
 
     $earliest = $earliestOf($oai(['verb' => 'Identify']));
     $check($earliest === $utc($tombstoneAt), "02 earliestDatestamp is the oldest tombstone's datestamp ({$earliest}, expected " . $utc($tombstoneAt) . ')');
@@ -181,25 +181,22 @@ try {
     $check($everything !== [] && $sinceEpoch !== [] && min($datestamps) >= $earliest,
         '04 no header of a full harvest, bare or from=1970, is dated before earliestDatestamp (' . count($everything) . ' and ' . count($sinceEpoch)
         . ' headers, oldest ' . ($datestamps !== [] ? min($datestamps) : 'none') . ')');
-    // from=earliestDatestamp leaves nothing out. The reference is the from=1970
-    // harvest, not the bare one: a from= widens the window of the withdrawn
-    // books' deleted headers, so only two harvests that both carry a from=
-    // list the same repository.
+    // Omitting from and passing the earliest datestamp must cover the same records.
     $ids = static function (array $headers): array {
         $out = array_map(static fn(array $h): string => ($h['deleted'] ? 'deleted ' : '') . $h['id'], $headers);
         sort($out);
         return $out;
     };
-    $check($ids($fromEarliest) === $ids($sinceEpoch),
-        '05 from=earliestDatestamp returns the whole repository (' . count($fromEarliest) . ' of ' . count($sinceEpoch) . ' headers of a from=1970 harvest)');
-    if ($withdrawn) {
-        // Every header of the bare harvest is in the from= one as well; the
-        // from= one may only add deleted headers (the wider window).
-        $extra = array_values(array_diff($ids($fromEarliest), $ids($everything)));
-        $check(array_diff($ids($everything), $ids($fromEarliest)) === []
-            && array_filter($extra, static fn(string $id): bool => !str_starts_with($id, 'deleted ')) === [],
-            '05b a bare harvest is contained in it, and what it adds are deleted headers only (' . count($extra) . ' more)');
-    }
+    $check($ids($fromEarliest) === $ids($sinceEpoch) && $ids($everything) === $ids($sinceEpoch),
+        '05 full harvests return the same records with or without a from date');
+    $isWithdrawal = static fn (array $h): bool => $h['deleted'] && str_ends_with($h['id'], ':book:' . $withdrawnId);
+    $check(count(array_filter($everything, $isWithdrawal)) === 1, '05b unbounded ListIdentifiers includes a 120-day-old withdrawal');
+    $check(count(array_filter($fromEarliest, $isWithdrawal)) === 1, '05c ListIdentifiers from earliestDatestamp includes the old withdrawal');
+    $withdrawnAt = $utc((string) $db->query('SELECT updated_at FROM libri WHERE id = ' . $withdrawnId)->fetch_row()[0]);
+    $onDay = $harvest(['verb' => 'ListRecords', 'metadataPrefix' => 'oai_dc', 'from' => $withdrawnAt, 'until' => $withdrawnAt]);
+    $check(count(array_filter($onDay, $isWithdrawal)) === 1, '05d ListRecords includes the old withdrawal in an explicit date range');
+    $check(array_filter($everything, static fn (array $h): bool => str_ends_with($h['id'], ':book:' . $neverCataloguedId)) === [],
+        '05e an old request never published in the catalogue stays out of the harvest');
 
     // ── 2. A live record is dated by updated_at, not created_at ────────────
     $stmt = $db->prepare('INSERT INTO libri (titolo, created_at, updated_at) VALUES (?, NOW(), ?)');
