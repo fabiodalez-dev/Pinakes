@@ -9105,6 +9105,7 @@
   "Chiusure annuali salvate: %d modificate.": "Jährliche Schließungen gespeichert: %d geändert.",
   "Dalla selezione delle festività": "Aus der Feiertagsauswahl",
   "Esegui prima l'aggiornamento del database: manca la colonna delle festività.": "Führen Sie zuerst die Datenbankaktualisierung aus: Die Feiertagsspalte fehlt.",
+  "Esegui prima l'aggiornamento del database.": "Führen Sie zuerst die Datenbankaktualisierung aus.",
   "Festività": "Feiertag",
   "Festività applicate: %1$d aggiunte, %2$d rimosse, %3$d già presenti riconosciute.": "Feiertage übernommen: %1$d hinzugefügt, %2$d entfernt, %3$d bereits vorhandene erkannt.",
   "Festività applicate: %1$d aggiunte, %2$d rimosse.": "Feiertage übernommen: %1$d hinzugefügt, %2$d entfernt.",

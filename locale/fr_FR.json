@@ -9105,6 +9105,7 @@
   "Chiusure annuali salvate: %d modificate.": "Fermetures annuelles enregistrées : %d modifiées.",
   "Dalla selezione delle festività": "Issu de la sélection des jours fériés",
   "Esegui prima l'aggiornamento del database: manca la colonna delle festività.": "Exécutez d'abord la mise à jour de la base de données : la colonne des jours fériés est absente.",
+  "Esegui prima l'aggiornamento del database.": "Exécutez d'abord la mise à jour de la base de données.",
   "Festività": "Jour férié",
   "Festività applicate: %1$d aggiunte, %2$d rimosse, %3$d già presenti riconosciute.": "Jours fériés appliqués : %1$d ajoutés, %2$d supprimés, %3$d déjà présents reconnus.",
   "Festività applicate: %1$d aggiunte, %2$d rimosse.": "Jours fériés appliqués : %1$d ajoutés, %2$d supprimés.",

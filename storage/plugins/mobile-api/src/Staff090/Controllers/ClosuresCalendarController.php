@@ -878,6 +878,7 @@ final class ClosuresCalendarController
             __('Le festività si modificano dalla selezione delle festività nazionali.') => 'preset_closure',
             __('Questa funzione sarà disponibile al termine dell\'aggiornamento del database.') => 'schema_not_ready',
             __("Esegui prima l'aggiornamento del database: manca la colonna delle festività.") => 'schema_not_ready',
+            __("Esegui prima l'aggiornamento del database.") => 'schema_not_ready',
             __('Le tabelle del calendario non sono ancora state create: completa l\'aggiornamento del database.') => 'schema_not_ready',
         ];
         if (isset($conflicts[$error])) {

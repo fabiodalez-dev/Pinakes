@@ -9105,6 +9105,7 @@
   "Chiusure annuali salvate: %d modificate.": "Yearly closures saved: %d changed.",
   "Dalla selezione delle festività": "From the holiday selection",
   "Esegui prima l'aggiornamento del database: manca la colonna delle festività.": "Run the database update first: the holiday column is missing.",
+  "Esegui prima l'aggiornamento del database.": "Run the database update first.",
   "Festività": "Holiday",
   "Festività applicate: %1$d aggiunte, %2$d rimosse, %3$d già presenti riconosciute.": "Holidays applied: %1$d added, %2$d removed, %3$d already present recognised.",
   "Festività applicate: %1$d aggiunte, %2$d rimosse.": "Holidays applied: %1$d added, %2$d removed.",

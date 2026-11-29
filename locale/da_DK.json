@@ -9105,6 +9105,7 @@
   "Chiusure annuali salvate: %d modificate.": "Årlige lukninger gemt: %d ændret.",
   "Dalla selezione delle festività": "Fra valget af helligdage",
   "Esegui prima l'aggiornamento del database: manca la colonna delle festività.": "Kør først databaseopdateringen: kolonnen til helligdage mangler.",
+  "Esegui prima l'aggiornamento del database.": "Kør først databaseopdateringen.",
   "Festività": "Helligdag",
   "Festività applicate: %1$d aggiunte, %2$d rimosse, %3$d già presenti riconosciute.": "Helligdage anvendt: %1$d tilføjet, %2$d fjernet, %3$d allerede eksisterende genkendt.",
   "Festività applicate: %1$d aggiunte, %2$d rimosse.": "Helligdage anvendt: %1$d tilføjet, %2$d fjernet.",
