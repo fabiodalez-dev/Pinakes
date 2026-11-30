@@ -169,6 +169,9 @@ $import = static function () use ($db, $ics, $operatorId): \Psr\Http\Message\Res
 // ── A. Database not updated yet ───────────────────────────────────────────────
 echo "A. The exceptions column is missing\n";
 $db->columnMissing = true;
+// The lookup above found the column and the calendar remembers that per
+// connection (a real column does not vanish mid-request): forget it.
+LibraryCalendar::reset();
 $check(LibraryCalendar::hasAnnualExceptionsColumn($db) === false, 'the connection reports the column as missing (precondition)');
 $refused = $import();
 $db->columnMissing = false;

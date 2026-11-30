@@ -8956,7 +8956,7 @@
   "Natale": "Weihnachten",
   "Nessuna chiusura configurata": "Keine Schließungen eingerichtet",
   "Ogni anno": "Jedes Jahr",
-  "Ogni evento del calendario diventa un giorno o un periodo di chiusura. Solo una ricorrenza annuale semplice (RRULE FREQ=YEARLY, senza COUNT, UNTIL, EXDATE né giorni della settimana, ogni anno nella stessa data) si ripete ogni anno; ogni altra ricorrenza importa solo la prima occorrenza come chiusura singola.": "Jedes Kalenderereignis wird zu einem Schließtag oder -zeitraum. Nur eine einfache jährliche Wiederholung (RRULE FREQ=YEARLY ohne COUNT, UNTIL, EXDATE oder Wochentage, jedes Jahr am selben Datum) wiederholt sich jedes Jahr; bei jeder anderen Wiederholung wird nur das erste Vorkommen als einzelne Schließung importiert.",
+  "Ogni evento del calendario diventa un giorno o un periodo di chiusura. Solo una ricorrenza annuale semplice (RRULE FREQ=YEARLY, senza COUNT, UNTIL né giorni della settimana, ogni anno nella stessa data) si ripete ogni anno: gli anni esclusi con EXDATE o spostati con RECURRENCE-ID restano aperti. Ogni altra ricorrenza importa solo la prima occorrenza come chiusura singola.": "Jedes Kalenderereignis wird zu einem Schließtag oder -zeitraum. Nur eine einfache jährliche Wiederholung (RRULE FREQ=YEARLY, ohne COUNT, UNTIL oder Wochentage, jedes Jahr am selben Datum) wiederholt sich jedes Jahr: die mit EXDATE ausgeschlossenen oder mit RECURRENCE-ID verschobenen Jahre bleiben geöffnet. Jede andere Wiederholung importiert nur ihr erstes Vorkommen als einzelne Schließung.",
   "Ognissanti": "Allerheiligen",
   "Pasqua": "Ostersonntag",
   "Ricorrenza": "Wiederholung",

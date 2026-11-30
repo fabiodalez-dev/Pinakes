@@ -135,6 +135,23 @@ try {
     $r = HolidayPresets::apply($db, 'IT', '', ['IT:new_year', 'IT:easter_monday', 'IT:christmas', 'IT:st_stephen'], $today);
     $check($r === ['added' => 0, 'removed' => 0, 'adopted' => 0], 'after adoption a reapply is a no-op');
 
+    // 7b. A yearly closure named like a former preset but with excluded years
+    // (an ICS import with EXDATE) is not adopted: the rule would close the
+    // day every year and lose the exceptions. One without exceptions is.
+    $check(LibraryCalendar::hasAnnualExceptionsColumn($db), 'the sandbox has eccezioni_annuali');
+    $db->query("INSERT INTO calendario_chiusure (data_inizio, data_fine, descrizione, ricorrente_annuale, eccezioni_annuali) VALUES ('2026-01-06','2026-01-06','Epifania',1,'[2027]')");
+    $db->query("INSERT INTO calendario_chiusure (data_inizio, data_fine, descrizione, ricorrente_annuale, eccezioni_annuali) VALUES ('2026-11-01','2026-11-01','Ognissanti',1,'[]')");
+    $withExceptions = $one("SELECT id FROM calendario_chiusure WHERE descrizione = 'Epifania'");
+    $r = HolidayPresets::apply($db, 'IT', '', ['IT:new_year', 'IT:epiphany', 'IT:easter_monday', 'IT:all_saints', 'IT:christmas', 'IT:st_stephen'], $today);
+    $check($r === ['added' => 1, 'removed' => 0, 'adopted' => 1], 'with exceptions: Epiphany added as a new row, All Saints (empty list) adopted');
+    $check($one("SELECT CONCAT_WS('|', regola_festivita IS NULL, eccezioni_annuali) FROM calendario_chiusure WHERE id = {$withExceptions}") === '1|[2027]', 'the closure with exceptions keeps them and stays outside the rule');
+    $check($count("regola_festivita = 'IT:epiphany' AND ricorrente_annuale = 1") === 1, 'the rule has its own Epiphany row');
+    $r = HolidayPresets::apply($db, 'IT', '', ['IT:new_year', 'IT:easter_monday', 'IT:christmas', 'IT:st_stephen'], $today);
+    $check($r['removed'] === 2, 'unticking Epiphany and All Saints removes only their rule rows');
+    $check($one("SELECT eccezioni_annuali FROM calendario_chiusure WHERE id = {$withExceptions}") === '[2027]', 'unticking leaves the closure with exceptions alone');
+    $db->query("DELETE FROM calendario_chiusure WHERE id = {$withExceptions}");
+    $check($manualSnapshot() === $manual, 'back to the manual closures of before');
+
     // 8. Yearly upkeep: a new year brings the year +2 of each movable holiday.
     $check(HolidayPresets::ensureYears($db, $today) === 0, 'ensureYears in the same year adds nothing');
     $check(HolidayPresets::ensureYears($db, '2027-01-02') === 1, 'in 2027 Easter Monday 2029 is added');

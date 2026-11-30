@@ -8956,7 +8956,7 @@
   "Natale": "Noël",
   "Nessuna chiusura configurata": "Aucune fermeture configurée",
   "Ogni anno": "Chaque année",
-  "Ogni evento del calendario diventa un giorno o un periodo di chiusura. Solo una ricorrenza annuale semplice (RRULE FREQ=YEARLY, senza COUNT, UNTIL, EXDATE né giorni della settimana, ogni anno nella stessa data) si ripete ogni anno; ogni altra ricorrenza importa solo la prima occorrenza come chiusura singola.": "Chaque événement du calendrier devient un jour ou une période de fermeture. Seule une récurrence annuelle simple (RRULE FREQ=YEARLY sans COUNT, UNTIL, EXDATE ni jours de la semaine, chaque année à la même date) se répète chaque année ; toute autre récurrence n'importe que sa première occurrence comme fermeture unique.",
+  "Ogni evento del calendario diventa un giorno o un periodo di chiusura. Solo una ricorrenza annuale semplice (RRULE FREQ=YEARLY, senza COUNT, UNTIL né giorni della settimana, ogni anno nella stessa data) si ripete ogni anno: gli anni esclusi con EXDATE o spostati con RECURRENCE-ID restano aperti. Ogni altra ricorrenza importa solo la prima occorrenza come chiusura singola.": "Chaque événement du calendrier devient un jour ou une période de fermeture. Seule une récurrence annuelle simple (RRULE FREQ=YEARLY, sans COUNT, UNTIL ni jours de la semaine, à la même date chaque année) se répète chaque année : les années exclues par EXDATE ou déplacées par RECURRENCE-ID restent ouvertes. Toute autre récurrence n'importe que sa première occurrence comme fermeture unique.",
   "Ognissanti": "Toussaint",
   "Pasqua": "Pâques",
   "Ricorrenza": "Récurrence",

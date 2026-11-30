@@ -2,6 +2,12 @@
 
 Full version-by-version history for Pinakes. The README shows only the last three releases; everything older lives here.
 
+## [Unreleased]
+
+- The ICS import help text no longer says that EXDATE disables a yearly recurrence: the years excluded with EXDATE or moved with RECURRENCE-ID stay open, the rest of the series repeats every year.
+- Applying the holiday presets no longer adopts a yearly closure that has excluded years, even when its name matches a former preset holiday. The rule closes its day every year, so the adoption would have lost those exceptions; the closure now stays on its own next to the rule's row.
+- The check for the annual exceptions column runs once per database connection instead of once per calendar read.
+
 ## [0.9.7-beta.2]
 
 - CSV and TSV exports keep the existing apostrophe format and continue to protect formula cells. Imports preserve literal doubled apostrophes from older files.

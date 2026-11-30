@@ -8956,7 +8956,7 @@
   "Natale": "Christmas Day",
   "Nessuna chiusura configurata": "No closures configured",
   "Ogni anno": "Every year",
-  "Ogni evento del calendario diventa un giorno o un periodo di chiusura. Solo una ricorrenza annuale semplice (RRULE FREQ=YEARLY, senza COUNT, UNTIL, EXDATE né giorni della settimana, ogni anno nella stessa data) si ripete ogni anno; ogni altra ricorrenza importa solo la prima occorrenza come chiusura singola.": "Each calendar event becomes a closed day or period. Only a plain yearly recurrence (RRULE FREQ=YEARLY with no COUNT, UNTIL, EXDATE or weekdays, every year on the same date) repeats every year; any other recurrence imports only its first occurrence as a single closure.",
+  "Ogni evento del calendario diventa un giorno o un periodo di chiusura. Solo una ricorrenza annuale semplice (RRULE FREQ=YEARLY, senza COUNT, UNTIL né giorni della settimana, ogni anno nella stessa data) si ripete ogni anno: gli anni esclusi con EXDATE o spostati con RECURRENCE-ID restano aperti. Ogni altra ricorrenza importa solo la prima occorrenza come chiusura singola.": "Each calendar event becomes a closed day or period. Only a simple yearly recurrence (RRULE FREQ=YEARLY, without COUNT, UNTIL or weekdays, on the same date every year) repeats every year: the years excluded with EXDATE or moved with RECURRENCE-ID stay open. Any other recurrence imports only its first occurrence as a single closure.",
   "Ognissanti": "All Saints' Day",
   "Pasqua": "Easter Sunday",
   "Ricorrenza": "Recurrence",

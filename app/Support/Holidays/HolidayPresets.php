@@ -427,8 +427,15 @@ final class HolidayPresets
             $placeholders = implode(',', array_fill(0, count($legacy), '?'));
             if ($yearly === 1) {
                 $md = substr($row['start'], 5);
+                // A yearly row with excluded years (an ICS import with
+                // EXDATE) is not adopted: the rule closes the day every year
+                // and would silently drop those exceptions. It stays a
+                // closure of its own next to the rule's row.
+                $noExceptions = LibraryCalendar::hasAnnualExceptionsColumn($db)
+                    ? " AND (eccezioni_annuali IS NULL OR eccezioni_annuali = '' OR eccezioni_annuali = '[]')"
+                    : '';
                 $sql = "SELECT id FROM calendario_chiusure WHERE regola_festivita IS NULL AND sede_id IS NULL AND ricorrente_annuale = 1
-                        AND DATE_FORMAT(data_inizio, '%m-%d') = ? AND DATE_FORMAT(data_fine, '%m-%d') = ? AND descrizione IN ({$placeholders}) ORDER BY id LIMIT 1 FOR UPDATE";
+                        AND DATE_FORMAT(data_inizio, '%m-%d') = ? AND DATE_FORMAT(data_fine, '%m-%d') = ? AND descrizione IN ({$placeholders}){$noExceptions} ORDER BY id LIMIT 1 FOR UPDATE";
                 $params = array_merge([$md, $md], $legacy);
             } else {
                 $sql = "SELECT id FROM calendario_chiusure WHERE regola_festivita IS NULL AND sede_id IS NULL AND ricorrente_annuale = 0

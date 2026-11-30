@@ -8956,7 +8956,7 @@
   "Natale": "Juledag",
   "Nessuna chiusura configurata": "Ingen lukninger oprettet",
   "Ogni anno": "Hvert år",
-  "Ogni evento del calendario diventa un giorno o un periodo di chiusura. Solo una ricorrenza annuale semplice (RRULE FREQ=YEARLY, senza COUNT, UNTIL, EXDATE né giorni della settimana, ogni anno nella stessa data) si ripete ogni anno; ogni altra ricorrenza importa solo la prima occorrenza come chiusura singola.": "Hver kalenderbegivenhed bliver en lukkedag eller -periode. Kun en simpel årlig gentagelse (RRULE FREQ=YEARLY uden COUNT, UNTIL, EXDATE eller ugedage, hvert år på samme dato) gentages hvert år; enhver anden gentagelse importerer kun den første forekomst som en enkelt lukning.",
+  "Ogni evento del calendario diventa un giorno o un periodo di chiusura. Solo una ricorrenza annuale semplice (RRULE FREQ=YEARLY, senza COUNT, UNTIL né giorni della settimana, ogni anno nella stessa data) si ripete ogni anno: gli anni esclusi con EXDATE o spostati con RECURRENCE-ID restano aperti. Ogni altra ricorrenza importa solo la prima occorrenza come chiusura singola.": "Hver kalenderbegivenhed bliver en lukkedag eller -periode. Kun en simpel årlig gentagelse (RRULE FREQ=YEARLY, uden COUNT, UNTIL eller ugedage, på samme dato hvert år) gentages hvert år: de år, der er udelukket med EXDATE eller flyttet med RECURRENCE-ID, forbliver åbne. Enhver anden gentagelse importerer kun den første forekomst som en enkelt lukning.",
   "Ognissanti": "Allehelgensdag",
   "Pasqua": "Påskedag",
   "Ricorrenza": "Gentagelse",

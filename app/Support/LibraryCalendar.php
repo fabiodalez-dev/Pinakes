@@ -179,6 +179,7 @@ final class LibraryCalendar
     {
         self::$instances = [];
         self::$warningForColumn = [];
+        self::$annualExceptionsColumn = null;
     }
 
     /** @var array<int, bool> spl_object_id(db) => prestiti.warning_sent_for exists */
@@ -2168,13 +2169,31 @@ final class LibraryCalendar
         }
     }
 
+    /** @var \WeakMap<\mysqli, true>|null connections where calendario_chiusure.eccezioni_annuali exists */
+    private static ?\WeakMap $annualExceptionsColumn = null;
+
+    /**
+     * Whether calendario_chiusure.eccezioni_annuali exists
+     * (migrate_0.9.7-beta.2.sql). Only a column found is remembered per
+     * connection: a migration that adds it later in the same request is seen
+     * on the next call. A failed lookup throws, it is never read as "no
+     * column".
+     */
     public static function hasAnnualExceptionsColumn(\mysqli $db): bool
     {
+        self::$annualExceptionsColumn ??= new \WeakMap();
+        if (isset(self::$annualExceptionsColumn[$db])) {
+            return true;
+        }
         $result = $db->query("SHOW COLUMNS FROM calendario_chiusure WHERE Field = 'eccezioni_annuali'");
         if (!$result instanceof \mysqli_result) {
             throw new \RuntimeException('Calendar annual exceptions column lookup failed');
         }
-        return $result->num_rows > 0;
+        if ($result->num_rows > 0) {
+            self::$annualExceptionsColumn[$db] = true;
+            return true;
+        }
+        return false;
     }
 
     /**
