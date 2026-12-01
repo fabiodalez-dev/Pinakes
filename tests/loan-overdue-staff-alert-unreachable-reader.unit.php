@@ -198,7 +198,7 @@ try {
 
         $service->sendOverdueLoanNotifications();
         $row = $loanRow($loan);
-        $check($row['stato'] === 'in_ritardo' && (int) $row['sent'] === 0, 'A1 the loan is overdue and the reader notice stays to be retried');
+        $check($row['stato'] === 'in_ritardo' && (int) $row['sent'] !== 1, 'A1 the loan is overdue and the reader notice stays to be retried');
         $check($delivered($adminEmail, 'loan_overdue_admin', $loan) === 1, 'A2 the staff are e-mailed about it all the same');
         $check($notices($loan) === 1, 'A3 and get the in-app notice');
         $firstAttempts = $attempts($unreachableEmail);

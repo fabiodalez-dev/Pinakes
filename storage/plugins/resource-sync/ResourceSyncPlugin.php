@@ -763,7 +763,8 @@ class ResourceSyncPlugin
         $offset = max(0, $page - 1) * self::PAGE_SIZE;
         // A requested (desiderata) title is not a holding: keep it out of every list and change list.
         $stmt   = $this->db->prepare(
-            'SELECT id, titolo, updated_at, created_at
+            'SELECT id, titolo, updated_at, created_at,
+                    ' . $this->primaryAuthorSelect() . '
              FROM libri
              WHERE deleted_at IS NULL
                AND ' . \App\Support\BookVisibility::catalogue($this->db) . '
@@ -900,6 +901,7 @@ class ResourceSyncPlugin
         // CI-SOFT-DELETE-EXEMPT: a change list reports deletions too; changeListWhere() admits a deleted row only inside the 30-day tombstone window.
         $stmt = $this->db->prepare(
             'SELECT id, titolo, updated_at, created_at, deleted_at,
+                    ' . $this->primaryAuthorSelect() . ',
                     (' . $delisted . ') AS is_delisted,
                     ' . $newEntry . ' AS is_new_entry
              FROM libri
@@ -922,6 +924,32 @@ class ResourceSyncPlugin
         return $rows;
     }
 
+    /**
+     * SELECT-list fragment yielding `autore_principale`, so resourceLoc() can
+     * build the book's CANONICAL path. Without it book_path() fell back to the
+     * 'autore' placeholder and every <loc> of a book with an author was a URL
+     * the detail page answers with a 301.
+     *
+     * Mirrors the derivation of the page that issues that redirect
+     * (FrontendController::buildBookDetailStatic(): ruolo = 'principale' only,
+     * NOT co-authors — a book credited only to co-authors is canonical under
+     * /autore/...). With several 'principale' rows that query has no ORDER BY
+     * and reads the (libro_id, autore_id, ruolo) primary key in order, so
+     * ORDER BY la.autore_id is the closest deterministic match. Correlated on
+     * `libri.id` because both callers read `FROM libri` without an alias.
+     * Shared by fetchBooks() and fetchChangedBooks() so the resource list and
+     * the change list can never disagree on a resource's <loc>.
+     */
+    private function primaryAuthorSelect(): string
+    {
+        return "(SELECT a.nome
+                   FROM libri_autori la
+                   JOIN autori a ON a.id = la.autore_id
+                  WHERE la.libro_id = libri.id AND la.ruolo = 'principale'
+                  ORDER BY la.autore_id
+                  LIMIT 1) AS autore_principale";
+    }
+
     // ─── Utilities ────────────────────────────────────────────────────────────
 
     private function baseUrl(): string
@@ -937,6 +965,9 @@ class ResourceSyncPlugin
      * exclusively by that plugin. Otherwise falls back to the always-available
      * core book detail URL, so ResourceSync documents never emit <loc> URLs that
      * 404 for harvesters when the optional plugin is not installed/active.
+     *
+     * The row must carry `autore_principale` (see primaryAuthorSelect()) so
+     * the core URL is the canonical one the detail page serves without a 301.
      *
      * @param array<string, mixed> $book
      */

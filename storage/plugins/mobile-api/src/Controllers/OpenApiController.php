@@ -371,10 +371,9 @@ final class OpenApiController
                         'content'  => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/RegisterRequest']]],
                     ],
                     'responses' => [
-                        '201' => ['description' => 'Account created; verification email sent.', 'content' => $json],
+                        '201' => ['description' => 'Request accepted; a verification email is sent when the address is new. The answer is the same for an address that already has an account, to prevent member enumeration (the holder is notified by email instead). data carries email_verification and requires_approval.', 'content' => $json],
                         '400' => ['$ref' => '#/components/responses/UnprocessableEntity'],
                         '403' => ['$ref' => '#/components/responses/Forbidden'],
-                        '409' => ['description' => 'Email already registered.', 'content' => $json],
                         '429' => ['$ref' => '#/components/responses/TooManyRequests'],
                         '500' => ['$ref' => '#/components/responses/InternalError'],
                     ],

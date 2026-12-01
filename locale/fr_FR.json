@@ -9436,5 +9436,15 @@
   "Ripristina le scadenze prorogate dai giorni che rimuovo": "Rétablir les dates de retour prolongées par les jours que je retire",
   "Da usare se le date erano sbagliate. Senza questa opzione i lettori mantengono la scadenza già comunicata.": "À utiliser si les dates étaient erronées. Sans cette option, les lecteurs conservent la date de retour déjà communiquée.",
   "L'utente ha uno storico (prestiti, prenotazioni o altri dati collegati) e non può essere eliminato: è stato sospeso.": "Cet utilisateur a un historique (emprunts, réservations ou autres données liées) et ne peut pas être supprimé : le compte a été suspendu.",
-  "Impossibile eliminare: questi libri hanno prestiti o prenotazioni attive: %s": "Suppression impossible : ces livres ont des emprunts ou réservations actifs : %s"
+  "Impossibile eliminare: questi libri hanno prestiti o prenotazioni attive: %s": "Suppression impossible : ces livres ont des emprunts ou réservations actifs : %s",
+  "Il reverse proxy su questo server inoltra le richieste senza l'intestazione X-Forwarded-Proto: l'app riceverà «HTTPS richiesto» (426). Configura il proxy perché invii X-Forwarded-Proto con il protocollo usato dal client.": "Le proxy inverse de ce serveur transmet les requêtes sans l'en-tête X-Forwarded-Proto : l'application recevra «HTTPS requis» (426). Configurez le proxy pour qu'il envoie X-Forwarded-Proto avec le protocole utilisé par le client.",
+  "Il titolo uniforme non può superare 255 caratteri.": "Le titre uniforme ne peut pas dépasser 255 caractères.",
+  "Il titolo uniforme è obbligatorio.": "Le titre uniforme est obligatoire.",
+  "Lo spoglio è arrivato incompleto al server e nessuna modifica è stata salvata. Ricarica la pagina e riprova; se il fascicolo ha molti articoli, aumenta il limite max_input_vars di PHP.": "Le dépouillement est arrivé incomplet sur le serveur et aucune modification n'a été enregistrée. Rechargez la page et réessayez ; si le numéro contient beaucoup d'articles, augmentez la limite max_input_vars de PHP.",
+  "Mostrati %d–%d di %d record.": "Affichage de %d–%d sur %d notices.",
+  "Qualcuno ha provato a registrarsi con questo indirizzo email, ma esiste già un account associato.": "Quelqu'un a essayé de s'inscrire avec cette adresse e-mail, mais un compte y est déjà associé.",
+  "Questo è il barcode di base della testata, uguale per tutti i suoi fascicoli: lascia il campo vuoto oppure inserisci il codice completo di add-on.": "C'est le code-barres de base du titre, identique pour tous ses numéros : laissez le champ vide ou saisissez le code complet avec l'add-on.",
+  "Se non sei stato tu, puoi ignorare questa email.": "Si ce n'était pas vous, vous pouvez ignorer cet e-mail.",
+  "Se sei stato tu, accedi con le tue credenziali oppure reimposta la password.": "Si c'était vous, connectez-vous avec vos identifiants ou réinitialisez votre mot de passe.",
+  "Tentativo di registrazione con il tuo indirizzo email": "Tentative d'inscription avec votre adresse e-mail"
 }

@@ -204,6 +204,82 @@ test.describe.serial('REICAT/SBN — book form', () => {
 });
 
 // ════════════════════════════════════════════════════════════════════════════
+// Phase 1b — Book form: a BID typed by hand is saved, and can be cleared
+// ════════════════════════════════════════════════════════════════════════════
+test.describe.serial('REICAT/SBN — book identifiers typed by hand', () => {
+  /** @type {import('@playwright/test').BrowserContext} */
+  let context;
+  /** @type {import('@playwright/test').Page} */
+  let page;
+  let bookId = 0;
+  const RUN = `RSB${Date.now()}`;
+
+  async function openReicatPanel() {
+    const toggle = page.locator('#reicat-sbn-toggle');
+    await expect(toggle).toBeVisible();
+    if (await toggle.getAttribute('aria-expanded') !== 'true') {
+      await toggle.click();
+    }
+    await expect(page.locator('#reicat-sbn-body')).toBeVisible();
+  }
+  async function saveBook() {
+    await page.locator('#bookForm button[type="submit"]').click();
+    const swalConfirm = page.locator('.swal2-confirm');
+    if (await swalConfirm.isVisible({ timeout: 5000 }).catch(() => false)) {
+      await swalConfirm.click();
+    }
+    await page.waitForURL(/admin\/books(?!.*edit)/, { timeout: 30000 });
+  }
+
+  test.beforeAll(async ({ browser }) => {
+    context = await browser.newContext();
+    page = await context.newPage();
+    await loginAsAdmin(page);
+    dbQuery(`INSERT INTO libri (titolo, copie_totali, copie_disponibili) VALUES ('${RUN} BID', 1, 1)`);
+    bookId = parseInt(dbQuery(`SELECT id FROM libri WHERE titolo = '${RUN} BID' AND deleted_at IS NULL ORDER BY id DESC LIMIT 1`), 10) || 0;
+  });
+  test.afterAll(async () => {
+    if (bookId > 0) dbQuery(`UPDATE libri SET deleted_at = NOW() WHERE id = ${bookId}`);
+    await context?.close();
+  });
+
+  test('1b.1 a BID pasted into the visible field is stored with its polo', async () => {
+    test.skip(bookId === 0, 'test book not created');
+    await page.goto(`${BASE}/admin/books/edit/${bookId}`);
+    await page.waitForLoadState('domcontentloaded');
+    await openReicatPanel();
+    await page.fill('#sbn_bid', 'IT\\ICCU\\RMB\\0769708');
+    await page.fill('#sbn_polo', '');
+    await saveBook();
+
+    await page.goto(`${BASE}/admin/books/edit/${bookId}`);
+    await page.waitForLoadState('domcontentloaded');
+    await openReicatPanel();
+    await expect(page.locator('#sbn_bid')).toHaveValue('IT\\ICCU\\RMB\\0769708');
+    await expect(page.locator('#sbn_polo')).toHaveValue('RMB');
+  });
+
+  test('1b.2 emptying BID and polo and choosing "Non specificato" clears them', async () => {
+    test.skip(bookId === 0, 'test book not created');
+    dbQuery(`UPDATE libri SET sbn_authority_level = '95' WHERE id = ${bookId}`);
+    await page.goto(`${BASE}/admin/books/edit/${bookId}`);
+    await page.waitForLoadState('domcontentloaded');
+    await openReicatPanel();
+    await page.fill('#sbn_bid', '');
+    await page.fill('#sbn_polo', '');
+    await page.selectOption('#sbn_authority_level', '');
+    await saveBook();
+
+    await page.goto(`${BASE}/admin/books/edit/${bookId}`);
+    await page.waitForLoadState('domcontentloaded');
+    await openReicatPanel();
+    await expect(page.locator('#sbn_bid')).toHaveValue('');
+    await expect(page.locator('#sbn_polo')).toHaveValue('');
+    await expect(page.locator('#sbn_authority_level')).toHaveValue('');
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════════
 // Phase 2 — Author form: SBN authority panel
 // ════════════════════════════════════════════════════════════════════════════
 test.describe.serial('REICAT/SBN — author authority', () => {
@@ -264,5 +340,98 @@ test.describe.serial('REICAT/SBN — author authority', () => {
 
     await page.unroute(`**/admin/authors/${authorId}/lookup-ccn`);
     await page.unroute(`**/admin/authors/${authorId}/apply-authority`);
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════════
+// Phase 2b — Author form: what the admin types is saved, "Applica" keeps it
+// ════════════════════════════════════════════════════════════════════════════
+test.describe.serial('REICAT/SBN — author authority persistence', () => {
+  /** @type {import('@playwright/test').BrowserContext} */
+  let context;
+  /** @type {import('@playwright/test').Page} */
+  let page;
+  let authorId = 0;
+  const RUN = `RSA${Date.now()}`;
+
+  async function saveAuthor() {
+    await page.locator('#edit-author-form button[type="submit"]').click();
+    const swalConfirm = page.locator('.swal2-confirm');
+    await swalConfirm.waitFor({ state: 'visible', timeout: 5000 });
+    await swalConfirm.click();
+    await page.waitForURL(/admin\/authors(?!\/edit)/, { timeout: 30000 });
+  }
+  async function openAuthor() {
+    await page.goto(`${BASE}/admin/authors/edit/${authorId}`);
+    await page.waitForLoadState('domcontentloaded');
+    await expect(page.locator('#reicat-authority-panel')).toBeVisible();
+  }
+
+  test.beforeAll(async ({ browser }) => {
+    context = await browser.newContext();
+    page = await context.newPage();
+    await loginAsAdmin(page);
+    dbQuery(`INSERT INTO autori (nome) VALUES ('${RUN} Autore')`);
+    authorId = parseInt(dbQuery(`SELECT id FROM autori WHERE nome = '${RUN} Autore' ORDER BY id DESC LIMIT 1`), 10) || 0;
+  });
+  test.afterAll(async () => {
+    if (authorId > 0) dbQuery(`DELETE FROM autori WHERE id = ${authorId}`);
+    await context?.close();
+  });
+
+  test('2b.1 CCN and role typed by hand survive "Salva"', async () => {
+    test.skip(authorId === 0, 'test author not created');
+    await openAuthor();
+    await page.fill('#ccn', 'IT\\ICCU\\CFIV\\000123');
+    await page.fill('#qualifier_role', 'santo');
+    await saveAuthor();
+
+    await openAuthor();
+    await expect(page.locator('#ccn')).toHaveValue('IT\\ICCU\\CFIV\\000123');
+    await expect(page.locator('#qualifier_role')).toHaveValue('santo');
+  });
+
+  test('2b.2 clearing the fields and saving empties them', async () => {
+    test.skip(authorId === 0, 'test author not created');
+    await openAuthor();
+    await page.fill('#ccn', '');
+    await page.fill('#qualifier_role', '');
+    await saveAuthor();
+
+    await openAuthor();
+    await expect(page.locator('#ccn')).toHaveValue('');
+    await expect(page.locator('#qualifier_role')).toHaveValue('');
+  });
+
+  test('2b.3 "Applica" on a date-less candidate keeps CCN, role and dates', async () => {
+    test.skip(authorId === 0, 'test author not created');
+    dbQuery(`UPDATE autori SET ccn = 'IT\\\\ICCU\\\\RAVV\\\\034152', qualifier_role = 'santo', qualifier_dates = '1181-1226' WHERE id = ${authorId}`);
+    // Only the external SBN lookup is mocked; apply-authority runs for real.
+    await page.route(`**/admin/authors/${authorId}/lookup-ccn`, async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          name: 'Francesco',
+          candidates: [{ authorized_form: "Francesco d'Assisi", qualifier_dates: '', raw: "Francesco d'Assisi", count: 3, sample_bid: '' }],
+        }),
+      });
+    });
+
+    await openAuthor();
+    await page.locator('#reicat-lookup-btn').click();
+    const apply = page.locator('#reicat-lookup-results button', { hasText: /Applica|Apply|Anwenden|Appliquer/ });
+    await apply.waitFor({ state: 'visible', timeout: 8000 });
+    const applied = page.waitForResponse((r) => r.url().includes(`/admin/authors/${authorId}/apply-authority`));
+    await apply.click();
+    expect((await applied).status()).toBe(200);
+    await page.unroute(`**/admin/authors/${authorId}/lookup-ccn`);
+
+    await openAuthor();
+    await expect(page.locator('#sbn_authorized_form')).toHaveValue("Francesco d'Assisi");
+    await expect(page.locator('#ccn')).toHaveValue('IT\\ICCU\\RAVV\\034152');
+    await expect(page.locator('#qualifier_role')).toHaveValue('santo');
+    await expect(page.locator('#qualifier_dates')).toHaveValue('1181-1226');
   });
 });

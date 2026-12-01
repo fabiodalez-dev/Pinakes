@@ -162,6 +162,19 @@ class SRUServer
     ];
 
     /**
+     * Record schemas this server can answer: short name => schema identifier.
+     * explain advertises the identifiers, and a searchRetrieve recordSchema
+     * may be either form (resolveRecordSchema()).
+     */
+    private const RECORD_SCHEMAS = [
+        'marcxml'    => 'info:srw/schema/1/marcxml-v1.1',
+        'dc'         => 'info:srw/schema/1/dc-v1.1',
+        'mods'       => 'info:srw/schema/1/mods-v3.6',
+        'oai_dc'     => 'http://www.openarchives.org/OAI/2.0/oai_dc/',
+        'unimarcxml' => 'info:srw/schema/8/unimarcxml-v0.1',
+    ];
+
+    /**
      * Constructor
      *
      * @param mysqli $db Database connection
@@ -187,12 +200,23 @@ class SRUServer
 
         // Sanitize input parameters (OWASP: Input Validation)
         $operation = $this->sanitizeString($params['operation'] ?? '');
-        $version = $this->sanitizeString($params['version'] ?? '1.2');
+        $version = $this->requestVersion($params);
 
-        // SRU 1.2: a request without an operation parameter is an explain
-        // request (the base URL alone must describe the server).
+        // No operation parameter. In SRU 1.x the bare base URL is an explain
+        // request (it must describe the server). SRU 2.0 has no operation
+        // parameter at all: the operation follows from the request, query
+        // meaning searchRetrieve, scanClause meaning scan, neither meaning
+        // explain. In 1.x a query without an operation was invalid anyway, so
+        // answering it is harmless. An explicit operation is never overridden.
+        // Inferred before logAccess() so the log records the real operation.
         if ($operation === '') {
-            $operation = 'explain';
+            if ($this->sanitizeString($params['query'] ?? '') !== '') {
+                $operation = 'searchRetrieve';
+            } elseif ($this->sanitizeString($params['scanClause'] ?? '') !== '') {
+                $operation = 'scan';
+            } else {
+                $operation = 'explain';
+            }
         }
 
         // Log request
@@ -230,6 +254,24 @@ class SRUServer
 
             return $this->errorResponse(1, 'An internal error occurred. Please contact the administrator.', $version, $operation);
         }
+    }
+
+    /**
+     * The SRU version a request is answered in.
+     *
+     * A version parameter is used as sent (unknown values included, they are
+     * handled where they matter). Without one the answer is SRU 1.2, unless
+     * the request carries recordXMLEscaping: that parameter exists only in
+     * SRU 2.0, whose clients need not send a version at all. Nothing else
+     * selects 2.0, so a 1.x client that omits version keeps the 1.2 envelope.
+     */
+    private function requestVersion(array $params): string
+    {
+        $version = $this->sanitizeString($params['version'] ?? '');
+        if ($version !== '') {
+            return $version;
+        }
+        return $this->sanitizeString($params['recordXMLEscaping'] ?? '') !== '' ? '2.0' : '1.2';
     }
 
     /**
@@ -282,7 +324,7 @@ class SRUServer
      */
     private function handleExplain(array $params): string
     {
-        $version = $this->sanitizeString($params['version'] ?? '1.2');
+        $version = $this->requestVersion($params);
         $env = $this->envelope($version, 'explain');
         $recordPacking = $this->resolveRecordPacking($params, $env['v2']);
         if ($recordPacking === null) {
@@ -393,13 +435,7 @@ class SRUServer
         $explain->appendChild($schemaInfo);
 
         $supportedFormats = explode(',', $this->settings['supported_formats'] ?? 'marcxml,dc');
-        $formatSchemas = [
-            'marcxml'    => 'info:srw/schema/1/marcxml-v1.1',
-            'dc'         => 'info:srw/schema/1/dc-v1.1',
-            'mods'       => 'info:srw/schema/1/mods-v3.6',
-            'oai_dc'     => 'http://www.openarchives.org/OAI/2.0/oai_dc/',
-            'unimarcxml' => 'info:srw/schema/8/unimarcxml-v0.1',
-        ];
+        $formatSchemas = self::RECORD_SCHEMAS;
 
         foreach ($supportedFormats as $format) {
             $format = trim($format);
@@ -541,7 +577,7 @@ class SRUServer
      */
     private function handleSearchRetrieve(array $params): string
     {
-        $version = $this->sanitizeString($params['version'] ?? '1.2');
+        $version = $this->requestVersion($params);
         $query = $this->sanitizeString($params['query'] ?? '');
 
         // startRecord / maximumRecords are non-negative integers (startRecord
@@ -560,7 +596,11 @@ class SRUServer
             $maxRaw ?? (int) ($this->settings['default_records'] ?? 10),
             (int) ($this->settings['max_records'] ?? 100)
         ));
-        $recordSchema = $this->sanitizeString($params['recordSchema'] ?? $this->settings['default_format'] ?? 'marcxml');
+        $recordSchema = $this->sanitizeString($params['recordSchema'] ?? '');
+        if ($recordSchema === '') {
+            // Absent or empty: the configured default format.
+            $recordSchema = $this->sanitizeString($this->settings['default_format'] ?? '') ?: 'marcxml';
+        }
         $v2 = $this->envelope($version, 'searchRetrieve')['v2'];
         $recordPacking = $this->resolveRecordPacking($params, $v2);
         if ($recordPacking === null) {
@@ -570,6 +610,13 @@ class SRUServer
         // Validate query parameter
         if (empty($query)) {
             return $this->errorResponse(7, 'Mandatory parameter not supplied: query', $version);
+        }
+
+        // The schema may be a short name or the identifier explain advertises;
+        // anything else is diagnostic 66, never an internal error.
+        $schemaKey = $this->resolveRecordSchema($recordSchema);
+        if ($schemaKey === null) {
+            return $this->errorResponse(66, 'Unknown schema for retrieval', $version, 'searchRetrieve', $recordSchema);
         }
 
         // DOS PROTECTION: Limit pagination offset to prevent resource exhaustion
@@ -614,7 +661,7 @@ class SRUServer
             }
 
             // Format response
-            return $this->formatSearchResponse($version, $query, $totalRecords, $startRecord, count($records), $records, $recordSchema, $maximumRecords, $recordPacking);
+            return $this->formatSearchResponse($version, $query, $totalRecords, $startRecord, count($records), $records, $recordSchema, $maximumRecords, $recordPacking, $schemaKey);
         } catch (\Z39Server\Exceptions\UnsupportedIndexException $e) {
             return $this->errorResponse(16, 'Unsupported index', $version, 'searchRetrieve', $e->getMessage());
         } catch (\Z39Server\Exceptions\InvalidCQLSyntaxException | \Z39Server\Exceptions\UnsupportedRelationException $e) {
@@ -639,7 +686,7 @@ class SRUServer
      */
     private function handleScan(array $params): string
     {
-        $version = $this->sanitizeString($params['version'] ?? '1.2');
+        $version = $this->requestVersion($params);
         $scanClause = $this->sanitizeString($params['scanClause'] ?? '');
         $positionRaw = $this->integerParam($params, 'responsePosition', signed: $version === '2.0');
         $termsRaw = $this->integerParam($params, 'maximumTerms');
@@ -668,7 +715,7 @@ class SRUServer
             $ast = $parser->parse($scanClause);
             $condition = $this->extractScanCondition($ast, $scanClause);
 
-            $terms = $this->performScanQuery($condition['index'], $condition['value'], $maximumTerms, $responsePosition, $version === '2.0');
+            $terms = $this->performScanQuery($condition['index'], $condition['value'], $maximumTerms, $responsePosition);
 
             return $this->formatScanResponse($version, $scanClause, $terms, $responsePosition, $maximumTerms);
         } catch (\Z39Server\Exceptions\UnsupportedIndexException $e) {
@@ -763,6 +810,14 @@ class SRUServer
         'durata_minuti', 'interpreti', 'classificazione_eta',
         'rda_content_type', 'rda_media_type', 'rda_carrier_type',
     ];
+
+    /**
+     * copie columns the record formatters may read. copie.note is a staff
+     * field (admin book page, staff mobile API) and this endpoint is public,
+     * so it and any future staff column must never reach a formatter. Add a
+     * column here only when a formatter starts publishing it.
+     */
+    private const PUBLIC_COPY_COLUMNS = ['libro_id', 'numero_inventario', 'stato'];
 
     /** @var string|null "l.col, l.col, …" for this install's libri columns */
     private ?string $publicBookColumnsCache = null;
@@ -925,7 +980,11 @@ class SRUServer
         $bookIds = array_column($records, 'id');
         $idsStr = implode(',', array_map('intval', $bookIds));
 
-        $sql = "SELECT * FROM copie WHERE libro_id IN ($idsStr) ORDER BY libro_id, numero_inventario";
+        $columns = implode(', ', array_map(
+            static fn(string $col): string => '`' . $col . '`',
+            self::PUBLIC_COPY_COLUMNS
+        ));
+        $sql = "SELECT $columns FROM copie WHERE libro_id IN ($idsStr) ORDER BY libro_id, numero_inventario";
         try {
             $result = $this->db->query($sql);
 
@@ -1754,7 +1813,8 @@ class SRUServer
      * @param int $startRecord Start record position
      * @param int $returnedRecords Number of records returned
      * @param array $records Record data
-     * @param string $recordSchema Record format
+     * @param string $recordSchema Record schema as the client sent it (echoed)
+     * @param string|null $schemaKey Resolved short schema name (RECORD_SCHEMAS key)
      * @return string XML response
      */
     private function formatSearchResponse(
@@ -1766,7 +1826,8 @@ class SRUServer
         array $records,
         string $recordSchema,
         int $maximumRecords = 10,
-        string $recordPacking = 'xml'
+        string $recordPacking = 'xml',
+        ?string $schemaKey = null
     ): string {
         $xml = new \DOMDocument('1.0', 'UTF-8');
         $xml->formatOutput = true;
@@ -1788,18 +1849,10 @@ class SRUServer
         }
         $root->appendChild($this->envelopeElement($xml, $env, 'numberOfRecords', (string) $totalRecords));
 
-        $schemaKey = strtolower($recordSchema);
+        $schemaKey ??= $this->resolveRecordSchema($recordSchema) ?? strtolower($recordSchema);
         $formatter = RecordFormatter::create($schemaKey, $xml);
 
-        // FIX 5: use mods-v3.6 consistently
-        $schemaUriMap = [
-            'marcxml'    => 'info:srw/schema/1/marcxml-v1.1',
-            'dc'         => 'info:srw/schema/1/dc-v1.1',
-            'mods'       => 'info:srw/schema/1/mods-v3.6',
-            'oai_dc'     => 'http://www.openarchives.org/OAI/2.0/oai_dc/',
-            'unimarcxml' => 'info:srw/schema/8/unimarcxml-v0.1',
-        ];
-        $schemaUri = $schemaUriMap[$schemaKey] ?? $recordSchema;
+        $schemaUri = self::RECORD_SCHEMAS[$schemaKey] ?? $recordSchema;
 
         // <records> is optional and must not be emitted empty.
         if ($records !== []) {
@@ -2004,9 +2057,11 @@ class SRUServer
      * A larger N (SRU 2.0) moves the list further back: it still begins
      * N - 1 terms before the start term and holds $limit of them, so the
      * terms nearest to the start term are left out.
-     * SRU 2.0 also accepts a negative position, skipping that many terms
-     * after the nearest term. For a missing start term, the next existing
-     * term is the nearest, just as it is for a position of 1.
+     * A position of 0 starts with the first term after the start term, and
+     * a negative position (SRU 2.0) skips that many further terms. Only terms
+     * equal to the start term in the index collation are "the start term",
+     * so when it is absent the first later term is listed at position 0, the
+     * same in 1.x and 2.0.
      * Either side comes back shorter when the index ends there.
      *
      * @return list<array{value:string, frequency:int}>
@@ -2015,8 +2070,7 @@ class SRUServer
         string $index,
         string $start,
         int $limit,
-        int $responsePosition,
-        bool $v2
+        int $responsePosition
     ): array {
         $index = strtolower($index);
         $sources = $this->scanTermSources($index);
@@ -2029,9 +2083,9 @@ class SRUServer
         $start = trim($start);
 
         if ($responsePosition <= 0) {
-            return $v2
-                ? $this->scanTerms($sources, '>=', $start, $limit, 1 - $responsePosition)
-                : $this->scanTerms($sources, '>', $start, $limit);
+            // '>' is evaluated in the column collation, so every spelling equal
+            // to the start term is left out and no later term is ever skipped.
+            return $this->scanTerms($sources, '>', $start, $limit, -$responsePosition);
         }
 
         // The list begins $preceding terms before the start term. When that is
@@ -2201,6 +2255,30 @@ class SRUServer
     }
 
     /**
+     * The short name (RECORD_SCHEMAS key) of a recordSchema the client sent,
+     * given either as a short name or as its schema identifier, both matched
+     * case-insensitively (a trailing slash on an identifier is not
+     * significant). Null when the server does not know the schema.
+     */
+    private function resolveRecordSchema(string $asked): ?string
+    {
+        $asked = strtolower(trim($asked));
+        if ($asked === '') {
+            return null;
+        }
+        if (isset(self::RECORD_SCHEMAS[$asked])) {
+            return $asked;
+        }
+        $bare = rtrim($asked, '/');
+        foreach (self::RECORD_SCHEMAS as $key => $uri) {
+            if (rtrim(strtolower($uri), '/') === $bare) {
+                return $key;
+            }
+        }
+        return null;
+    }
+
+    /**
      * Sanitize string input (OWASP: Input Validation)
      *
      * @param mixed $input Input value
@@ -2240,32 +2318,48 @@ class SRUServer
      */
     private function logAccess(string $operation, array $params): void
     {
-        if ($this->settings['enable_logging'] !== 'true') {
+        if (($this->settings['enable_logging'] ?? 'false') !== 'true') {
             return;
         }
 
-        $ipAddress = $_SERVER['REMOTE_ADDR'] ?? 'unknown';
-        $userAgent = $_SERVER['HTTP_USER_AGENT'] ?? '';
-        $query = $params['query'] ?? null;
-        $format = $params['recordSchema'] ?? null;
+        // Logging must never fail a request: every value is fitted to its
+        // column (strict sql_mode rejects an over-long value with an
+        // exception) and any database error is only reported.
+        try {
+            $ipAddress = mb_substr((string) ($_SERVER['REMOTE_ADDR'] ?? 'unknown'), 0, 45);
+            $userAgentRaw = $_SERVER['HTTP_USER_AGENT'] ?? '';
+            $userAgent = is_string($userAgentRaw) ? mb_strcut($userAgentRaw, 0, 65535, 'UTF-8') : '';
+            $operation = mb_substr($operation, 0, 50);
+            $query = isset($params['query']) && is_string($params['query'])
+                ? mb_strcut($params['query'], 0, 65535, 'UTF-8')
+                : null;
+            $format = null;
+            if (isset($params['recordSchema']) && is_string($params['recordSchema'])) {
+                // A schema identifier is logged as its short name, not as a
+                // cut-off prefix of the URI.
+                $format = $this->resolveRecordSchema($params['recordSchema'])
+                    ?? mb_substr($params['recordSchema'], 0, 20);
+            }
 
-        $stmt = $this->db->prepare("
-            INSERT INTO z39_access_logs (ip_address, user_agent, operation, query, format, created_at)
-            VALUES (?, ?, ?, ?, ?, NOW())
-        ");
+            $stmt = $this->db->prepare("
+                INSERT INTO z39_access_logs (ip_address, user_agent, operation, query, format, created_at)
+                VALUES (?, ?, ?, ?, ?, NOW())
+            ");
+            if ($stmt === false) {
+                return;
+            }
 
-        // FIX 4: null guard — table may be unavailable (e.g. during migration)
-        if ($stmt === false) {
-            return;
+            $stmt->bind_param('sssss', $ipAddress, $userAgent, $operation, $query, $format);
+            $stmt->execute();
+
+            // Store insert_id to avoid race condition in updateAccessLog
+            $this->lastLogId = $stmt->insert_id ?: null;
+
+            $stmt->close();
+        } catch (\Throwable $e) {
+            $this->lastLogId = null;
+            \App\Support\SecureLogger::warning('[SRU Server] access log write failed: ' . $e->getMessage());
         }
-
-        $stmt->bind_param('sssss', $ipAddress, $userAgent, $operation, $query, $format);
-        $stmt->execute();
-
-        // Store insert_id to avoid race condition in updateAccessLog
-        $this->lastLogId = $stmt->insert_id ?: null;
-
-        $stmt->close();
     }
 
     /**
@@ -2277,23 +2371,27 @@ class SRUServer
      */
     private function updateAccessLog(int $responseTime, int $httpStatus, ?string $errorMessage = null): void
     {
-        if ($this->settings['enable_logging'] !== 'true' || $this->lastLogId === null) {
+        if (($this->settings['enable_logging'] ?? 'false') !== 'true' || $this->lastLogId === null) {
             return;
         }
 
-        // Update the specific log entry by ID (avoids race condition)
-        $stmt = $this->db->prepare("
-            UPDATE z39_access_logs
-            SET response_time_ms = ?,
-                http_status = ?,
-                error_message = ?
-            WHERE id = ?
-        ");
+        try {
+            // Update the specific log entry by ID (avoids race condition)
+            $stmt = $this->db->prepare("
+                UPDATE z39_access_logs
+                SET response_time_ms = ?,
+                    http_status = ?,
+                    error_message = ?
+                WHERE id = ?
+            ");
 
-        if ($stmt) {
-            $stmt->bind_param('iisi', $responseTime, $httpStatus, $errorMessage, $this->lastLogId);
-            $stmt->execute();
-            $stmt->close();
+            if ($stmt) {
+                $stmt->bind_param('iisi', $responseTime, $httpStatus, $errorMessage, $this->lastLogId);
+                $stmt->execute();
+                $stmt->close();
+            }
+        } catch (\Throwable $e) {
+            \App\Support\SecureLogger::warning('[SRU Server] access log update failed: ' . $e->getMessage());
         }
     }
 }

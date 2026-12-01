@@ -390,10 +390,10 @@ Traccia tutte le richieste SRU:
 - Errori
 
 #### z39_rate_limits
-Traccia i limiti di rate per IP:
-- Indirizzo IP
+Traccia i limiti di rate per IP (contatore a finestra fissa, una riga per IP e finestra):
+- Indirizzo IP (`sbn|<ip>` per la ricerca `/api/sbn/search`, che ha un limite separato dall'endpoint SRU)
 - Numero richieste
-- Finestra temporale
+- Finestra temporale: `window_start` è l'inizio della finestra di conteggio, in UTC
 
 ### Query di Monitoring
 

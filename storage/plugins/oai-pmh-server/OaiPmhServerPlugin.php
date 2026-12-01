@@ -419,7 +419,13 @@ class OaiPmhServerPlugin
     // OAI-PMH 2.0 spec explicitly allows this value and harvesters handle it
     // gracefully. This matches the existing "table missing" branch which also
     // returns silently.
-    private function installTriggers(): void
+    //
+    // $only restricts the run to the named triggers (the lazy heal in
+    // healMissingTriggers() passes just the per-set ones it found missing,
+    // so a GET request never drops and re-creates trg_libri_soft_delete).
+    // null = all three, the ensureSchema() behaviour.
+    /** @param list<string>|null $only */
+    private function installTriggers(?array $only = null): void
     {
         $triggers = [
             'trg_libri_soft_delete' => [
@@ -484,6 +490,10 @@ class OaiPmhServerPlugin
             return ((int) ($row['c'] ?? 0)) > 0;
         };
 
+        if ($only !== null) {
+            $triggers = array_intersect_key($triggers, array_flip($only));
+        }
+
         foreach ($triggers as $name => $def) {
             $table = $this->db->real_escape_string($def['table']);
             // Watched table missing (e.g. archives or emeroteca not installed).
@@ -516,37 +526,124 @@ class OaiPmhServerPlugin
                 );
             }
         }
+        $this->resetTriggerCache();
     }
 
     /**
-     * FIX F058 helper: returns true when at least one soft-delete trigger
-     * is actually installed in the current schema. Used by oaiIdentify()
-     * to decide between deletedRecord=persistent and deletedRecord=no, so
-     * we never falsely promise persistent tracking to OAI harvesters when
-     * the underlying triggers failed to install (missing TRIGGER privilege,
-     * shared hosting restrictions, etc.). Result is cached per request.
+     * FIX F058 helper: true when every deletion the repository can expose is
+     * actually recorded, i.e. Identify may advertise deletedRecord=persistent.
+     *
+     * That means the libri trigger AND, for each per-set source currently
+     * exposed (archives, periodicals), that set's own trigger. "Any of the
+     * three" was not enough: the libri trigger alone kept the promise up while
+     * periodical mastheads (hard-deleted) vanished without a tombstone because
+     * trg_emeroteca_hard_delete had never been created (Emeroteca enabled
+     * after OAI-PMH). healMissingTriggers() installs the per-set triggers
+     * lazily, so on a healthy install the two definitions agree; they differ
+     * only when a trigger truly cannot be created (no TRIGGER privilege,
+     * missing tombstone table), where 'no' is the honest answer. Callers treat
+     * false as "reveal no deleted status". Cached per request.
      */
     private ?bool $triggersActiveCache = null;
+
+    /** @var list<string>|null */
+    private ?array $installedTriggersCache = null;
 
     private function hasActiveTriggers(): bool
     {
         if ($this->triggersActiveCache !== null) {
             return $this->triggersActiveCache;
         }
+        $installed = $this->installedTriggers();
+        $active = in_array('trg_libri_soft_delete', $installed, true)
+            && (!$this->isArchivesSetExposed() || in_array('trg_archival_soft_delete', $installed, true))
+            && (!$this->isPeriodicalsSetExposed() || in_array('trg_emeroteca_hard_delete', $installed, true));
+        $this->triggersActiveCache = $active;
+        return $active;
+    }
+
+    /**
+     * Names of this plugin's deletion triggers present in the current schema
+     * (one INFORMATION_SCHEMA query, cached per request).
+     *
+     * @return list<string>
+     */
+    private function installedTriggers(): array
+    {
+        if ($this->installedTriggersCache !== null) {
+            return $this->installedTriggersCache;
+        }
+        $names = [];
         $res = $this->db->query(
-            "SELECT COUNT(*) AS c FROM INFORMATION_SCHEMA.TRIGGERS
+            "SELECT TRIGGER_NAME FROM INFORMATION_SCHEMA.TRIGGERS
               WHERE TRIGGER_SCHEMA = DATABASE()
                 AND TRIGGER_NAME IN ('trg_libri_soft_delete', 'trg_archival_soft_delete',
                                      'trg_emeroteca_hard_delete')"
         );
-        $active = false;
         if ($res instanceof \mysqli_result) {
-            $row = $res->fetch_assoc();
+            while ($row = $res->fetch_assoc()) {
+                $names[] = (string) $row['TRIGGER_NAME'];
+            }
             $res->free();
-            $active = ((int) ($row['c'] ?? 0)) > 0;
         }
-        $this->triggersActiveCache = $active;
-        return $active;
+
+        return $this->installedTriggersCache = $names;
+    }
+
+    private function resetTriggerCache(): void
+    {
+        $this->installedTriggersCache = null;
+        $this->triggersActiveCache = null;
+    }
+
+    /**
+     * Lazily install the per-set deletion triggers whose watched table
+     * appeared after this plugin's ensureSchema() ran.
+     *
+     * installTriggers() skips a trigger whose watched table is missing, and
+     * ensureSchema() is not re-run when Emeroteca or Archives is enabled later
+     * (nor when Emeroteca is reinstalled: dropping its table drops the
+     * trigger). Every OAI request now checks before answering, so no masthead
+     * or archival unit is ever served to a harvester without its deletion
+     * being recorded. Rows deleted while the trigger was missing, before this
+     * heal ran, left no trace and cannot get a tombstone retroactively.
+     *
+     * Gated on table existence, not on the owning plugin being active, the
+     * same as installTriggers(): a temporarily deactivated Emeroteca must
+     * still have its deletions recorded. Never fatal: a failure is logged and
+     * the request goes on (Identify then honestly says deletedRecord=no).
+     */
+    private function healMissingTriggers(): void
+    {
+        $installed = $this->installedTriggers();
+        // No libri trigger = the install cannot create triggers at all (shared
+        // hosting without the TRIGGER privilege) or OAI's own schema step has
+        // not run. Retrying a failing CREATE TRIGGER on every request would be
+        // pure overhead, and Identify already says deletedRecord=no.
+        if (!in_array('trg_libri_soft_delete', $installed, true)) {
+            return;
+        }
+        $missing = [];
+        if ($this->periodicalsTableExists() && !in_array('trg_emeroteca_hard_delete', $installed, true)) {
+            $missing[] = 'trg_emeroteca_hard_delete';
+        }
+        if ($this->hasArchivalUnitsTable() && !in_array('trg_archival_soft_delete', $installed, true)) {
+            $missing[] = 'trg_archival_soft_delete';
+        }
+        if ($missing === []) {
+            return;
+        }
+        try {
+            // ConfigStore sets MYSQLI_REPORT_STRICT: a refused CREATE TRIGGER,
+            // or a concurrent request that created it first, throws here.
+            $this->installTriggers($missing);
+        } catch (\Throwable $e) {
+            SecureLogger::warning(
+                '[OaiPmhServer] could not install deletion trigger(s) ' . implode(', ', $missing)
+                . ': ' . $e->getMessage()
+            );
+        }
+        $this->resetTriggerCache();
     }
 
     // ── Hook registration ─────────────────────────────────────────────────────
@@ -663,6 +760,11 @@ class OaiPmhServerPlugin
             $body   = (array) ($request->getParsedBody() ?? []);
             $params = array_merge($params, $body);
         }
+
+        // Before answering anything (Identify included): a per-set source
+        // enabled after this plugin needs its deletion trigger in place
+        // before any of its records can reach a harvester.
+        $this->healMissingTriggers();
 
         // Purge expired tokens probabilistically (1% chance) to avoid per-request overhead.
         if (random_int(0, 99) === 0) {

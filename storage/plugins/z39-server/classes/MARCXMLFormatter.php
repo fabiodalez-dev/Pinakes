@@ -283,10 +283,7 @@ class MARCXMLFormatter extends RecordFormatter
                     $holdingsSubfields[] = ['z', 'Status: ' . $statusText];
                 }
 
-                // Notes
-                if (!empty($copy['note'])) {
-                    $holdingsSubfields[] = ['z', 'Note: ' . $copy['note']];
-                }
+                // copie.note is a staff-only field: never published here.
 
                 if (!empty($holdingsSubfields)) {
                     $recordEl->appendChild($this->createDataField('852', ' ', ' ', $holdingsSubfields));

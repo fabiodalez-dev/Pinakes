@@ -952,6 +952,161 @@ try {
     );
     unset($_SESSION['success_message'], $_SESSION['error_message']);
 
+    // ── 12b. The bare testata base is refused by the issue form ──────
+    // ensureSchema() clears every fascicolo barcode equal to its own
+    // testata's base on EVERY run, so the form must not accept that value:
+    // otherwise the next activation or upgrade would silently drop a code
+    // the librarian saw saved. The invariant: whatever the form accepts
+    // survives the repair.
+    $db->query("UPDATE emeroteca_fascicoli SET note = 'zz note before' WHERE id = {$inheritIssue}");
+    unset($_SESSION['success_message'], $_SESSION['error_message']);
+    $issues->update(
+        $post('/admin/periodicals/issue/' . $inheritIssue, [
+            'numero' => '1',
+            'stato' => 'posseduto',
+            'barcode' => $TESTATA_BASE,
+            'note' => 'zz note after',
+        ]),
+        $resFactory->createResponse(),
+        ['id' => (string) $inheritIssue]
+    );
+    $baseRow = $rowById('emeroteca_fascicoli', $inheritIssue);
+    check(($_SESSION['error_message'] ?? '') !== '', "the testata's bare base as issue barcode is refused with an error");
+    check(empty($_SESSION['success_message']), 'and no success message is shown for the refused save');
+    check(($baseRow['barcode'] ?? '') === $TESTATA_BASE . '01234', 'the refused save leaves the stored barcode untouched');
+    check(($baseRow['note'] ?? '') === 'zz note before', 'the refused save writes nothing at all (note unchanged)');
+    unset($_SESSION['success_message'], $_SESSION['error_message']);
+
+    // A code equal to ANOTHER title's base is not the copy bug: accepted.
+    $OTHER_BASE = '9771234567003';
+    $mkTestata($TITLE_KARDEX, $OTHER_BASE);
+    $otherBaseIssue = $mkFascicolo($inheritAnnata, '90', 'posseduto');
+    $issues->update(
+        $post('/admin/periodicals/issue/' . $otherBaseIssue, [
+            'numero' => '90',
+            'stato' => 'posseduto',
+            'barcode' => $OTHER_BASE,
+        ]),
+        $resFactory->createResponse(),
+        ['id' => (string) $otherBaseIssue]
+    );
+    check(
+        ($rowById('emeroteca_fascicoli', $otherBaseIssue)['barcode'] ?? '') === $OTHER_BASE,
+        "a barcode equal to another title's base is accepted and stored"
+    );
+    unset($_SESSION['success_message'], $_SESSION['error_message']);
+
+    // Round trip: every value the form accepted survives the repair.
+    $repair = $plugin->ensureSchema();
+    check(($repair['failed'] ?? ['x']) === [], 'ensureSchema() after the barcode saves reports no failed tables');
+    check(
+        ($rowById('emeroteca_fascicoli', $inheritIssue)['barcode'] ?? '') === $TESTATA_BASE . '01234',
+        'the base + add-on barcode survives the inherited-barcode repair'
+    );
+    check(
+        ($rowById('emeroteca_fascicoli', $otherBaseIssue)['barcode'] ?? '') === $OTHER_BASE,
+        "the other-title-base barcode survives the inherited-barcode repair"
+    );
+    $res = $db->query(
+        "SELECT COUNT(*) AS c FROM emeroteca_fascicoli f
+           JOIN emeroteca_annate a ON a.id = f.annata_id
+          WHERE a.testata_id = {$inheritTestata} AND f.barcode = '{$TESTATA_BASE}'"
+    );
+    check(
+        ($res instanceof \mysqli_result ? (int) ($res->fetch_assoc()['c'] ?? -1) : -1) === 0,
+        'no fascicolo of the title carries its bare base after the repair'
+    );
+
+    // ── 12c. A truncated spoglio never deletes articles ──────────────
+    // PHP drops the variables past max_input_vars from the END of the body,
+    // i.e. the trailing spoglio rows and the art_end sentinel. Such a POST
+    // must be refused as a whole; a POST with no spoglio at all keeps it.
+    $tocIssue = $mkFascicolo($inheritAnnata, '95', 'posseduto');
+    $db->query("UPDATE emeroteca_fascicoli SET note = 'zz toc before' WHERE id = {$tocIssue}");
+    for ($i = 1; $i <= 5; $i++) {
+        $db->query(
+            "INSERT INTO emeroteca_articoli (fascicolo_id, titolo, tipo, pagina_inizio)
+             VALUES ({$tocIssue}, 'zz articolo {$i}', 'articolo', {$i})"
+        );
+    }
+    $countArticles = static function (int $fascicoloId) use ($db): int {
+        $res = $db->query('SELECT COUNT(*) AS c FROM emeroteca_articoli WHERE fascicolo_id = ' . $fascicoloId);
+        return $res instanceof \mysqli_result ? (int) ($res->fetch_assoc()['c'] ?? -1) : -1;
+    };
+    $artRows = static function (array $titles): array {
+        $n = count($titles);
+        return [
+            'art_titolo'   => $titles,
+            'art_keywords' => array_fill(0, $n, ''),
+            'art_autori'   => array_fill(0, $n, 'zz autore'),
+            'art_pag_da'   => array_fill(0, $n, '1'),
+            'art_pag_a'    => array_fill(0, $n, '2'),
+            'art_tipo'     => array_fill(0, $n, 'articolo'),
+        ];
+    };
+    check($countArticles($tocIssue) === 5, 'fixture: the issue has 5 indexed articles');
+
+    unset($_SESSION['success_message'], $_SESSION['error_message']);
+    $issues->update(
+        $post('/admin/periodicals/issue/' . $tocIssue, ['numero' => '95', 'note' => 'zz toc truncated']
+            + $artRows(['zz a', 'zz b', 'zz c'])),
+        $resFactory->createResponse(),
+        ['id' => (string) $tocIssue]
+    );
+    check($countArticles($tocIssue) === 5, 'a spoglio without the art_end sentinel (truncated) deletes no article');
+    check(
+        ($rowById('emeroteca_fascicoli', $tocIssue)['note'] ?? '') === 'zz toc before',
+        'the truncated save writes nothing at all (note unchanged)'
+    );
+    check(($_SESSION['error_message'] ?? '') !== '', 'the truncated save reports an error');
+    check(empty($_SESSION['success_message']), 'and does not report success');
+    unset($_SESSION['success_message'], $_SESSION['error_message']);
+
+    $issues->update(
+        $post('/admin/periodicals/issue/' . $tocIssue, ['numero' => '95', 'note' => 'zz toc no spoglio']),
+        $resFactory->createResponse(),
+        ['id' => (string) $tocIssue]
+    );
+    check($countArticles($tocIssue) === 5, 'a save that posts no spoglio at all keeps the stored articles');
+    check(
+        ($rowById('emeroteca_fascicoli', $tocIssue)['note'] ?? '') === 'zz toc no spoglio',
+        'and the rest of that save is written'
+    );
+    unset($_SESSION['success_message'], $_SESSION['error_message']);
+
+    $issues->update(
+        $post('/admin/periodicals/issue/' . $tocIssue, ['numero' => '95', 'art_end' => '1']
+            + $artRows(['zz uno', 'zz due'])),
+        $resFactory->createResponse(),
+        ['id' => (string) $tocIssue]
+    );
+    check($countArticles($tocIssue) === 2, 'a complete parallel-array spoglio replaces the articles (2 rows)');
+    unset($_SESSION['success_message'], $_SESSION['error_message']);
+
+    $issues->update(
+        $post('/admin/periodicals/issue/' . $tocIssue, [
+            'numero' => '95',
+            'art_json' => json_encode([
+                ['titolo' => 'zz j1', 'keywords' => '', 'autori' => '', 'pag_da' => '1', 'pag_a' => '', 'tipo' => 'articolo'],
+                ['titolo' => 'zz j2', 'keywords' => '', 'autori' => '', 'pag_da' => '', 'pag_a' => '', 'tipo' => 'articolo'],
+                ['titolo' => 'zz j3', 'keywords' => '', 'autori' => '', 'pag_da' => '', 'pag_a' => '', 'tipo' => 'articolo'],
+            ]),
+            'art_end' => '1',
+        ]),
+        $resFactory->createResponse(),
+        ['id' => (string) $tocIssue]
+    );
+    check($countArticles($tocIssue) === 3, 'a complete JSON spoglio replaces the articles (3 rows)');
+    unset($_SESSION['success_message'], $_SESSION['error_message']);
+
+    $issues->update(
+        $post('/admin/periodicals/issue/' . $tocIssue, ['numero' => '95', 'art_end' => '1']),
+        $resFactory->createResponse(),
+        ['id' => (string) $tocIssue]
+    );
+    check($countArticles($tocIssue) === 0, 'the sentinel with no rows (every row removed) empties the spoglio');
+    unset($_SESSION['success_message'], $_SESSION['error_message']);
+
     // Invalid page counts reject the entire save and retain the previous value.
     $db->query("UPDATE emeroteca_fascicoli SET pagine = 42 WHERE id = {$inheritIssue}");
     foreach (['12a', '-5', '32768'] as $badPages) {

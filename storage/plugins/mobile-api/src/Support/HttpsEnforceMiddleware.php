@@ -23,12 +23,32 @@ use Slim\Psr7\Response as SlimResponse;
  * then HTTPS server var. The dev exemption is decided from the actual TCP peer
  * (REMOTE_ADDR), NOT the Host header — a remote attacker setting `Host: localhost`
  * must not be able to bypass HTTPS and send a bearer token over cleartext.
+ *
+ * The exemption covers a DIRECT loopback client only (curl, an emulator, the
+ * E2E suites talking to Apache on 127.0.0.1). Behind a reverse proxy on the
+ * same host every peer is 127.0.0.1 too, so a loopback request that carries
+ * forwarding headers is treated as forwarded: it passes only when the proxy
+ * declares the client protocol as https (X-Forwarded-Proto or RFC 7239
+ * Forwarded proto=). A loopback peer is a local process by definition, so its
+ * header is read without requiring it in trusted_proxies — that is what keeps
+ * existing same-host TLS proxies working, while an explicit `http`, or a
+ * forwarded request with no protocol at all, now gets the 426.
+ *
+ * Known residual: a same-host proxy that adds no forwarding header at all is
+ * indistinguishable from a local client and still passes.
  */
 final class HttpsEnforceMiddleware implements MiddlewareInterface
 {
     public function process(Request $request, RequestHandler $handler): ResponseInterface
     {
-        if ($this->isSecure($request) || $this->isLoopback($request)) {
+        if ($this->isLoopback($request)) {
+            // A direct local client (no forwarding evidence) keeps the dev
+            // exemption. A request forwarded by a local proxy must have been
+            // https on the client side, as declared by that proxy.
+            if (!$this->isForwarded($request) || $this->forwardedProto($request) === 'https') {
+                return $handler->handle($request);
+            }
+        } elseif ($this->isSecure($request)) {
             return $handler->handle($request);
         }
 
@@ -74,6 +94,45 @@ final class HttpsEnforceMiddleware implements MiddlewareInterface
         $https  = strtolower((string) ($server['HTTPS'] ?? ''));
 
         return $https !== '' && $https !== 'off';
+    }
+
+    /**
+     * Whether the request carries any header a reverse proxy adds when it
+     * forwards a client request.
+     */
+    private function isForwarded(Request $request): bool
+    {
+        foreach (['X-Forwarded-For', 'X-Forwarded-Proto', 'X-Forwarded-Host', 'X-Real-IP', 'Forwarded'] as $header) {
+            if (trim($request->getHeaderLine($header)) !== '') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The client protocol declared by the nearest proxy: the first entry of
+     * X-Forwarded-Proto, else the proto= of the first RFC 7239 Forwarded
+     * element; null when neither says.
+     */
+    private function forwardedProto(Request $request): ?string
+    {
+        $xfp = $request->getHeaderLine('X-Forwarded-Proto');
+        if (trim($xfp) !== '') {
+            $first = strtolower(trim(explode(',', $xfp)[0]));
+            return $first !== '' ? $first : null;
+        }
+
+        $forwarded = $request->getHeaderLine('Forwarded');
+        if (trim($forwarded) !== '') {
+            $element = explode(',', $forwarded)[0];
+            if (preg_match('/(?:^|;)\s*proto\s*=\s*"?([A-Za-z][A-Za-z0-9+.\-]*)"?\s*(?:;|$)/i', $element, $m) === 1) {
+                return strtolower($m[1]);
+            }
+        }
+
+        return null;
     }
 
     private function isLoopback(Request $request): bool

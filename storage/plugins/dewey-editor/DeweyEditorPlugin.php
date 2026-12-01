@@ -18,6 +18,7 @@ use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
 require_once __DIR__ . '/classes/DeweyValidator.php';
+require_once __DIR__ . '/classes/DeweyBackupStore.php';
 
 class DeweyEditorPlugin
 {
@@ -26,6 +27,7 @@ class DeweyEditorPlugin
     private HookManager $hookManager;
     private ?int $pluginId = null;
     private string $backupDir;
+    private ?DeweyBackupStore $backupStore = null;
 
     private const MAX_BACKUPS = 5;
 
@@ -565,28 +567,29 @@ class DeweyEditorPlugin
         $body = $this->getJsonBody($request);
         $filename = $body['filename'] ?? null;
 
-        if (!$filename || !preg_match('/^dewey_' . preg_quote($locale, '/') . '_\d{8}_\d{6}\.json$/', $filename)) {
-            return $this->jsonError($response, __('Nome file non valido.'), 400);
-        }
+        // The store reads and checks the chosen backup BEFORE snapshotting the
+        // live data and rotates only after the write, so restoring the oldest
+        // backup can no longer delete it before it is read.
+        $result = $this->backups()->restore(
+            $locale,
+            $filename,
+            $this->resolveDataPath($locale),
+            $this->getJsonPath($locale)
+        );
 
-        $backupPath = $this->backupDir . '/' . $filename;
-        if (!file_exists($backupPath)) {
-            return $this->jsonError($response, __('Backup non trovato.'), 404);
-        }
-
-        // Create backup of current before restore
-        $this->createBackup($locale);
-
-        // Restore
-        $content = file_get_contents($backupPath);
-        if ($content === false) {
-            return $this->jsonError($response, __('Errore nella lettura del backup.'), 500);
-        }
-
-        $filePath = $this->getJsonPath($locale);
-
-        if (file_put_contents($filePath, $content) === false) {
-            return $this->jsonError($response, __('Errore nel ripristino.'), 500);
+        switch ($result) {
+            case DeweyBackupStore::RESTORE_OK:
+                break;
+            case DeweyBackupStore::RESTORE_INVALID_NAME:
+                return $this->jsonError($response, __('Nome file non valido.'), 400);
+            case DeweyBackupStore::RESTORE_NOT_FOUND:
+                return $this->jsonError($response, __('Backup non trovato.'), 404);
+            case DeweyBackupStore::RESTORE_UNREADABLE:
+                return $this->jsonError($response, __('Errore nella lettura del backup.'), 500);
+            case DeweyBackupStore::RESTORE_INVALID_CONTENT:
+                return $this->jsonError($response, __('JSON non valido.'), 422);
+            default:
+                return $this->jsonError($response, __('Errore nel ripristino.'), 500);
         }
 
         return $this->jsonSuccess($response, ['message' => __('Backup ripristinato con successo.')]);
@@ -620,49 +623,16 @@ class DeweyEditorPlugin
         return \App\Support\DeweyDataFiles::resolveReadPath($locale);
     }
 
-    private function createBackup(string $locale): void
+    private function backups(): DeweyBackupStore
     {
-        if (!is_dir($this->backupDir)) {
-            if (!mkdir($this->backupDir, 0755, true)) {
-                \App\Support\SecureLogger::warning("Dewey Editor: impossibile creare directory backup: {$this->backupDir}");
-                return;
-            }
-        }
-
-        $sourcePath = $this->resolveDataPath($locale);
-        if (!file_exists($sourcePath)) {
-            return;
-        }
-
-        $timestamp = date('Ymd_His');
-        $backupPath = $this->backupDir . "/dewey_{$locale}_{$timestamp}.json";
-        if (!copy($sourcePath, $backupPath)) {
-            \App\Support\SecureLogger::warning("Dewey Editor: impossibile creare backup: {$backupPath}");
-            return;
-        }
-
-        // Cleanup old backups
-        $this->cleanupOldBackups($locale);
+        return $this->backupStore ??= new DeweyBackupStore($this->backupDir, self::MAX_BACKUPS);
     }
 
-    private function cleanupOldBackups(string $locale): void
+    private function createBackup(string $locale): void
     {
-        $pattern = $this->backupDir . "/dewey_{$locale}_*.json";
-        $files = glob($pattern) ?: [];
-
-        if (count($files) <= self::MAX_BACKUPS) {
-            return;
-        }
-
-        // Sort by modification time
-        usort($files, fn($a, $b) => filemtime($b) - filemtime($a));
-
-        // Delete oldest backups
-        $toDelete = array_slice($files, self::MAX_BACKUPS);
-        foreach ($toDelete as $file) {
-            if (!unlink($file)) {
-                \App\Support\SecureLogger::warning("Dewey Editor: impossibile eliminare vecchio backup: {$file}");
-            }
+        $store = $this->backups();
+        if ($store->snapshot($this->resolveDataPath($locale), $locale) !== null) {
+            $store->prune($locale);
         }
     }
 

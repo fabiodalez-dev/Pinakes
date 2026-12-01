@@ -178,6 +178,9 @@ function isbn13FromRun() {
 //   replay200  — keyed create: 1st 2xx, 2nd the stored replay (exactly 200,
 //                the same data.id when the answer carries one).
 //   conflict2  — write whose 2nd identical call is rejected (>=400).
+//   same2      — both calls answer the same status (never 409): the answer
+//                must not depend on what the 1st call created. A 429 on the
+//                2nd call is the per-IP throttle, unrelated to the body.
 //   gone2      — delete: 1st 2xx-or-404, 2nd → 404.
 //   authGate   — call WITHOUT token then WITH token: 1st 401, 2nd 2xx.
 
@@ -197,9 +200,9 @@ const ENDPOINTS = [
         body: () => ({ email: USER_EMAIL, password: USER_PASS, device_name: 'IdemDev', device_id: 'idem-dev', platform: 'test' }) },
     { name: 'POST /auth/forgot-password',        method: 'POST',   path: '/auth/forgot-password',         auth: false, kind: 'write2xx',
         body: () => ({ email: USER_EMAIL }) },
-    { name: 'POST /auth/register',               method: 'POST',   path: '/auth/register',                auth: false, kind: 'conflict2',
-        body: () => ({ email: USER_EMAIL, password: USER_PASS, password_confirm: USER_PASS, nome: 'Idem', cognome: 'Test', telefono: '0', indirizzo: 'x', privacy_acceptance: '1' }),
-        firstAny: true /* registration may be disabled → 1st is 4xx; still asserts 2nd >= 400 */ },
+    { name: 'POST /auth/register',               method: 'POST',   path: '/auth/register',                auth: false, kind: 'same2',
+        body: () => ({ email: USER_EMAIL, password: USER_PASS, password_confirm: USER_PASS, nome: 'Idem', cognome: 'Test', telefono: '0', indirizzo: 'x', privacy_acceptance: '1' })
+        /* USER_EMAIL already has an account: a registered address gets the same answer as a new one (201, or 403 with registration off), never 409 — no member enumeration */ },
     { name: 'GET /auth/registration-fields',     method: 'GET',    path: '/auth/registration-fields',     auth: false, kind: 'doc' },
     { name: 'POST /auth/logout',                 method: 'POST',   path: '/auth/logout',                  auth: 'throwaway', kind: 'revoked2' },
     { name: 'GET /me',                           method: 'GET',    path: '/me',                           auth: true,  kind: 'safeGet' },
@@ -712,6 +715,15 @@ async function runTwice(request, e, ctx) {
         const r2 = await call(request, e.method, url, { token, body, multipart });
         // The 2nd identical call must NOT succeed (conflict / validation / duplicate).
         expect(r2.status(), `${e.name} #2 rejected (>=400)`).toBeGreaterThanOrEqual(400);
+        return;
+    }
+    if (e.kind === 'same2') {
+        const r1 = await call(request, e.method, url, { token, body, multipart });
+        const r2 = await call(request, e.method, url, { token, body, multipart });
+        expect(r1.status(), `${e.name} #1 is not a 409`).not.toBe(409);
+        if (r2.status() !== 429) {
+            expect(r2.status(), `${e.name} #2 same status as #1`).toBe(r1.status());
+        }
         return;
     }
     if (e.kind === 'revoked2') {

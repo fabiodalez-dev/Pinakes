@@ -10,8 +10,7 @@ use mysqli;
  * Data layer for FRBR/LRM Work (opere) records.
  *
  * All queries are soft-delete aware (`deleted_at IS NULL`) — mirroring the
- * project-wide rule applied to `libri`. Prepared statements throughout,
- * except softDelete()'s integer-cast UPDATE.
+ * project-wide rule applied to `libri`. Prepared statements throughout.
  */
 class OpereRepository
 {
@@ -209,18 +208,53 @@ class OpereRepository
     }
 
     /**
-     * Soft-delete an opera. Books detach via ON DELETE SET NULL only on hard
-     * delete, so we NULL them explicitly — the Expression link too, since an
-     * Expression cannot outlive the Work it realises.
+     * Soft-delete an opera together with its Expressions, atomically.
+     *
+     * Books detach via ON DELETE SET NULL only on hard delete, so they are
+     * NULLed explicitly (the Expression link too, since an Expression cannot
+     * outlive the Work it realises), and the opera's live espressioni get
+     * deleted_at so they stop being editable or published on their own.
+     * Joins the caller's transaction when there is one.
      */
     public function softDelete(int $id): bool
     {
-        $this->db->query("UPDATE libri SET opera_id = NULL, espressione_id = NULL WHERE opera_id = " . (int) $id);
-        $stmt = $this->db->prepare("UPDATE opere SET deleted_at = NOW() WHERE id = ?");
-        $stmt->bind_param('i', $id);
-        $ok = $stmt->execute();
-        $stmt->close();
-        return $ok;
+        \App\Support\DbAtomic::run($this->db, function () use ($id): void {
+            // No deleted_at filter on libri on purpose: a soft-deleted book
+            // must not keep pointing at a deleted opera if it is restored.
+            $this->execPrepared(
+                "UPDATE libri SET opera_id = NULL, espressione_id = NULL WHERE opera_id = ?",
+                $id
+            );
+            $this->execPrepared(
+                "UPDATE espressioni SET deleted_at = NOW() WHERE opera_id = ? AND deleted_at IS NULL",
+                $id
+            );
+            $this->execPrepared(
+                "UPDATE opere SET deleted_at = NOW() WHERE id = ? AND deleted_at IS NULL",
+                $id
+            );
+        }, 'FrbrLrm opera delete');
+        return true;
+    }
+
+    /**
+     * Run a single-integer-parameter write, throwing on failure so that
+     * DbAtomic rolls back even on a connection not in exception mode.
+     */
+    private function execPrepared(string $sql, int $id): void
+    {
+        $stmt = $this->db->prepare($sql);
+        if ($stmt === false) {
+            throw new \RuntimeException('FrbrLrm: prepare failed: ' . $this->db->error);
+        }
+        try {
+            $stmt->bind_param('i', $id);
+            if (!$stmt->execute()) {
+                throw new \RuntimeException('FrbrLrm: write failed: ' . $stmt->error);
+            }
+        } finally {
+            $stmt->close();
+        }
     }
 
     /**

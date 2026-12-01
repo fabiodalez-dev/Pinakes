@@ -93,6 +93,19 @@ if ($proxyRemoteAddr !== '') {
 }
 $isLoopbackPeer = ($proxyRemoteAddr === '::1' || preg_match('/^127\./', $proxyRemoteAddr) === 1);
 $showProxyHint = ($fwdProto !== '' && $proxyRemoteAddr !== '' && !$proxyTrusted && !$isLoopbackPeer);
+// A same-host proxy (loopback peer) is no longer exempt when it forwards the
+// request: HttpsEnforceMiddleware then needs the client protocol from the
+// proxy itself (X-Forwarded-Proto or Forwarded proto=). Warn when this admin
+// request was forwarded by such a proxy without it.
+$fwdHeaderSeen = false;
+foreach (['HTTP_X_FORWARDED_FOR', 'HTTP_X_FORWARDED_HOST', 'HTTP_X_REAL_IP', 'HTTP_FORWARDED'] as $fwdHeader) {
+    if (trim((string) ($_SERVER[$fwdHeader] ?? '')) !== '') {
+        $fwdHeaderSeen = true;
+        break;
+    }
+}
+$forwardedHasProto = preg_match('/(?:^|;)\s*proto\s*=/i', explode(',', (string) ($_SERVER['HTTP_FORWARDED'] ?? ''))[0]) === 1;
+$showLoopbackProxyHint = ($isLoopbackPeer && $fwdProto === '' && $fwdHeaderSeen && !$forwardedHasProto);
 /** @var string $fcmCredentials */
 $fcmCredentials = (string) ($settings['push_fcm_credentials'] ?? '');
 $csrfToken = \App\Support\Csrf::ensureToken();
@@ -293,6 +306,12 @@ unset($workspaceHeader);
                         class="ml-1 underline font-medium">
                   <?= htmlspecialchars(sprintf(__('Aggiungi %s'), $proxyRemoteAddr), ENT_QUOTES, 'UTF-8') ?>
                 </button>
+              </div>
+            <?php endif; ?>
+            <?php if ($showLoopbackProxyHint): ?>
+              <div class="mt-2 rounded-lg border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-900/30 p-3 text-xs text-amber-800 dark:text-amber-200">
+                <i class="fas fa-triangle-exclamation mr-1"></i>
+                <?= htmlspecialchars(__('Il reverse proxy su questo server inoltra le richieste senza l\'intestazione X-Forwarded-Proto: l\'app riceverà «HTTPS richiesto» (426). Configura il proxy perché invii X-Forwarded-Proto con il protocollo usato dal client.'), ENT_QUOTES, 'UTF-8') ?>
               </div>
             <?php endif; ?>
           </div>

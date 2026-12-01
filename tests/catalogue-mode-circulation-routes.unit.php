@@ -165,13 +165,13 @@ $mkBook = static function () use ($db, $prefix, &$bookIds): array {
 };
 $today = DateHelper::today();
 $day = static fn (int $offset): string => date('Y-m-d', strtotime("{$today} +{$offset} days"));
-$mkReservation = static function (int $book, int $user, int $from, int $to) use ($db, $day): int {
+$mkReservation = static function (int $book, int $user, int $from, int $to, int $queuePosition = 1) use ($db, $day): int {
     $stmt = $db->prepare("INSERT INTO prenotazioni (libro_id, utente_id, data_inizio_richiesta, data_fine_richiesta, data_scadenza_prenotazione, queue_position, stato)
-                          VALUES (?, ?, ?, ?, ?, 1, 'attiva')");
+                          VALUES (?, ?, ?, ?, ?, ?, 'attiva')");
     $start = $day($from);
     $end = $day($to);
     $deadline = $end . ' 23:59:59';
-    $stmt->bind_param('iisss', $book, $user, $start, $end, $deadline);
+    $stmt->bind_param('iisssi', $book, $user, $start, $end, $deadline, $queuePosition);
     $stmt->execute();
     $stmt->close();
     return (int) $db->insert_id;
@@ -196,12 +196,14 @@ $reservationRow = static function (int $id) use ($db): string {
 
 $admin = $mkUser('admin');
 $reader = $mkUser('standard');
+// Second reader queued behind $reader in check 12b.
+$queuedReader = $mkUser('standard');
 
 $fatal = null;
 try {
     // Settings are read from the sandbox database, never from the checkout's own.
     ConfigStore::usingConnection($db, static function () use (
-        $db, $root, $check, $admin, $reader, $mkBook, $mkReservation, $mkPendingLoan, $commitments, $reservationRow, $day
+        $db, $root, $check, $admin, $reader, $queuedReader, $mkBook, $mkReservation, $mkPendingLoan, $commitments, $reservationRow, $day
     ): void {
         $container = new \DI\Container([
             'db' => $db,
@@ -336,11 +338,20 @@ try {
         // The same form cancels, and what exists must stay closable.
         [$adminCancelBook] = $mkBook();
         $adminCancelled = $mkReservation($adminCancelBook, $reader, 30, 40);
+        // A second reader queued behind, with a window that includes today:
+        // the cancel frees the head of the queue and, with circulation open,
+        // this reservation would be promoted into a 'pendente' loan.
+        $queuedBehind = $mkReservation($adminCancelBook, $queuedReader, -1, 10, 2);
         $setCatalogueMode(true);
         $r = $post("/admin/reservations/update/{$adminCancelled}", ['stato' => 'annullata'] + $form);
         $state = (string) $db->query("SELECT stato FROM prenotazioni WHERE id = {$adminCancelled}")->fetch_row()[0];
         $check($state === 'annullata' && !$refusedAdmin($r) && !str_contains($r['location'], 'error='),
             '12b catalogue mode: the staff can still cancel a reservation from its edit form', json_encode($r) . " stato={$state}");
+        $behindState = (string) $db->query("SELECT stato FROM prenotazioni WHERE id = {$queuedBehind}")->fetch_row()[0];
+        $loansOnBook = (int) $db->query("SELECT COUNT(*) FROM prestiti WHERE libro_id = {$adminCancelBook}")->fetch_row()[0];
+        $check($behindState === 'attiva' && $loansOnBook === 0,
+            '12c catalogue mode: the cancel does not promote the next reservation into a loan staff cannot process',
+            "queued stato={$behindState} loans={$loansOnBook}");
         $setCatalogueMode(false);
 
         // ═════════ POST /prestiti/update/{id}: the legacy alias of a guarded route

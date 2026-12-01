@@ -90,19 +90,17 @@ $reicatHasData = $reicat['sbn_bid'] !== '' || !empty($reicat['soggetti']);
     <!-- SBN identifiers -->
     <div class="form-grid-2 mb-4">
         <div>
-            <label for="sbn_bid_display" class="form-label flex items-center gap-2">
+            <label for="sbn_bid" class="form-label flex items-center gap-2">
                 <i class="fas fa-fingerprint text-emerald-600"></i>
                 <?= __("BID (SBN Bibliographic ID)") ?>
             </label>
-            <input type="text" id="sbn_bid_display" class="form-input"
+            <input type="text" id="sbn_bid" name="sbn_bid" class="form-input" maxlength="64"
                    value="<?php echo HtmlHelper::e($reicat['sbn_bid']); ?>"
                    placeholder="IT\ICCU\…" />
-            <input type="hidden" name="sbn_bid" id="sbn_bid"
-                   value="<?php echo HtmlHelper::e($reicat['sbn_bid']); ?>" />
         </div>
         <div>
             <label for="sbn_polo" class="form-label"><?= __("Polo SBN") ?></label>
-            <input type="text" id="sbn_polo" name="sbn_polo" class="form-input"
+            <input type="text" id="sbn_polo" name="sbn_polo" class="form-input" maxlength="16"
                    value="<?php echo HtmlHelper::e($reicat['sbn_polo']); ?>"
                    placeholder="<?= htmlspecialchars(__('es. RMB'), ENT_QUOTES, 'UTF-8') ?>" />
         </div>
@@ -349,7 +347,7 @@ $reicatHasData = $reicat['sbn_bid'] !== '' || !empty($reicat['soggetti']);
             setField('isbn13', b.isbn13);
             setField('isbn10', b.isbn10);
             setField('collana', b.series || b.collana);
-            if (d.sbn_bid) { setField('sbn_bid', d.sbn_bid); setField('sbn_bid_display', d.sbn_bid); }
+            if (d.sbn_bid) { setField('sbn_bid', d.sbn_bid); }
             if (d.sbn_polo) { setField('sbn_polo', d.sbn_polo); }
             openReicat();
             status(T.imported + (b.author ? ' — ' + b.author : ''), 'ok');

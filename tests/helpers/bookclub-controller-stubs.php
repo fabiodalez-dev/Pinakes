@@ -157,6 +157,47 @@ final class BcFakeRepo extends Repo
             'open_polls' => [['id' => 3, 'title' => 'Members-only poll ' . $club['slug']]],
         ];
     }
+
+    /** Like the real one: the whole settings array is stored as given (no merge). */
+    public function createClub(array $data, int $createdBy): ?int
+    {
+        $id = 500 + count($this->clubs);
+        $slug = 'club-' . $id;
+        $this->writes[] = ['createClub', $id, $data['settings'] ?? []];
+        $this->clubs[$slug] = bcClub($id, $slug, (string) ($data['privacy'] ?? 'public'), [
+            'name' => (string) $data['name'],
+            'is_active' => (int) ($data['is_active'] ?? 1),
+            'settings' => $data['settings'] ?? [],
+        ]);
+        return $id;
+    }
+
+    public function updateClub(int $clubId, array $data): bool
+    {
+        $this->writes[] = ['updateClub', $clubId, $data['settings'] ?? []];
+        foreach ($this->clubs as $slug => $club) {
+            if ((int) $club['id'] === $clubId) {
+                $this->clubs[$slug] = array_merge($club, [
+                    'name' => (string) $data['name'],
+                    'privacy' => (string) ($data['privacy'] ?? $club['privacy']),
+                    'is_active' => (int) ($data['is_active'] ?? $club['is_active']),
+                    'settings' => $data['settings'] ?? [],
+                ]);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public function listMembers(int $clubId, ?string $status = null): array { return []; }
+
+    /** Records the catalogue write; the real one creates libri/copie rows. */
+    public function acquireExternalBook(int $clubBookId, ?string &$reason = null): ?int
+    {
+        $reason = null;
+        $this->writes[] = ['acquireExternalBook', $clubBookId];
+        return 9000 + $clubBookId;
+    }
 }
 
 /** PublicController with the governance matrix replaced by a fixed grant list. */

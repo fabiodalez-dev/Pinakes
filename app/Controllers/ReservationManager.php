@@ -173,6 +173,17 @@ class ReservationManager
      */
     public function processBookAvailability($bookId)
     {
+        // Catalogue-only mode closes the staff loan screens, so promoting the
+        // queue here would create a 'pendente' loan (holding a copy) that
+        // nobody can approve or reject. Leave the queue untouched: it resumes
+        // on the first release path or maintenance run after the mode is
+        // switched off. Checked before any transaction or row lock, so a
+        // caller's external transaction is not affected. Every caller treats
+        // false as "nothing converted" and simply stops its loop.
+        if (\App\Support\ConfigStore::isCatalogueMode()) {
+            return false;
+        }
+
         // App-timezone "today" (not PHP UTC) so MySQL-stored dates and the
         // eligibility comparison agree across the midnight boundary (#157).
         $today = \App\Support\DateHelper::today();

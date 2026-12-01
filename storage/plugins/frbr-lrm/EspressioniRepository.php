@@ -46,7 +46,13 @@ class EspressioniRepository
      */
     public function getById(int $id): ?array
     {
-        $stmt = $this->db->prepare("SELECT * FROM espressioni WHERE id = ? AND deleted_at IS NULL LIMIT 1");
+        // The parent join also hides expressions orphaned by an opera
+        // soft-deleted before 1.0.2 (until ensureSchema() heals them).
+        $stmt = $this->db->prepare(
+            "SELECT e.* FROM espressioni e
+               INNER JOIN opere o ON o.id = e.opera_id AND o.deleted_at IS NULL
+              WHERE e.id = ? AND e.deleted_at IS NULL LIMIT 1"
+        );
         $stmt->bind_param('i', $id);
         $stmt->execute();
         $row = $stmt->get_result()->fetch_assoc();
@@ -58,7 +64,9 @@ class EspressioniRepository
     public function belongsToOpera(int $espressioneId, int $operaId): bool
     {
         $stmt = $this->db->prepare(
-            "SELECT 1 FROM espressioni WHERE id = ? AND opera_id = ? AND deleted_at IS NULL LIMIT 1"
+            "SELECT 1 FROM espressioni e
+               INNER JOIN opere o ON o.id = e.opera_id AND o.deleted_at IS NULL
+              WHERE e.id = ? AND e.opera_id = ? AND e.deleted_at IS NULL LIMIT 1"
         );
         $stmt->bind_param('ii', $espressioneId, $operaId);
         $stmt->execute();

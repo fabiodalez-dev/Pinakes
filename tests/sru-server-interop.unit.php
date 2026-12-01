@@ -459,8 +459,10 @@ try {
     $check($scanTerms(['version' => '2.0', 'scanClause' => $title('beta'), 'maximumTerms' => '2', 'responsePosition' => '-1'])
         === ["{$run} Gamma", $literal], 'D11e SRU 2.0 position -1 starts at the second term after beta');
     $negative = $xpathOf($sru(['operation' => 'scan', 'version' => '2.0', 'scanClause' => $title('c'), 'maximumTerms' => '1', 'responsePosition' => '-1']));
-    $check($text($negative, '//scan:term[1]/scan:value') === $literal,
-        'D11f SRU 2.0 skips after the nearest term when the start term is absent');
+    // c is absent: Epsilon is the first term after it (position 0), so -1
+    // skips exactly that one real term.
+    $check($text($negative, '//scan:term[1]/scan:value') === "{$run} Gamma",
+        'D11f SRU 2.0 a negative position counts from the first term after an absent start term');
     // scan.xsd: echoedScanRequest/responsePosition is an optional
     // xs:nonNegativeInteger, so "-1" in the echo would make the response
     // invalid for a client that validates it.
@@ -471,6 +473,18 @@ try {
     $zero = $xpathOf($sru(['operation' => 'scan', 'version' => '2.0', 'scanClause' => $title('c'), 'maximumTerms' => '1', 'responsePosition' => '0']));
     $check($text($zero, '//scan:echoedScanRequest/scan:responsePosition') === '0',
         'D11f3 position 0, the lowest value the schema allows, is still echoed');
+    $atZeroV1 = $scanTerms(['version' => '1.2', 'scanClause' => $title('c'), 'maximumTerms' => '2', 'responsePosition' => '0']);
+    $atZeroV2 = $scanTerms(['version' => '2.0', 'scanClause' => $title('c'), 'maximumTerms' => '2', 'responsePosition' => '0']);
+    $check($atZeroV1 === ["{$run} Epsilon", "{$run} Gamma"] && $atZeroV2 === $atZeroV1,
+        'D11h for an absent start term 1.2 and 2.0 answer the same list at position 0, starting with the first later term ('
+        . implode(' | ', $atZeroV2) . ')');
+    $presentV2 = $scanTerms(['version' => '2.0', 'scanClause' => $title('Epsilon'), 'maximumTerms' => '2', 'responsePosition' => '0']);
+    $check($presentV2 === ["{$run} Gamma", $literal]
+        && $presentV2 === $scanTerms(['version' => '1.2', 'scanClause' => $title('Epsilon'), 'maximumTerms' => '2', 'responsePosition' => '0']),
+        'D11i for a present start term position 0 is unchanged and the same in 1.2 and 2.0');
+    $minusTwo = $scanTerms(['version' => '2.0', 'scanClause' => $title('c'), 'maximumTerms' => '2', 'responsePosition' => '-2']);
+    $check(count($minusTwo) === 2 && $minusTwo[0] === $literal && strtolower($minusTwo[1]) === strtolower("{$run} Omega"),
+        'D11j position -2 after an absent start term skips exactly two real terms (Epsilon, Gamma) (' . implode(' | ', $minusTwo) . ')');
     $negativeV1 = $xpathOf($sru(['operation' => 'scan', 'version' => '1.2', 'scanClause' => $title('beta'), 'maximumTerms' => '2', 'responsePosition' => '-1']));
     $check($text($negativeV1, '//d1:diagnostic/d1:uri') === 'info:srw/diagnostic/1/6',
         'D11g SRU 1.2 still rejects negative positions');

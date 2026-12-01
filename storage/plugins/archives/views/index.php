@@ -5,6 +5,10 @@
  * @var array<int, array<string, mixed>> $rows
  * @var string|null $q
  * @var string|null $level
+ * @var int|null $total   matching units across all pages
+ * @var int|null $page    current page (1-based)
+ * @var int|null $pages   number of pages
+ * @var int|null $perPage units per page
  */
 declare(strict_types=1);
 
@@ -13,6 +17,15 @@ use App\Support\HtmlHelper;
 $e = static fn(mixed $v): string => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
 $q     = $q     ?? '';
 $level = $level ?? '';
+$total   = (int) ($total ?? count($rows));
+$page    = max(1, (int) ($page ?? 1));
+$pages   = max(1, (int) ($pages ?? 1));
+$perPage = max(1, (int) ($perPage ?? 500));
+// Pager link for page $p, keeping the current filters (page 1 has no page=).
+$pageUrl = static fn(int $p): string => url('/admin/archives') . '?' . http_build_query(array_filter(
+    ['q' => $q, 'level' => $level, 'page' => $p > 1 ? (string) $p : ''],
+    static fn(string $v): bool => $v !== ''
+));
 
 // Translated labels for ISAD(G) levels. Used both by the inner
 // renderRow closure (per-row badge) and the outer "filtered results"
@@ -257,7 +270,7 @@ unset($workspaceHeader);
 
     <?php if (($q !== '' || $level !== '') && !empty($rows)): ?>
         <p class="text-sm text-gray-600 mb-3">
-            <?= __n("%d risultato", "%d risultati", count($rows)) ?>
+            <?= __n("%d risultato", "%d risultati", $total) ?>
             <?php if ($q !== ''): ?>
                 <?= __("per") ?> <strong><?= $e($q) ?></strong>
             <?php endif; ?>
@@ -327,7 +340,28 @@ unset($workspaceHeader);
             </table>
         </div>
         <p class="pk-table-footer text-xs text-gray-500 mt-3">
-            <?= sprintf(__("Mostrati %d record su un massimo di %d per pagina."), count($rows), 500) ?>
+            <?= $e(sprintf(__("Mostrati %d–%d di %d record."), ($page - 1) * $perPage + 1, ($page - 1) * $perPage + count($rows), $total)) ?>
         </p>
+        <?php if ($pages > 1): ?>
+        <div class="archive-pager px-5 py-4 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between">
+            <p class="text-sm text-gray-500 dark:text-gray-400">
+                <?= $e(__("Pagina %d di %d", $page, $pages)) ?>
+            </p>
+            <div class="flex gap-2">
+                <?php if ($page > 1): ?>
+                <a href="<?= $e($pageUrl($page - 1)) ?>" rel="prev"
+                   class="px-3 py-1.5 text-sm bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-600 transition-colors">
+                    &larr; <?= __("Precedente") ?>
+                </a>
+                <?php endif; ?>
+                <?php if ($page < $pages): ?>
+                <a href="<?= $e($pageUrl($page + 1)) ?>" rel="next"
+                   class="px-3 py-1.5 text-sm bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-600 transition-colors">
+                    <?= __("Successiva") ?> &rarr;
+                </a>
+                <?php endif; ?>
+            </div>
+        </div>
+        <?php endif; ?>
     <?php endif; ?>
 </div>

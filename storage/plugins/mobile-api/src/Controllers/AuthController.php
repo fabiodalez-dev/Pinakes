@@ -30,6 +30,8 @@ use Psr\Http\Message\ServerRequestInterface as Request;
  *                                 return plaintext once + user payload. Throttled.
  *   POST /auth/register         — only if instance registration enabled; reuses
  *                                 the exact web INSERT + email-verification flow.
+ *                                 Same 201 for a new and a registered address
+ *                                 (no member enumeration).
  *   POST /auth/forgot-password  — reuses the web reset-token + email flow.
  *
  * Authenticated (AppAuthMiddleware):
@@ -220,26 +222,39 @@ final class AuthController
             return ResponseEnvelope::error($response, 'weak_password', __('La password deve contenere maiuscole, minuscole e numeri.'), 422);
         }
 
+        // One answer for a new address and for one that already has an account:
+        // an anonymous caller must not be able to tell members from non-members
+        // (same rule as the web form, which never says which field is taken).
+        // No user_id in the payload either: it could not be given for an
+        // existing account without leaking it or standing out.
+        $accepted = static fn (): ResponseInterface => ResponseEnvelope::success(
+            $response,
+            [
+                'email_verification' => true,
+                'requires_approval'  => (bool) ConfigStore::get('registration.require_admin_approval', true),
+            ],
+            ['message' => __('Registrazione completata. Controlla la tua email per confermare l\'account.')],
+            201
+        );
+
         try {
-            $stmt = $this->db->prepare('SELECT id FROM utenti WHERE email = ? LIMIT 1');
-            if ($stmt === false) {
-                return ResponseEnvelope::error($response, 'internal_error', __('Errore del server.'), 500);
-            }
-            $stmt->bind_param('s', $email);
-            $stmt->execute();
-            $res    = $stmt->get_result();
-            $exists = $res instanceof \mysqli_result && $res->num_rows > 0;
-            $stmt->close();
-            if ($exists) {
-                return ResponseEnvelope::error($response, 'email_exists', __('Esiste già un account con questa email.'), 409);
+            // Hashed before the lookup so both paths pay the same cost.
+            $hash = password_hash($password, PASSWORD_DEFAULT);
+
+            if ($this->emailRegistered($email)) {
+                $this->notifyExistingAccountOfRegistrationAttempt($email);
+                return $accepted();
             }
 
             $codiceTessera = $this->generateTessera();
-            $hash          = password_hash($password, PASSWORD_DEFAULT);
             $token         = bin2hex(random_bytes(24));
 
             $this->db->query("SET SESSION time_zone = '+00:00'");
-            $scadenzaTessera = gmdate('Y-m-d', (int) strtotime('+5 years'));
+            // Card validity: the default patron type's card duration when it sets
+            // one (circulation policy), otherwise the historical 5 years — the same
+            // expression as the web RegistrationController.
+            $scadenzaTessera = \App\Support\PatronTypeAssignment::automaticCardExpiry($this->db, null)
+                ?? gmdate('Y-m-d', (int) strtotime('+5 years'));
             $scadenzaToken   = gmdate('Y-m-d H:i:s', time() + 24 * 60 * 60);
             $accettazione    = gmdate('Y-m-d H:i:s');
             $privacyVersion  = '1.0';
@@ -290,8 +305,12 @@ final class AuthController
                 } catch (\Throwable) {
                     // best-effort — preserve the original failure
                 }
-                if ($e instanceof \mysqli_sql_exception && $e->getCode() === 1062) {
-                    return ResponseEnvelope::error($response, 'email_exists', __('Esiste già un account con questa email.'), 409);
+                // A duplicate key is either a concurrent signup with the same
+                // email (answered like any existing address) or a card-code
+                // collision, which stays a generic server error.
+                if ($e instanceof \mysqli_sql_exception && $e->getCode() === 1062 && $this->emailRegistered($email)) {
+                    $this->notifyExistingAccountOfRegistrationAttempt($email);
+                    return $accepted();
                 }
                 throw $e;
             } finally {
@@ -299,6 +318,11 @@ final class AuthController
                     $stmt->close();
                 }
             }
+
+            // GDPR Art. 7 audit row, as the web flow writes. Independently
+            // guarded and before the mails, so an SMTP failure cannot skip it
+            // and a consent_log failure cannot fail the registration.
+            $this->logPrivacyConsent($userId, $privacyVersion, $request);
 
             // Registration already committed: notification failures must not
             // turn a successfully-created account into an API 500.
@@ -311,20 +335,7 @@ final class AuthController
                 SecureLogger::error('[MobileApi] registration side-effect failed for user ' . $userId . ': ' . $e->getMessage());
             }
 
-            $requiresApproval = (bool) ConfigStore::get('registration.require_admin_approval', true);
-
-            $data = [
-                'user_id'             => $userId,
-                'email_verification'  => true,
-                'requires_approval'   => $requiresApproval,
-            ];
-
-            return ResponseEnvelope::success(
-                $response,
-                $data,
-                ['message' => __('Registrazione completata. Controlla la tua email per confermare l\'account.')],
-                201
-            );
+            return $accepted();
         } catch (\Throwable $e) {
             SecureLogger::error('[MobileApi] register failed: ' . $e->getMessage());
             return ResponseEnvelope::error($response, 'internal_error', __('Errore durante la registrazione.'), 500);
@@ -592,6 +603,127 @@ final class AuthController
         $privateMode = (string) ConfigStore::get('advanced.private_mode', '0') === '1';
 
         return !$privateMode;
+    }
+
+    /**
+     * Whether an account already uses $email (same lookup as the web form).
+     * Reads the database, so a second call can answer differently.
+     *
+     * @phpstan-impure
+     */
+    private function emailRegistered(string $email): bool
+    {
+        $stmt = $this->db->prepare('SELECT id FROM utenti WHERE email = ? LIMIT 1');
+        if ($stmt === false) {
+            throw new \RuntimeException('Unable to prepare the email lookup');
+        }
+        try {
+            $stmt->bind_param('s', $email);
+            $stmt->execute();
+            $res = $stmt->get_result();
+            return $res instanceof \mysqli_result && $res->num_rows > 0;
+        } finally {
+            $stmt->close();
+        }
+    }
+
+    /**
+     * consent_log row for the privacy acceptance of an app signup, mirroring
+     * the web RegistrationController::logConsent(). Best effort: a missing
+     * table (installs older than 0.4.0) or any failure is logged, never thrown.
+     */
+    private function logPrivacyConsent(int $userId, string $version, Request $request): void
+    {
+        try {
+            $tables = $this->db->query("SHOW TABLES LIKE 'consent_log'");
+            if (!$tables instanceof \mysqli_result || $tables->num_rows === 0) {
+                return;
+            }
+
+            $server    = $request->getServerParams();
+            $ipAddress = isset($server['REMOTE_ADDR']) && is_string($server['REMOTE_ADDR']) && $server['REMOTE_ADDR'] !== ''
+                ? substr($server['REMOTE_ADDR'], 0, 45)
+                : null;
+            $userAgent = isset($server['HTTP_USER_AGENT']) && is_string($server['HTTP_USER_AGENT']) && $server['HTTP_USER_AGENT'] !== ''
+                ? $server['HTTP_USER_AGENT']
+                : null;
+
+            $stmt = $this->db->prepare(
+                "INSERT INTO consent_log (utente_id, consent_type, consent_given, consent_version, ip_address, user_agent)
+                 VALUES (?, 'privacy_policy', 1, ?, ?, ?)"
+            );
+            if ($stmt === false) {
+                throw new \RuntimeException('Unable to prepare the consent_log insert');
+            }
+            try {
+                $stmt->bind_param('isss', $userId, $version, $ipAddress, $userAgent);
+                $stmt->execute();
+            } finally {
+                $stmt->close();
+            }
+        } catch (\Throwable $e) {
+            SecureLogger::error('[MobileApi] consent log failed for user ' . $userId . ' (errno ' . (int) $e->getCode() . ')');
+        }
+    }
+
+    /**
+     * Someone asked to register an address that already has an account. The
+     * response is the ordinary "check your email", so the holder gets a mail
+     * saying so, with the way back in (login / password recovery). No token
+     * is minted here: an anonymous caller must not be able to trigger resets.
+     * A per-address budget keeps the endpoint from mailing a member over and
+     * over. Never changes the response.
+     */
+    private function notifyExistingAccountOfRegistrationAttempt(string $email): void
+    {
+        try {
+            if (RateLimiter::isLimited('register_notice:' . strtolower($email), 3, 86400)) {
+                return;
+            }
+
+            // Written in the holder's language, not the caller's.
+            $locale   = (new NotificationService($this->db))->resolveRecipientLocale($email);
+            $previous = \App\Support\I18n::getLocale();
+            \App\Support\I18n::setLocale($locale);
+            try {
+                [$subject, $html] = $this->existingAccountNotice();
+            } finally {
+                \App\Support\I18n::setLocale($previous);
+            }
+
+            (new EmailService($this->db))->sendEmail($email, $subject, $html, '', $locale);
+        } catch (\Throwable $e) {
+            SecureLogger::error('[MobileApi] registration notice to an existing account failed (errno ' . (int) $e->getCode() . ')');
+        }
+    }
+
+    /**
+     * Subject and HTML body of the existing-account notice, in the current locale.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private function existingAccountNotice(): array
+    {
+        $loginUrl  = \App\Support\TrustedLink::build(RouteTranslator::route('login'));
+        $forgotUrl = \App\Support\TrustedLink::build(RouteTranslator::route('forgot_password'));
+
+        $subject = __('Tentativo di registrazione con il tuo indirizzo email');
+        $html = '<h2>' . htmlspecialchars($subject, ENT_QUOTES, 'UTF-8') . '</h2>'
+            . '<p>' . htmlspecialchars(__('Qualcuno ha provato a registrarsi con questo indirizzo email, ma esiste già un account associato.'), ENT_QUOTES, 'UTF-8') . '</p>'
+            . '<p>' . htmlspecialchars(__('Se sei stato tu, accedi con le tue credenziali oppure reimposta la password.'), ENT_QUOTES, 'UTF-8') . '</p>';
+        $links = [];
+        if ($loginUrl !== null) {
+            $links[] = '<a href="' . htmlspecialchars($loginUrl, ENT_QUOTES, 'UTF-8') . '" style="background-color: #111827; color: white; padding: 12px 24px; text-decoration: none; border-radius: 8px;">' . htmlspecialchars(__('Accedi'), ENT_QUOTES, 'UTF-8') . '</a>';
+        }
+        if ($forgotUrl !== null) {
+            $links[] = '<a href="' . htmlspecialchars($forgotUrl, ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars(__('Reimposta password'), ENT_QUOTES, 'UTF-8') . '</a>';
+        }
+        if ($links !== []) {
+            $html .= '<p style="margin: 20px 0;">' . implode(' &nbsp; ', $links) . '</p>';
+        }
+        $html .= '<p>' . htmlspecialchars(__('Se non sei stato tu, puoi ignorare questa email.'), ENT_QUOTES, 'UTF-8') . '</p>';
+
+        return [$subject, $html];
     }
 
     private function sendResetEmail(string $email, string $name, string $resetToken): void

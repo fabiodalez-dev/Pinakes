@@ -431,6 +431,12 @@ class Z39ServerPlugin
                 'hook_name' => 'author.form.fields',
                 'callback_method' => 'renderReicatAuthorFields',
                 'priority' => 20
+            ],
+            // ...and persist what the admin types into it on "Salva".
+            [
+                'hook_name' => 'author.save.after',
+                'callback_method' => 'persistReicatAuthorFields',
+                'priority' => 20
             ]
         ];
 
@@ -557,10 +563,11 @@ class Z39ServerPlugin
         // Note: This endpoint does not support pagination - SBN API returns first page only
         // Rate limited to prevent abuse of external SBN API
         $app->get('/api/sbn/search', function ($request, $response) use ($app) {
-            // Rate limiting - 60 requests per hour per IP
+            // Rate limiting - 60 requests per hour per IP, a budget separate
+            // from the SRU endpoint's ('sbn' scope).
             $db = $app->getContainer()->get('db');
             require_once __DIR__ . '/classes/RateLimiter.php';
-            $rateLimiter = new \Z39Server\RateLimiter($db, 60, 3600);
+            $rateLimiter = new \Z39Server\RateLimiter($db, 60, 3600, 'sbn');
 
             // Secure IP extraction - trust X-Forwarded-For only from known
             // proxies (loopback plus TRUSTED_PROXIES), rightmost untrusted hop.
@@ -1517,38 +1524,92 @@ class Z39ServerPlugin
 
     /**
      * POST /admin/authors/{id}/apply-authority — persist the chosen authorized form.
+     *
+     * Only the columns the request carries are written: the SBN candidate
+     * has no CCN or role (and often no dates), and omitting a key must keep
+     * the stored value. A key present but empty is an explicit clear.
      */
     public function applyAuthorityAction(ServerRequestInterface $request, ResponseInterface $response, int $id): ResponseInterface
     {
         $body = (array) $request->getParsedBody();
-        $form  = trim((string) ($body['authorized_form'] ?? ''));
-        $dates = trim((string) ($body['qualifier_dates'] ?? ''));
-        $role  = trim((string) ($body['qualifier_role'] ?? ''));
-        $ccn   = trim((string) ($body['ccn'] ?? ''));
-
-        if ($form === '') {
+        $form = $this->normaliseAuthorityValue($body['authorized_form'] ?? '', self::AUTHOR_AUTHORITY_COLUMNS['sbn_authorized_form']);
+        if (!$form['ok']) {
+            return $this->jsonResponse($response, ['success' => false, 'error' => __('Valore troppo lungo.')], 400);
+        }
+        if ($form['value'] === null) {
             return $this->jsonResponse($response, ['success' => false, 'error' => 'Forma autorizzata richiesta'], 400);
         }
+
+        $set = ['sbn_authorized_form' => $form['value']];
+        foreach (['qualifier_dates', 'qualifier_role', 'ccn'] as $column) {
+            if (!array_key_exists($column, $body)) {
+                continue;
+            }
+            $normalised = $this->normaliseAuthorityValue($body[$column], self::AUTHOR_AUTHORITY_COLUMNS[$column]);
+            if (!$normalised['ok']) {
+                return $this->jsonResponse($response, ['success' => false, 'error' => __('Valore troppo lungo.')], 400);
+            }
+            $set[$column] = $normalised['value'];
+        }
+
         if ($this->authorName($id) === '') {
             return $this->jsonResponse($response, ['success' => false, 'error' => 'Autore inesistente'], 404);
         }
 
-        $stmt = $this->db->prepare(
-            'UPDATE autori SET sbn_authorized_form = ?, qualifier_dates = ?, qualifier_role = ?, ccn = ?, authority_source = ?
-             WHERE id = ?'
-        );
-        if ($stmt === false) {
+        $set['authority_source'] = 'SBN';
+        try {
+            if (!$this->updateAuthorColumns($id, $set)) {
+                return $this->jsonResponse($response, ['success' => false, 'error' => 'DB error'], 500);
+            }
+        } catch (\Throwable $e) {
+            \App\Support\SecureLogger::error('[Z39 apply-authority] update failed', ['author_id' => $id, 'error' => $e->getMessage()]);
             return $this->jsonResponse($response, ['success' => false, 'error' => 'DB error'], 500);
         }
-        $datesParam = $dates !== '' ? $dates : null;
-        $roleParam  = $role !== '' ? $role : null;
-        $ccnParam   = $ccn !== '' ? $ccn : null;
-        $source     = 'SBN';
-        $stmt->bind_param('sssssi', $form, $datesParam, $roleParam, $ccnParam, $source, $id);
-        $stmt->execute();
-        $stmt->close();
 
         return $this->jsonResponse($response, ['success' => true]);
+    }
+
+    /**
+     * Hook: author.save.after — persist the SBN authority panel fields that
+     * the core AutoriController does not know about, read from the raw POST.
+     *
+     * Runs only when the panel itself was posted (hidden marker): the same
+     * hook fires from the mobile/API controllers, merges and imports, which
+     * never send these fields and must not touch them. Within the panel only
+     * the keys present are written; empty means NULL. authority_source is
+     * left alone: a manual correction must not relabel an SBN-sourced row.
+     *
+     * @param array<string,mixed> $data Whitelisted core fields (unused here)
+     */
+    public function persistReicatAuthorFields(int $authorId, array $data): void
+    {
+        unset($data);
+        if ($authorId <= 0 || ($_POST['reicat_authority_present'] ?? null) !== '1') {
+            return;
+        }
+
+        try {
+            $set = [];
+            foreach (self::AUTHOR_AUTHORITY_COLUMNS as $column => $max) {
+                if (!array_key_exists($column, $_POST) || !is_string($_POST[$column])) {
+                    continue;
+                }
+                $normalised = $this->normaliseAuthorityValue($_POST[$column], $max);
+                if (!$normalised['ok']) {
+                    // Never truncate an identifier: keep the stored value.
+                    \App\Support\SecureLogger::warning('[Z39 REICAT] author field too long, not saved', ['author_id' => $authorId, 'field' => $column]);
+                    continue;
+                }
+                $set[$column] = $normalised['value'];
+            }
+            if ($set !== []) {
+                $this->updateAuthorColumns($authorId, $set);
+            }
+        } catch (\Throwable $e) {
+            // The core row is already saved: a failure here must not turn a
+            // successful author save into an error.
+            \App\Support\SecureLogger::error('[Z39 REICAT] author authority fields not saved', ['author_id' => $authorId, 'error' => $e->getMessage()]);
+        }
     }
 
     /**
@@ -1564,22 +1625,50 @@ class Z39ServerPlugin
             return;
         }
 
-        $bid   = isset($_POST['sbn_bid']) ? trim((string) $_POST['sbn_bid']) : '';
-        $level = isset($_POST['sbn_authority_level']) ? trim((string) $_POST['sbn_authority_level']) : '';
-        $polo  = isset($_POST['sbn_polo']) ? trim((string) $_POST['sbn_polo']) : '';
-        if ($polo === '' && $bid !== '') {
-            $polo = $this->poloFromBid($bid);
+        // SBN identifiers: each column is written only when its input was
+        // posted (book.save.after also fires from imports and the mobile API,
+        // which never send them), and then exactly as submitted: an emptied
+        // field or "Non specificato" clears the column.
+        $posted = static fn (string $key): bool => array_key_exists($key, $_POST) && is_string($_POST[$key]);
+        $set = [];
+        $postedBid = null;
+        if ($posted('sbn_bid')) {
+            $bid = $this->normaliseAuthorityValue($_POST['sbn_bid'], 64);
+            if ($bid['ok']) {
+                $set['sbn_bid'] = $bid['value'];
+                $postedBid = $bid['value'];
+            } else {
+                \App\Support\SecureLogger::warning('[Z39 REICAT] SBN BID too long, not saved', ['book_id' => $bookId]);
+            }
         }
-
-        // Only touch the columns when at least one REICAT input was submitted,
-        // so saving an unrelated book never nulls these fields.
-        if (array_key_exists('sbn_bid', $_POST) || array_key_exists('sbn_authority_level', $_POST) || array_key_exists('sbn_polo', $_POST)) {
-            $this->persistSbnIdentifiers(
-                $bookId,
-                $bid !== '' ? $bid : null,
-                $polo !== '' ? $polo : null,
-                in_array($level, ['95', '51'], true) ? $level : null
-            );
+        if ($posted('sbn_polo')) {
+            $polo = $this->normaliseAuthorityValue($_POST['sbn_polo'], 16);
+            if (!$polo['ok']) {
+                \App\Support\SecureLogger::warning('[Z39 REICAT] SBN polo too long, not saved', ['book_id' => $bookId]);
+            } else {
+                $poloValue = $polo['value'];
+                if ($poloValue === null && $postedBid !== null) {
+                    $derived = $this->poloFromBid($postedBid);
+                    $poloValue = $derived !== '' && mb_strlen($derived) <= 16 ? $derived : null;
+                }
+                $set['sbn_polo'] = $poloValue;
+            }
+        }
+        if ($posted('sbn_authority_level')) {
+            $level = trim((string) $_POST['sbn_authority_level']);
+            if ($level === '') {
+                $set['sbn_authority_level'] = null;
+            } elseif (in_array($level, ['95', '51'], true)) {
+                $set['sbn_authority_level'] = $level;
+            }
+            // Any other value: leave the stored level unchanged.
+        }
+        if ($set !== []) {
+            try {
+                $this->writeSbnIdentifiers($bookId, $set);
+            } catch (\Throwable $e) {
+                \App\Support\SecureLogger::error('[Z39 REICAT] SBN identifiers not saved', ['book_id' => $bookId, 'error' => $e->getMessage()]);
+            }
         }
 
         // Subjects: a JSON array of {termine, bncf_id?, uri?} from the picker.
@@ -1636,8 +1725,108 @@ class Z39ServerPlugin
     // ── REICAT helpers ──────────────────────────────────────────────────────
 
     /**
-     * Persist SBN identifiers on a libri row. Null arguments leave the
-     * corresponding column untouched (COALESCE keeps the existing value).
+     * Column => max length (characters) of the SBN authority panel fields,
+     * matching the autori columns added by ensureSchema().
+     */
+    private const AUTHOR_AUTHORITY_COLUMNS = [
+        'sbn_authorized_form' => 512,
+        'ccn'                 => 32,
+        'qualifier_dates'     => 64,
+        'qualifier_role'      => 128,
+    ];
+
+    /**
+     * Trim a submitted identifier/qualifier and strip control characters.
+     * Empty => null. ok=false when it exceeds $max characters: the caller
+     * keeps the stored value instead of truncating it.
+     *
+     * @return array{ok: bool, value: ?string}
+     */
+    private function normaliseAuthorityValue(mixed $raw, int $max): array
+    {
+        if (!is_scalar($raw)) {
+            return ['ok' => true, 'value' => null];
+        }
+        $stripped = preg_replace('/[\x00-\x1F\x7F]/u', '', (string) $raw);
+        if ($stripped === null) {
+            // Invalid UTF-8: reject rather than silently clear the column.
+            return ['ok' => false, 'value' => null];
+        }
+        $value = trim($stripped);
+        if ($value === '') {
+            return ['ok' => true, 'value' => null];
+        }
+        if (mb_strlen($value, 'UTF-8') > $max) {
+            return ['ok' => false, 'value' => null];
+        }
+        return ['ok' => true, 'value' => $value];
+    }
+
+    /**
+     * UPDATE autori with the given whitelisted columns (null => NULL).
+     *
+     * @param array<string, ?string> $set
+     */
+    private function updateAuthorColumns(int $authorId, array $set): bool
+    {
+        $allowed = array_merge(array_keys(self::AUTHOR_AUTHORITY_COLUMNS), ['authority_source']);
+        $assignments = [];
+        $values = [];
+        foreach ($set as $column => $value) {
+            if (!in_array($column, $allowed, true)) {
+                continue;
+            }
+            $assignments[] = "`{$column}` = ?";
+            $values[] = $value;
+        }
+        if ($assignments === []) {
+            return true;
+        }
+        $values[] = (string) $authorId;
+        $stmt = $this->db->prepare('UPDATE autori SET ' . implode(', ', $assignments) . ' WHERE id = ?');
+        if ($stmt === false) {
+            return false;
+        }
+        $stmt->bind_param(str_repeat('s', count($values)), ...$values);
+        $ok = $stmt->execute();
+        $stmt->close();
+        return $ok;
+    }
+
+    /**
+     * Form path: write the given SBN identifier columns exactly (null =>
+     * NULL) on a live libri row. Column names come from a fixed whitelist.
+     *
+     * @param array<string, ?string> $set
+     */
+    private function writeSbnIdentifiers(int $bookId, array $set): void
+    {
+        $assignments = [];
+        $values = [];
+        foreach (['sbn_bid', 'sbn_polo', 'sbn_authority_level'] as $column) {
+            if (array_key_exists($column, $set)) {
+                $assignments[] = "`{$column}` = ?";
+                $values[] = $set[$column];
+            }
+        }
+        if ($assignments === []) {
+            return;
+        }
+        $values[] = (string) $bookId;
+        $stmt = $this->db->prepare('UPDATE libri SET ' . implode(', ', $assignments) . ' WHERE id = ? AND deleted_at IS NULL');
+        if ($stmt === false) {
+            return;
+        }
+        $stmt->bind_param(str_repeat('s', count($values)), ...$values);
+        $stmt->execute();
+        $stmt->close();
+    }
+
+    /**
+     * Import path only (POST /admin/books/import-sbn): persist SBN identifiers
+     * on a libri row. Null arguments leave the corresponding column untouched
+     * (COALESCE keeps the existing value), so an import that carries no level
+     * never erases a stored one. The book form uses writeSbnIdentifiers().
      */
     private function persistSbnIdentifiers(int $bookId, ?string $bid, ?string $polo, ?string $level): void
     {
