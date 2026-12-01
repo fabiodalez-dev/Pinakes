@@ -14,6 +14,11 @@ declare(strict_types=1);
  * ("staff alerted, reader still to notify"), which only a renewal or a new
  * due date resets.
  *
+ * The revert after a failed reader e-mail is bound to the due date the run
+ * claimed (K): a loan renewed while the e-mail was going out may already
+ * carry another run's claim for the new period, which the revert must not
+ * overwrite.
+ *
  * Runs the real NotificationService on a disposable database built from
  * installer/database/schema.sql, with an EmailService that fails for chosen
  * addresses.
@@ -241,9 +246,10 @@ try {
         ) extends mysqli {
             public ?Closure $beforeLoanWrite = null;
             public bool $fired = false;
+            public string $loanWritePattern = '/^\s*UPDATE\s+prestiti\b/i';
             public function prepare(string $query): mysqli_stmt|false
             {
-                if ($this->beforeLoanWrite !== null && preg_match('/^\s*UPDATE\s+prestiti\b/i', $query) === 1) {
+                if ($this->beforeLoanWrite !== null && preg_match($this->loanWritePattern, $query) === 1) {
                     $hook = $this->beforeLoanWrite;
                     $this->beforeLoanWrite = null;
                     $this->fired = true;
@@ -271,6 +277,37 @@ try {
             $check($staffMails($loanH) === 0 && $attempts($readerH) > $before && $flag($loanH) === 2,
                 'H2 the next run retries the reader and still reads staff as alerted',
                 'staff=' . $staffMails($loanH) . ' flag=' . $flag($loanH));
+
+            // ── K. The loan moves to a new period while the e-mail goes out ──
+            // The revert after a failed reader e-mail runs after the send,
+            // outside the calendar lock. A renewal in that window resets the
+            // flag and another run can already have claimed the new due date
+            // (flag 1 again). The revert of the old period must leave that
+            // claim alone: "= 1" alone does not say whose claim it is.
+            echo "K. A revert does not land on another run's claim of a new period\n";
+            [$readerKId, $readerK] = $makeUser();
+            $mailbox->failing[$readerK] = true;
+            $loanK = $makeLoan($readerKId, $day(-5));
+            // Loan H (flag 2) would be a second candidate: park it too.
+            $parked[$loanH] = 2;
+            $db->query("UPDATE prestiti SET overdue_notification_sent = 1 WHERE id = {$loanH}");
+            $racingDb->loanWritePattern = '/^\s*UPDATE\s+prestiti\s+SET\s+overdue_notification_sent\s*=\s*\?/i';
+            $racingDb->fired = false;
+            $newDue = $day(-2);
+            $racingDb->beforeLoanWrite = static function () use ($db, $loanK, $newDue): void {
+                // Renewal to a new (already past) due date, then another
+                // worker's claim of that period.
+                $db->query("UPDATE prestiti SET data_scadenza = '{$newDue}', overdue_notification_sent = 1, stato = 'in_ritardo' WHERE id = {$loanK}");
+            };
+            $racing->sendOverdueLoanNotifications();
+            $check($racingDb->fired, 'K0 the period changed between the send and the revert');
+            $check($flag($loanK) === 1,
+                'K1 the revert of the old period leaves the other run\'s claim of the new period alone',
+                'flag=' . $flag($loanK));
+            $rowK = $db->query("SELECT data_scadenza, stato FROM prestiti WHERE id = {$loanK}")->fetch_assoc();
+            $check(is_array($rowK) && (string) $rowK['data_scadenza'] === $newDue && $rowK['stato'] === 'in_ritardo',
+                'K2 the new due date and the overdue state stay as the other run left them',
+                is_array($rowK) ? 'due=' . $rowK['data_scadenza'] . ' stato=' . $rowK['stato'] : 'no row');
         } finally {
             $racingDb->close();
             foreach ($parked as $id => $value) {

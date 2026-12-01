@@ -17,7 +17,10 @@ declare(strict_types=1);
  *      same-host TLS proxy installs keep working after the upgrade).
  *   4. Loopback, forwarded (X-Forwarded-For / X-Real-IP / X-Forwarded-Host)
  *      with no protocol: 426.
- *   5. RFC 7239 Forwarded proto=https allowed, proto=http 426.
+ *   5. RFC 7239 Forwarded proto=https allowed, proto=http 426. Only the
+ *      first element counts; commas and semicolons inside quoted-strings
+ *      (with backslash escapes) split nothing; proto may be a token or a
+ *      quoted value; an unterminated string, a duplicate or empty proto: 426.
  *   6. Chained X-Forwarded-Proto: the first entry decides.
  *   7. Non-loopback peers behave as before (spoofed header refused, trusted
  *      proxy honoured, Host: localhost is no bypass).
@@ -113,6 +116,19 @@ $check($allowed($run('127.0.0.1', ['Forwarded' => 'for=203.0.113.9;proto=https']
 $check($allowed($run('127.0.0.1', ['Forwarded' => 'for="[2001:db8::1]";Proto="HTTPS";host=library.example'])), 'quoted, mixed-case Proto="HTTPS": allowed');
 $check($refused($run('127.0.0.1', ['Forwarded' => 'for=203.0.113.9;proto=http'])), 'Forwarded proto=http: refused');
 $check($refused($run('127.0.0.1', ['Forwarded' => 'for=203.0.113.9, for=198.51.100.1;proto=https'])), 'proto only on a later element does not count: refused');
+$fwd = static fn (string $value): array => $run('127.0.0.1', ['Forwarded' => $value]);
+$check($allowed($fwd('ext="x,y";proto=https')), 'comma inside a quoted-string does not end the element: allowed');
+$check($refused($fwd('for=192.0.2.1;ext="x;proto=https";proto=http')), 'proto= inside a quoted-string is not a parameter, the real proto=http decides: refused');
+$check($allowed($fwd('for="[2001:db8::1]:4711";proto="https"')), 'quoted proto="https": allowed');
+$check($refused($fwd('for=203.0.113.9;proto="http"')), 'quoted proto="http": refused');
+$check($refused($fwd('ext="proto=https"')), 'proto=https only inside a quoted value declares no protocol: refused');
+$check($refused($fwd('ext="a\"b,c;proto=https";proto=http')), 'an escaped quote does not close the quoted-string: refused');
+$check($allowed($fwd('ext="a\\\\";proto=https')), 'an escaped backslash, then the real closing quote: allowed');
+$check($refused($fwd('for="a,b";proto=http, for=198.51.100.1;proto=https')), 'the first element still decides after a quoted comma: refused');
+$check($refused($fwd('ext="x;proto=https')), 'unterminated quoted-string: refused');
+$check($refused($fwd('proto=https;proto=http')), 'duplicate proto parameter in one element: refused');
+$check($refused($fwd('for=203.0.113.9;proto=""')), 'empty quoted proto value: refused');
+$check($allowed($fwd('for=203.0.113.9; proto=https')), 'whitespace before a parameter is tolerated: allowed');
 
 echo "6. Chained X-Forwarded-Proto\n";
 $check($allowed($run('127.0.0.1', ['X-Forwarded-Proto' => 'https, http'])), "'https, http': allowed (first entry decides)");

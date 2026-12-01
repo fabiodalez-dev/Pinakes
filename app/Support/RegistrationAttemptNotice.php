@@ -67,7 +67,13 @@ final class RegistrationAttemptNotice
 
     /**
      * Mail the notice to the holder of $email, in the holder's language, unless
-     * the per-address budget is spent. Never throws and never logs the address.
+     * the per-address budget is spent. Never throws.
+     *
+     * This class itself never logs the address: its own failure log carries
+     * only the tag and the errno. A send that fails inside EmailService is
+     * logged there like any other outgoing mail of the application ("Failed to
+     * send email to <address>", server error log) and send() then returns
+     * false. The budget is spent either way.
      *
      * @return bool true when a send was attempted and EmailService reported success
      */

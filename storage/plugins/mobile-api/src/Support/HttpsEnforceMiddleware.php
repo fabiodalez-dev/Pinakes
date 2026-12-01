@@ -129,6 +129,13 @@ final class HttpsEnforceMiddleware implements MiddlewareInterface
      * The client protocol declared by the nearest proxy: the first entry of
      * X-Forwarded-Proto, else the proto= of the first RFC 7239 Forwarded
      * element; null when neither says.
+     *
+     * The Forwarded header is split on commas and semicolons only outside
+     * quoted-strings (backslash escapes honoured), so `ext="x,y";proto=https`
+     * keeps its proto and `ext="x;proto=https";proto=http` reads http. The
+     * proto value may be a token or a quoted-string. A malformed first element
+     * (unterminated quoted-string, proto repeated, empty or not a scheme)
+     * yields null.
      */
     private function forwardedProto(Request $request): ?string
     {
@@ -139,14 +146,93 @@ final class HttpsEnforceMiddleware implements MiddlewareInterface
         }
 
         $forwarded = $request->getHeaderLine('Forwarded');
-        if (trim($forwarded) !== '') {
-            $element = explode(',', $forwarded)[0];
-            if (preg_match('/(?:^|;)\s*proto\s*=\s*"?([A-Za-z][A-Za-z0-9+.\-]*)"?\s*(?:;|$)/i', $element, $m) === 1) {
-                return strtolower($m[1]);
+        if (trim($forwarded) === '') {
+            return null;
+        }
+
+        $pairs = $this->firstForwardedPairs($forwarded);
+        if ($pairs === null) {
+            return null;
+        }
+
+        $proto = null;
+        foreach ($pairs as $pair) {
+            $eq = strpos($pair, '=');
+            if ($eq === false) {
+                continue;
+            }
+            if (strtolower(trim(substr($pair, 0, $eq))) !== 'proto') {
+                continue;
+            }
+            if ($proto !== null) {
+                // RFC 7239 section 4: a parameter MUST NOT occur more than once per element.
+                return null;
+            }
+            $value = trim(substr($pair, $eq + 1));
+            if (str_starts_with($value, '"')) {
+                if (preg_match('/^"((?:[^"\\\\]|\\\\.)*)"$/s', $value, $m) !== 1) {
+                    return null;
+                }
+                $value = (string) preg_replace('/\\\\(.)/s', '$1', $m[1]);
+            }
+            if (preg_match('/^[A-Za-z][A-Za-z0-9+.\-]*$/', $value) !== 1) {
+                return null;
+            }
+            $proto = strtolower($value);
+        }
+
+        return $proto;
+    }
+
+    /**
+     * The raw name=value pairs of the first element of an RFC 7239 Forwarded
+     * header. Commas end the element and semicolons end a pair only outside
+     * quoted-strings; inside one a backslash takes the next byte literally.
+     * Null when the first element ends inside an unterminated quoted-string.
+     *
+     * @return list<string>|null
+     */
+    private function firstForwardedPairs(string $header): ?array
+    {
+        $pairs = [];
+        $buffer = '';
+        $inQuotes = false;
+        $escaped = false;
+        $length = strlen($header);
+
+        for ($i = 0; $i < $length; $i++) {
+            $char = $header[$i];
+            if ($inQuotes) {
+                $buffer .= $char;
+                if ($escaped) {
+                    $escaped = false;
+                } elseif ($char === '\\') {
+                    $escaped = true;
+                } elseif ($char === '"') {
+                    $inQuotes = false;
+                }
+                continue;
+            }
+            if ($char === '"') {
+                $inQuotes = true;
+                $buffer .= $char;
+            } elseif ($char === ';') {
+                $pairs[] = $buffer;
+                $buffer = '';
+            } elseif ($char === ',') {
+                $pairs[] = $buffer;
+                return $pairs;
+            } else {
+                $buffer .= $char;
             }
         }
 
-        return null;
+        if ($inQuotes || $escaped) {
+            return null;
+        }
+        $pairs[] = $buffer;
+
+        return $pairs;
     }
 
     private function isLoopback(Request $request): bool

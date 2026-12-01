@@ -123,6 +123,14 @@ class RegistrationController
             return $response->withHeader('Location', RouteTranslator::route('register') . '?error=password_too_long')->withStatus(302);
         }
 
+        // Fields that would otherwise reach the INSERT unchecked: refuse what
+        // the columns cannot store (one code for all of them) instead of
+        // leaving it to the database. Checked before anything looks at the
+        // address, so a known and an unknown address get the same answer.
+        if (!self::registrationFieldsStorable($nome, $cognome, $email, $telefono, $indirizzo, $cod_fiscale, $dataNascita)) {
+            return $response->withHeader('Location', RouteTranslator::route('register') . '?error=invalid_field')->withStatus(302);
+        }
+
         // Validate password complexity
         if (strlen($password) < 8) {
             return $response->withHeader('Location', RouteTranslator::route('register') . '?error=password_too_short')->withStatus(302);
@@ -131,30 +139,19 @@ class RegistrationController
         if (!preg_match('/[A-Z]/', $password) || !preg_match('/[a-z]/', $password) || !preg_match('/[0-9]/', $password)) {
             return $response->withHeader('Location', RouteTranslator::route('register') . '?error=password_needs_upper_lower_number')->withStatus(302);
         }
-        // Hashed before the lookup so a known and an unknown address pay the
-        // same cost: the bcrypt work is the slowest step of this request.
+        // Hashed before anything touches the database: the bcrypt work is the
+        // slowest step of this request and a known and an unknown address pay
+        // it alike.
         $hash = password_hash($password, PASSWORD_DEFAULT);
 
-        // Check existing email. The SELECT is wrapped too: mysqli is in exception mode,
-        // so even a read failure here would otherwise throw and 500 the registration.
-        try {
-            $stmt = $db->prepare("SELECT id FROM utenti WHERE email = ? LIMIT 1");
-            $stmt->bind_param('s', $email);
-            $stmt->execute();
-            $emailTaken = $stmt->get_result()->num_rows > 0;
-            $stmt->close();
-        } catch (\Throwable $e) {
-            // \Throwable, not \mysqli_sql_exception: if exceptions were ever off, prepare()
-            // returns false and bind_param() raises a \Error. Log only the errno — never the
-            // raw driver message, which for a duplicate carries the offending email/CF.
-            SecureLogger::error('[Registration] email lookup failed (errno ' . (int) $e->getCode() . ')');
-            return $response->withHeader('Location', RouteTranslator::route('register') . '?error=db')->withStatus(302);
-        }
-        // An address that already has an account is NOT answered here: the
-        // request goes through the same preparation as a new signup and leaves
-        // just before the INSERT with the same redirect as a success (see
-        // answerExistingAccount()), so an anonymous visitor can tell members
-        // from non-members neither from the answer nor from its timing.
+        // There is no lookup of the address here. A known and an unknown
+        // address go through the same preparation, the same tax code check and
+        // the same INSERT; for a known address the INSERT fails on the email
+        // key AFTER the column checks an unknown address goes through, so an
+        // invalid value gets the same error for both, and the duplicate is
+        // answered like a success (see the catch below and
+        // answerExistingAccount()). An anonymous visitor can tell members from
+        // non-members neither from the answer nor from the work done.
 
         $codice_tessera = $this->generateTessera($db);
         $token = bin2hex(random_bytes(24));
@@ -254,11 +251,11 @@ class RegistrationController
             $values[] = $cod_fiscale;
         }
 
-        // A tax code that is already on an account is refused BEFORE the email
-        // branch, for a known and an unknown address alike. Otherwise a known
-        // address would skip a check an unknown one fails at the INSERT, and
-        // "success page" vs "already registered" for the same tax code would
-        // tell whether the address has an account.
+        // A tax code that is already on an account is refused before the
+        // INSERT, for a known and an unknown address alike. Left to the INSERT,
+        // a known address could hit the duplicate on its email first and get
+        // the success page where an unknown one gets "already registered" for
+        // the same tax code, which would tell whether the address has an account.
         if ($cod_fiscale !== null) {
             try {
                 $stmt = $db->prepare('SELECT 1 FROM utenti WHERE cod_fiscale = ? LIMIT 1');
@@ -273,10 +270,6 @@ class RegistrationController
             if ($taxCodeTaken) {
                 return $response->withHeader('Location', RouteTranslator::route('register') . '?error=already_registered')->withStatus(302);
             }
-        }
-
-        if ($emailTaken) {
-            return $this->answerExistingAccount($response, $db, $email);
         }
 
         // mysqli runs in exception mode (ConfigStore), so a failed INSERT throws instead of
@@ -304,9 +297,11 @@ class RegistrationController
                 // best-effort — never mask the original error below
             }
             // A duplicate key on the INSERT:
-            // - the email is now registered (a concurrent signup with the same
-            //   address won the race): answered like a success and the holder is
-            //   notified, exactly as an address found by the lookup above;
+            // - the email is registered (the normal path for an address that
+            //   already has an account, or a concurrent signup with the same
+            //   address that won the race): answered like a success and the
+            //   holder is notified. Nothing was written: the custom field
+            //   values and the consent row follow a successful INSERT only;
             // - otherwise the duplicate is on cod_fiscale or the card code and the
             //   email has no account. No account can be created, and nothing is
             //   sent to that address (it belongs to no member). The answer stays
@@ -315,12 +310,12 @@ class RegistrationController
             // 'db' message + errno-only log.
             if ($e instanceof \mysqli_sql_exception && $e->getCode() === 1062) {
                 try {
-                    $raceOnEmail = RegistrationAttemptNotice::emailRegistered($db, $email);
+                    $emailOnAccount = RegistrationAttemptNotice::emailRegistered($db, $email);
                 } catch (\Throwable $lookup) {
                     SecureLogger::error('[Registration] email lookup after a duplicate key failed (errno ' . (int) $lookup->getCode() . ')');
                     return $response->withHeader('Location', RouteTranslator::route('register') . '?error=db')->withStatus(302);
                 }
-                if ($raceOnEmail) {
+                if ($emailOnAccount) {
                     return $this->answerExistingAccount($response, $db, $email);
                 }
                 $errCode = 'already_registered';
@@ -364,8 +359,7 @@ class RegistrationController
             }
         });
 
-        // Redirect to success page
-        return $response->withHeader('Location', RouteTranslator::route('register_success'))->withStatus(302);
+        return $this->successRedirect($response);
     }
 
     /**
@@ -379,7 +373,60 @@ class RegistrationController
             RegistrationAttemptNotice::send($db, $email, 'Registration');
         });
 
-        return $response->withHeader('Location', RouteTranslator::route('register_success'))->withStatus(302);
+        return $this->successRedirect($response);
+    }
+
+    /**
+     * The success redirect, shared by a new signup and an address that already
+     * has an account so the two answers stay byte-identical. Called after the
+     * side effects are queued: AfterResponse::finalize() adds the headers that
+     * let mod_php end the response before the queued mail work runs.
+     */
+    private function successRedirect(Response $response): Response
+    {
+        return AfterResponse::finalize(
+            $response->withHeader('Location', RouteTranslator::route('register_success'))->withStatus(302)
+        );
+    }
+
+    /**
+     * Whether the submitted values fit the utenti columns they go to
+     * (installer/database/schema.sql): valid UTF-8, telefono VARCHAR(20),
+     * cod_fiscale VARCHAR(16), indirizzo TEXT (65535 bytes), data_nascita a
+     * real calendar date in Y-m-d. Lengths of VARCHAR columns are counted in
+     * characters, as the column does. nome, cognome and email lengths have
+     * their own, more specific checks.
+     */
+    private static function registrationFieldsStorable(
+        string $nome,
+        string $cognome,
+        string $email,
+        string $telefono,
+        string $indirizzo,
+        ?string $codFiscale,
+        ?string $dataNascita
+    ): bool {
+        foreach ([$nome, $cognome, $email, $telefono, $indirizzo, (string) $codFiscale] as $value) {
+            if (!mb_check_encoding($value, 'UTF-8')) {
+                return false;
+            }
+        }
+        if (mb_strlen($telefono, 'UTF-8') > 20 || strlen($indirizzo) > 65535) {
+            return false;
+        }
+        if ($codFiscale !== null && mb_strlen($codFiscale, 'UTF-8') > 16) {
+            return false;
+        }
+        if ($dataNascita !== null) {
+            if (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $dataNascita, $m) !== 1) {
+                return false;
+            }
+            $year = (int) $m[1];
+            if ($year < 1000 || !checkdate((int) $m[2], (int) $m[3], $year)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public function success(Request $request, Response $response): Response

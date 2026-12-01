@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace App\Support;
 
+use Psr\Http\Message\ResponseInterface;
+
 /**
  * Work that should happen after the HTTP answer has reached the client.
  *
@@ -11,13 +13,27 @@ namespace App\Support;
  * address that already has an account, so the mail work runs once the answer
  * is out and both paths answer in the same time.
  *
- * - Where the SAPI can end the response early (PHP-FPM: fastcgi_finish_request,
- *   LiteSpeed LSAPI: litespeed_finish_request), defer() queues the work. A
- *   shutdown function then writes and closes the session (otherwise the next
- *   request of the same visitor would wait on the session lock for the whole
- *   mail work), ends the response, ignores a client abort and runs the queue.
- * - Everywhere else (cli, apache2handler, cli-server) defer() runs the work at
- *   once, as the code did before.
+ * defer() queues the work where the SAPI can end the response early, and a
+ * shutdown function (flush()) then ignores a client abort, writes and closes
+ * the session (otherwise the next request of the same visitor would wait on
+ * the session lock for the whole mail work), ends the response and runs the
+ * queue. Three SAPIs can end it early:
+ *
+ * - PHP-FPM: fastcgi_finish_request().
+ * - LiteSpeed LSAPI: litespeed_finish_request().
+ * - Apache mod_php (apache2handler, e.g. the official php:*-apache Docker
+ *   image): there is no finish call, but a client stops reading once it has
+ *   the number of bytes announced in Content-Length on a connection marked
+ *   Connection: close. The controller must pass its response through
+ *   finalize() AFTER defer(): that sets those two headers and turns off
+ *   mod_deflate for this request (a compressed body would drop the length
+ *   and go out chunked, and the client would wait for the final chunk).
+ *   flush() then ends every output buffer and flushes to Apache. Shutdown
+ *   functions run before PHP flushes its own buffers, which is why this is
+ *   done here.
+ *
+ * Everywhere else (cli, cli-server, cgi-fcgi such as mod_fcgid or plain CGI)
+ * defer() runs the work at once, inside the request, as the code did before.
  *
  * Every piece of work runs inside try/catch(\Throwable) in both modes: a
  * failure is logged (class and code only, never the message, which for mail
@@ -34,6 +50,11 @@ final class AfterResponse
 
     /** @var (callable(): mixed)|null */
     private static $testFinisher = null;
+
+    private static ?string $testSapi = null;
+
+    /** @var (callable(string): mixed)|null */
+    private static $testTrace = null;
 
     /**
      * Run $work after the response, or now when the response cannot be ended early.
@@ -60,13 +81,51 @@ final class AfterResponse
     {
         return self::$testFinisher !== null
             || function_exists('fastcgi_finish_request')
-            || function_exists('litespeed_finish_request');
+            || function_exists('litespeed_finish_request')
+            || self::isApacheHandler();
     }
 
     /** Number of queued pieces of work not run yet. */
     public static function pending(): int
     {
         return count(self::$queue);
+    }
+
+    /**
+     * Prepare $response so that, under mod_php, the client has the whole
+     * answer before the queued work runs: Content-Length set to the body
+     * size, Connection: close, and no output compression for this request.
+     * Call it after defer(), on the response the controller returns.
+     *
+     * Returns $response unchanged when nothing is queued, when the SAPI is not
+     * apache2handler (FPM and LSAPI end the response themselves) or when the
+     * body size is unknown. The headers depend only on the body, so two
+     * responses with the same body get the same headers.
+     */
+    public static function finalize(ResponseInterface $response): ResponseInterface
+    {
+        if (self::$queue === [] || !self::isApacheHandler()) {
+            return $response;
+        }
+        $size = $response->getBody()->getSize();
+        if ($size === null) {
+            return $response;
+        }
+
+        if (function_exists('apache_setenv')) {
+            // mod_deflate / mod_brotli would replace the length with chunked
+            // encoding and hold the response until the script ends.
+            \call_user_func('apache_setenv', 'no-gzip', '1');
+            \call_user_func('apache_setenv', 'no-brotli', '1');
+        }
+        if (!headers_sent()) {
+            // A PHP-level compressor would invalidate the length as well.
+            @ini_set('zlib.output_compression', '0');
+        }
+
+        return $response
+            ->withHeader('Content-Length', (string) $size)
+            ->withHeader('Connection', 'close');
     }
 
     /**
@@ -80,12 +139,18 @@ final class AfterResponse
             return;
         }
 
+        // First: once the client has its answer it may close the connection,
+        // and the work below must still run.
+        ignore_user_abort(true);
+        self::trace('ignore_user_abort');
+
         try {
-            // Write and release the session first: the visitor's next request
-            // (the page the redirect points to) must not wait on its lock.
+            // Write and release the session: the visitor's next request (the
+            // page the redirect points to) must not wait on its lock.
             if (session_status() === PHP_SESSION_ACTIVE) {
                 session_write_close();
             }
+            self::trace('session_close');
 
             if (self::$testFinisher !== null) {
                 (self::$testFinisher)();
@@ -93,12 +158,21 @@ final class AfterResponse
                 fastcgi_finish_request();
             } elseif (function_exists('litespeed_finish_request')) {
                 \call_user_func('litespeed_finish_request');
+            } elseif (self::isApacheHandler()) {
+                // The headers finalize() set tell the client where the answer
+                // ends; push it all out to Apache now.
+                while (ob_get_level() > 0) {
+                    if (!@ob_end_flush()) {
+                        break;
+                    }
+                }
+                self::trace('ob_end');
+                flush();
+                self::trace('flush');
             }
         } catch (\Throwable $e) {
             self::logFailure('finish request', $e);
         }
-
-        ignore_user_abort(true);
 
         self::$flushing = true;
         try {
@@ -124,6 +198,35 @@ final class AfterResponse
         self::$testFinisher = $finisher;
         if ($finisher === null) {
             self::$queue = [];
+        }
+    }
+
+    /**
+     * Test seam: pretend to run under $sapi (e.g. 'apache2handler'); $trace
+     * receives the name of each step flush() has just done. null restores
+     * PHP_SAPI and drops whatever is still queued.
+     *
+     * @internal
+     * @param (callable(string): mixed)|null $trace
+     */
+    public static function useSapiForTests(?string $sapi, ?callable $trace = null): void
+    {
+        self::$testSapi = $sapi;
+        self::$testTrace = $sapi === null ? null : $trace;
+        if ($sapi === null) {
+            self::$queue = [];
+        }
+    }
+
+    private static function isApacheHandler(): bool
+    {
+        return (self::$testSapi ?? PHP_SAPI) === 'apache2handler';
+    }
+
+    private static function trace(string $step): void
+    {
+        if (self::$testTrace !== null) {
+            (self::$testTrace)($step);
         }
     }
 

@@ -14,11 +14,20 @@ declare(strict_types=1);
  *   C. An active session is written and closed before the finisher runs, so
  *      the visitor's next request does not wait on the session lock.
  *   D. Removing the finisher restores immediate mode and drops the queue.
+ *   E. apache2handler (SAPI seam): defer() queues; finalize() leaves the
+ *      response alone with an empty queue and otherwise sets Content-Length
+ *      to the body size and Connection: close, keeping status and headers.
+ *   F. flush() on apache2handler: ignore_user_abort, then the session is
+ *      closed, then every output buffer is ended and flushed, then the work
+ *      runs (no buffer, no session left inside it).
+ *   G. FPM (finisher seam): client aborts are already ignored and the session
+ *      closed when the finisher runs; finalize() changes nothing there.
  *
  * No database. Run: php tests/after-response.unit.php
  */
 
 use App\Support\AfterResponse;
+use Slim\Psr7\Response;
 
 $root = dirname(__DIR__);
 require $root . '/vendor/autoload.php';
@@ -125,6 +134,80 @@ AfterResponse::defer(static function () use (&$ran): void {
     $ran = true;
 });
 $check($ran === true, 'D. defer() runs at once again');
+
+echo "E. apache2handler: finalize()\n";
+$check(AfterResponse::finalize(new Response()) instanceof Response, 'E. (finalize() on the CLI returns a response)');
+$trace = [];
+AfterResponse::useSapiForTests('apache2handler', static function (string $step) use (&$trace): void {
+    $trace[] = $step;
+});
+$check(AfterResponse::isDeferring() === true, 'E. isDeferring() is true');
+$redirect = (new Response())->withHeader('Location', '/done')->withStatus(302);
+$same = AfterResponse::finalize($redirect);
+$check($same === $redirect && !$same->hasHeader('Content-Length') && !$same->hasHeader('Connection'), 'E. empty queue: the response is returned unchanged');
+AfterResponse::defer(static function (): void {
+});
+$check(AfterResponse::pending() === 1, 'E. defer() queues');
+$fin = AfterResponse::finalize($redirect);
+$check($fin->getStatusCode() === 302 && $fin->getHeaderLine('Location') === '/done', 'E. status and Location kept');
+$check($fin->getHeaderLine('Content-Length') === '0' && $fin->getHeaderLine('Connection') === 'close', 'E. empty body: Content-Length 0, Connection close');
+$check(AfterResponse::finalize($redirect)->getHeaders() === $fin->getHeaders(), 'E. the same input gives identical headers');
+$withBody = new Response(201);
+$withBody->getBody()->write('{"data":{"ok":true}}');
+$finBody = AfterResponse::finalize($withBody);
+$check($finBody->getHeaderLine('Content-Length') === (string) strlen('{"data":{"ok":true}}'), 'E. Content-Length is the body size');
+
+echo "F. apache2handler: flush() order\n";
+AfterResponse::useSapiForTests('apache2handler', static function (string $step) use (&$trace): void {
+    $trace[] = $step;
+});
+$trace = [];
+ignore_user_abort(false);
+session_start();
+$_SESSION['apache'] = 'kept';
+$apacheSession = session_id();
+ob_start();
+ob_start();
+echo "";
+$obInWork = null;
+$sessionInWork = null;
+$abortInWork = null;
+AfterResponse::defer(static function () use (&$trace, &$obInWork, &$sessionInWork, &$abortInWork): void {
+    $trace[] = 'run';
+    $obInWork = ob_get_level();
+    $sessionInWork = session_status();
+    $abortInWork = ignore_user_abort();
+});
+AfterResponse::flush();
+$check($trace === ['ignore_user_abort', 'session_close', 'ob_end', 'flush', 'run'], 'F. ignore_user_abort, session close, buffers ended, flush, then the work (' . implode(',', $trace) . ')');
+$check($obInWork === 0, 'F. no output buffer left inside the work');
+$check($sessionInWork === PHP_SESSION_NONE, 'F. the session is closed inside the work');
+$check($abortInWork === 1, 'F. client aborts are ignored inside the work');
+$check(str_contains((string) @file_get_contents($sessionDir . '/sess_' . $apacheSession), 'kept'), 'F. the session data was written');
+@unlink($sessionDir . '/sess_' . $apacheSession);
+$trace = [];
+AfterResponse::flush();
+$check($trace === [], 'F. a second flush() does nothing');
+AfterResponse::useSapiForTests(null);
+ignore_user_abort(false);
+$check(AfterResponse::pending() === 0 && AfterResponse::isDeferring() === false, 'F. resetting the seam: nothing queued, immediate mode again');
+
+echo "G. FPM: order and finalize()\n";
+session_start();
+$abortInFinisher = null;
+$sessionInFinisher = null;
+AfterResponse::useFinisherForTests(static function () use (&$abortInFinisher, &$sessionInFinisher): void {
+    $abortInFinisher = ignore_user_abort();
+    $sessionInFinisher = session_status();
+});
+AfterResponse::defer(static function (): void {
+});
+$fpm = (new Response())->withHeader('Location', '/done')->withStatus(302);
+$check(AfterResponse::finalize($fpm) === $fpm, 'G. finalize() returns the response unchanged under FPM, work queued or not');
+AfterResponse::flush();
+$check($abortInFinisher === 1 && $sessionInFinisher === PHP_SESSION_NONE, 'G. the finisher runs with client aborts ignored and the session closed');
+AfterResponse::useFinisherForTests(null);
+ignore_user_abort(false);
 
 echo PHP_EOL . ($failed === 0 ? "ALL {$passed} PASS" : "{$failed} FAIL, {$passed} PASS") . PHP_EOL;
 exit($failed === 0 ? 0 : 1);

@@ -217,6 +217,16 @@ final class AuthController
         if (strlen($nome) > 100 || strlen($cognome) > 100) {
             return ResponseEnvelope::error($response, 'name_too_long', __('Nome o cognome troppo lunghi.'), 422);
         }
+        // Values the utenti columns cannot store (invalid UTF-8, telefono
+        // VARCHAR(20), indirizzo TEXT) are refused here with one code, before
+        // anything looks at the address, instead of failing in the database.
+        if (!mb_check_encoding($nome, 'UTF-8') || !mb_check_encoding($cognome, 'UTF-8')
+            || !mb_check_encoding($email, 'UTF-8') || !mb_check_encoding($telefono, 'UTF-8')
+            || !mb_check_encoding($indirizzo, 'UTF-8')
+            || mb_strlen($telefono, 'UTF-8') > 20 || strlen($indirizzo) > 65535
+        ) {
+            return ResponseEnvelope::error($response, 'invalid_field', __('Controlla i dati inseriti: un valore non è valido o è troppo lungo.'), 422);
+        }
         if (strlen($password) > 72 || strlen($password) < 8) {
             return ResponseEnvelope::error($response, 'invalid_password', __('La password deve avere tra 8 e 72 caratteri.'), 422);
         }
@@ -249,17 +259,19 @@ final class AuthController
             AfterResponse::defer(static function () use ($db, $email): void {
                 RegistrationAttemptNotice::send($db, $email, 'MobileApi');
             });
-            return $accepted();
+            // Same call as the new-signup path, so the headers match too.
+            return AfterResponse::finalize($accepted());
         };
 
         try {
-            // Hashed before the lookup so both paths pay the same cost.
+            // Hashed before anything touches the database, so both paths pay
+            // the same cost.
             $hash = password_hash($password, PASSWORD_DEFAULT);
 
-            $emailTaken = RegistrationAttemptNotice::emailRegistered($this->db, $email);
-
-            // The same preparation for a known and an unknown address: the two
-            // paths part only just before the INSERT.
+            // No lookup of the address: a known and an unknown address go
+            // through the same preparation and the same INSERT. For a known
+            // address the INSERT fails on the email key after the same column
+            // checks, and the duplicate is answered like a success below.
             $codiceTessera = $this->generateTessera();
             $token         = bin2hex(random_bytes(24));
 
@@ -301,10 +313,6 @@ final class AuthController
                 $values[] = $indirizzo;
             }
 
-            if ($emailTaken) {
-                return $noticeAndAccept();
-            }
-
             $stmt = null;
             try {
                 $this->db->begin_transaction();
@@ -323,9 +331,12 @@ final class AuthController
                 } catch (\Throwable) {
                     // best-effort — preserve the original failure
                 }
-                // A duplicate key is either a concurrent signup with the same
-                // email (answered like any existing address) or a card-code
-                // collision, which stays a generic server error.
+                // A duplicate key on the email (an address that already has an
+                // account, or a concurrent signup with the same address) gets
+                // the same 201 and a notice to the holder; nothing was written,
+                // custom values and consent follow a successful INSERT only. A
+                // duplicate on another column (the card code) stays a generic
+                // server error.
                 if ($e instanceof \mysqli_sql_exception && $e->getCode() === 1062
                     && RegistrationAttemptNotice::emailRegistered($this->db, $email)) {
                     return $noticeAndAccept();
@@ -356,7 +367,7 @@ final class AuthController
                 }
             });
 
-            return $accepted();
+            return AfterResponse::finalize($accepted());
         } catch (\Throwable $e) {
             SecureLogger::error('[MobileApi] register failed: ' . $e->getMessage());
             return ResponseEnvelope::error($response, 'internal_error', __('Errore durante la registrazione.'), 500);

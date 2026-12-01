@@ -33,6 +33,15 @@ declare(strict_types=1);
  *   N. The OpenAPI document no longer lists a 409 for /auth/register.
  *   O. Where the SAPI can end the response early (AfterResponse finisher
  *      seam), the mails of a new signup and the holder notice run after it.
+ *   P. Values the columns cannot store (telefono > 20 characters, counted
+ *      as characters, not bytes): the same 422 invalid_field for a member and a new address, no
+ *      account, no notice.
+ *   Q. A known address reaches the INSERT like a new one and writes nothing.
+ *   R. On the real engine, independent of the PHP checks: a column narrower
+ *      than the value gives the identical 500 for a member and a new address.
+ *   S. mod_php (AfterResponse apache2handler seam): both 201 answers carry
+ *      Content-Length of the body and Connection: close, identical headers;
+ *      the mail work runs on flush().
  *
  * DB: a disposable sandbox rebuilt from schema.sql (tests/helpers/
  *     hardening-sandbox-db.php; E2E_DB_* or .env), dropped at the end.
@@ -131,6 +140,8 @@ ini_set('error_log', (string) $errorLog);
 
 register_shutdown_function(static function () use ($sandbox, $db, $errorLog): void {
     Features::resetOverrides();
+    \App\Support\AfterResponse::useFinisherForTests(null);
+    \App\Support\AfterResponse::useSapiForTests(null);
     try {
         $db->close();
     } catch (\Throwable) {
@@ -150,7 +161,7 @@ $password = 'Parity-Test-9';
 /**
  * @param array<string, mixed> $overrides
  * @param array<string, string> $server
- * @return array{status: int, body: array<string, mixed>, raw: string}
+ * @return array{status: int, body: array<string, mixed>, raw: string, headers: array<string, array<int, string>>}
  */
 $register = static function (string $email, array $overrides = [], array $server = ['REMOTE_ADDR' => '203.0.113.7', 'HTTP_USER_AGENT' => 'PinakesApp/1.10 (test)']) use ($db, $password): array {
     $body = array_merge([
@@ -169,7 +180,7 @@ $register = static function (string $email, array $overrides = [], array $server
     $response = ConfigStore::usingConnection($db, static fn () => (new AuthController($db))->register($request, new Response()));
     $response->getBody()->rewind();
     $raw = (string) $response->getBody();
-    return ['status' => $response->getStatusCode(), 'body' => (array) json_decode($raw, true), 'raw' => $raw];
+    return ['status' => $response->getStatusCode(), 'body' => (array) json_decode($raw, true), 'raw' => $raw, 'headers' => $response->getHeaders()];
 };
 $scalar = static function (string $sql) use ($other): mixed {
     $row = $other->query($sql)->fetch_row();
@@ -327,6 +338,82 @@ $check($noticeLogged($lateEmail) === 0 && $noticeLogged($lateMember) === 0 && $f
 // mail is suppressed by design; the holder notice is the one to see.
 $check($finishes === 1 && \App\Support\AfterResponse::pending() === 0 && $noticeLogged($lateMember) === 1, 'O. after the response: the queue ran and the holder notice was attempted');
 \App\Support\AfterResponse::useFinisherForTests(null);
+
+echo "P. Values the columns cannot store: one answer for both\n";
+$pMember = "{$run}-pmember@example.test";
+hardeningSeedUser($db, $pMember, 'Pm-Pass-1');
+$pMemberBefore = $rowOf($pMember);
+$pUsers = (int) $scalar('SELECT COUNT(*) FROM utenti');
+$i = 0;
+foreach (['telefono of 21 characters' => ['telefono' => str_repeat('1', 21)], 'telefono of 21 multibyte characters' => ['telefono' => str_repeat('é', 21)]] as $label => $override) {
+    $i++;
+    $pNewEmail = "{$run}-pnew{$i}@example.test";
+    $pKnown = $register($pMember, $override);
+    $pNew = $register($pNewEmail, $override);
+    $check($pKnown['status'] === 422 && ($pKnown['body']['error']['code'] ?? null) === 'invalid_field' && $pKnown['raw'] === $pNew['raw'],
+        "P. {$label}: the same 422 invalid_field for a member and a new address");
+    $check($rowOf($pNewEmail) === null, "P. {$label}: no account for the new address");
+}
+$check((int) $scalar('SELECT COUNT(*) FROM utenti') === $pUsers && $rowOf($pMember) === $pMemberBefore, 'P. no account created, the member row is byte-identical');
+$check($noticeLogged($pMember) === 0, 'P. no notice to the member');
+$pOk = $register("{$run}-pok@example.test", ['telefono' => str_repeat('é', 20)]);
+$check($pOk['status'] === 201 && ($rowOf("{$run}-pok@example.test")['telefono'] ?? null) === str_repeat('é', 20), 'P. positive control: a 20-character multibyte phone registers');
+// Section R narrows the column: this row's 20-character phone would not fit.
+$other->query("UPDATE utenti SET telefono = NULL WHERE email = '{$run}-pok@example.test'");
+
+echo "Q. A known address reaches the INSERT and writes nothing\n";
+$qMember = "{$run}-qmember@example.test";
+$qMemberId = hardeningSeedUser($db, $qMember, 'Qm-Pass-1');
+$qBefore = $rowOf($qMember);
+$qConsent = $countConsent();
+$qInserts = 0;
+$db->before('/INSERT INTO utenti \(/', static function () use (&$qInserts): void {
+    $qInserts++;
+});
+$q = $register($qMember, ['custom_fields' => [(string) $fieldId => 'x']]);
+$check($qInserts === 1, 'Q. the INSERT was attempted for the known address');
+$check($q['status'] === 201 && $q['raw'] === $fresh['raw'], 'Q. the same 201 envelope as a new signup');
+$check($rowOf($qMember) === $qBefore && $countConsent() === $qConsent
+    && (int) $scalar("SELECT COUNT(*) FROM utenti_campi_valori WHERE utente_id = {$qMemberId}") === 0,
+    'Q. member row byte-identical, no consent row, no custom field value');
+$check($noticeLogged($qMember) === 1, 'Q. one notice to the member');
+
+echo "R. A column error on the real engine: one answer for both\n";
+$rMember = "{$run}-rmember@example.test";
+hardeningSeedUser($db, $rMember, 'Rm-Pass-1');
+$rNewEmail = "{$run}-rnew@example.test";
+$rMode = (string) $db->query('SELECT @@SESSION.sql_mode')->fetch_row()[0];
+$rUsers = (int) $scalar('SELECT COUNT(*) FROM utenti');
+try {
+    $db->query("SET SESSION sql_mode = 'STRICT_TRANS_TABLES'");
+    $other->query('ALTER TABLE utenti MODIFY telefono VARCHAR(10) COLLATE utf8mb4_unicode_ci DEFAULT NULL');
+    $rKnown = $register($rMember, ['telefono' => str_repeat('2', 15)]);
+    $rNew = $register($rNewEmail, ['telefono' => str_repeat('2', 15)]);
+} finally {
+    $other->query('ALTER TABLE utenti MODIFY telefono VARCHAR(20) COLLATE utf8mb4_unicode_ci DEFAULT NULL');
+    $db->query("SET SESSION sql_mode = '" . $db->real_escape_string($rMode) . "'");
+}
+$check($rKnown['status'] === 500 && ($rKnown['body']['error']['code'] ?? null) === 'internal_error' && $rKnown['raw'] === $rNew['raw'],
+    'R. a phone longer than the column: the same 500 for a member and a new address (got ' . $rKnown['status'] . ' / ' . $rNew['status'] . ')');
+$check($rowOf($rNewEmail) === null && (int) $scalar('SELECT COUNT(*) FROM utenti') === $rUsers && $noticeLogged($rMember) === 0, 'R. no account, no notice');
+
+echo "S. mod_php: the answer announces its end, the mail work runs after it\n";
+\App\Support\AfterResponse::useSapiForTests('apache2handler');
+$sNewEmail = "{$run}-snew@example.test";
+$sMember = "{$run}-smember@example.test";
+hardeningSeedUser($db, $sMember, 'Sm-Pass-1');
+$sNew = $register($sNewEmail);
+$sKnown = $register($sMember);
+$check($sNew['status'] === 201 && $sNew['raw'] === $fresh['raw'] && $sKnown['raw'] === $fresh['raw'], 'S. both answered with the same 201 envelope');
+$check(($sNew['headers']['Content-Length'] ?? null) === [(string) strlen($sNew['raw'])] && ($sNew['headers']['Connection'] ?? null) === ['close'],
+    'S. Content-Length is the body size, Connection: close');
+$check($sNew['headers'] === $sKnown['headers'], 'S. identical header sets for a new and a known address');
+$check(\App\Support\AfterResponse::pending() === 2 && $noticeLogged($sMember) === 0, 'S. the mails and the notice are queued, nothing sent yet');
+\App\Support\AfterResponse::flush();
+$check(\App\Support\AfterResponse::pending() === 0 && $noticeLogged($sMember) === 1, 'S. after flush(): the holder notice was attempted');
+\App\Support\AfterResponse::useSapiForTests(null);
+ignore_user_abort(false);
+$check(!isset($fresh['headers']['Content-Length']) && !isset($fresh['headers']['Connection']), 'S. under the plain CLI finalize() added nothing');
 
 echo PHP_EOL . ($failed === 0 ? "ALL {$passed} PASS" : "{$failed} FAIL, {$passed} PASS") . PHP_EOL;
 exit($failed === 0 ? 0 : 1);

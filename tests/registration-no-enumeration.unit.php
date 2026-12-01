@@ -23,8 +23,22 @@ declare(strict_types=1);
  *   H. With a finishing SAPI (AfterResponse finisher seam) both paths answer
  *      before any mail is attempted; the account and consent rows of the new
  *      signup are already written; the mails go out on flush().
- *   I. Source pins: hash before the lookup, deferred side effects, the shared
- *      notice used by the web form and the app API.
+ *   I. Source pins: hash before any query, no early answer for a known
+ *      address, deferred side effects, the shared notice used by the web
+ *      form and the app API.
+ *   J. A taken tax code: the same generic answer for a known and a new address.
+ *   K. The notice goes to the stored spelling of the address.
+ *   L. Values the columns cannot store (telefono > 20 characters, cod_fiscale
+ *      > 16, an impossible or malformed birth date): the same ?error=invalid_field
+ *      for a known and a new address, no account, no notice.
+ *   M. A known address reaches the INSERT like a new one (the duplicate on
+ *      the email is what tells them apart), and still writes nothing.
+ *   N. On the real engine, independent of the PHP checks: a column narrower
+ *      than the value gives the identical ?error=db for a known and a new
+ *      address (the column error comes before the duplicate key).
+ *   P. mod_php (AfterResponse apache2handler seam): both answers carry the
+ *      same Content-Length: 0 and Connection: close, the mail work is queued
+ *      and runs on flush().
  *
  * Mail: the sandbox SMTP points at a closed port, so every send fails fast and
  * EmailService logs "Failed to send email to <address>" to error_log, which
@@ -86,9 +100,14 @@ $check = static function (bool $ok, string $label) use (&$passed, &$failed): voi
 echo "I. Source pins\n";
 $web = (string) file_get_contents($root . '/app/Controllers/RegistrationController.php');
 $registerSrc = substr($web, (int) strpos($web, 'public function register('));
-$hashAt = strpos($registerSrc, 'password_hash(');
-$lookupAt = strpos($registerSrc, 'SELECT id FROM utenti WHERE email');
-$check($hashAt !== false && $lookupAt !== false && $hashAt < $lookupAt, 'I. web: the password is hashed before the email lookup');
+$registerBody = substr($registerSrc, 0, (int) strpos($registerSrc, 'private function answerExistingAccount('));
+$hashAt = strpos($registerBody, 'password_hash(');
+$taxAt = strpos($registerBody, 'SELECT 1 FROM utenti WHERE cod_fiscale');
+$insertAt = strpos($registerBody, 'INSERT INTO utenti (');
+$check($hashAt !== false && $taxAt !== false && $insertAt !== false && $hashAt < $taxAt && $taxAt < $insertAt, 'I. web: the password is hashed before any query, the tax code check precedes the INSERT');
+$answerAt = strpos($registerBody, '$this->answerExistingAccount(');
+$check(!str_contains($registerBody, 'SELECT id FROM utenti WHERE email') && !str_contains($registerBody, '$emailTaken')
+    && $answerAt !== false && $answerAt > $insertAt, 'I. web: no email lookup and no existing-account answer before the INSERT');
 $check(!str_contains($registerSrc, "'?error=already_registered')->withStatus(302);\n        }\n\n        \$codice_tessera"), 'I. web: no early already_registered answer for a known email');
 $check(str_contains($web, 'AfterResponse::defer') && str_contains($web, 'RegistrationAttemptNotice::send'), 'I. web: side effects deferred, shared notice used');
 $deferAt = strpos($registerSrc, 'AfterResponse::defer(');
@@ -127,6 +146,7 @@ $_ENV['APP_CANONICAL_URL'] = 'https://library.example';
 
 register_shutdown_function(static function () use ($sandbox, $db, $errorLog, $savedCanonical): void {
     AfterResponse::useFinisherForTests(null);
+    AfterResponse::useSapiForTests(null);
     if ($savedCanonical === false) {
         putenv('APP_CANONICAL_URL');
         unset($_ENV['APP_CANONICAL_URL']);
@@ -315,6 +335,98 @@ $k = $register($kTyped);
 $check($k['location'] === $success, 'K. a differently-cased known address gets the success answer');
 $check($sends($kMember) === 1 && $sends($kTyped) === 0, 'K. one notice to the stored address, none to the typed string (stored ' . $sends($kMember) . ', typed ' . $sends($kTyped) . ')');
 $check(RegistrationAttemptNotice::registeredAddress($db, $kTyped) === $kMember, 'K. registeredAddress() returns the stored spelling');
+
+echo "L. Values the columns cannot store: one answer for both\n";
+$lMember = "{$run}-lmember@example.test";
+hardeningSeedUser($db, $lMember, 'Lm-Pass-1');
+RateLimiter::reset(RegistrationAttemptNotice::rateLimitKey($lMember));
+$lMemberBefore = $rowOf($lMember);
+$lUsers = (int) $scalar('SELECT COUNT(*) FROM utenti');
+$lCases = [
+    'telefono of 21 characters' => ['telefono' => str_repeat('1', 21)],
+    'cod_fiscale of 17 characters' => ['cod_fiscale' => 'RSSMRA80A01H501UX'],
+    'birth date 2024-02-31' => ['data_nascita' => '2024-02-31'],
+    'birth date "garbage"' => ['data_nascita' => 'garbage'],
+    'nome not valid UTF-8' => ['nome' => "Enum\xC3\x28"],
+];
+$i = 0;
+foreach ($lCases as $label => $override) {
+    $i++;
+    $lNewEmail = "{$run}-lnew{$i}@example.test";
+    $lKnown = $register($lMember, $override);
+    $lNew = $register($lNewEmail, $override);
+    $check($lKnown === $lNew && $lKnown['status'] === 302 && str_ends_with($lKnown['location'], '?error=invalid_field'),
+        "L. {$label}: the same ?error=invalid_field for a known and a new address (" . $lKnown['location'] . ')');
+    $check($rowOf($lNewEmail) === null, "L. {$label}: no account for the new address");
+}
+$check((int) $scalar('SELECT COUNT(*) FROM utenti') === $lUsers, 'L. no account created at all');
+$check($sends($lMember) === 0, 'L. no notice to the holder of the known address');
+$check($rowOf($lMember) === $lMemberBefore, 'L. the member row is byte-identical');
+$lOkEmail = "{$run}-lok@example.test";
+$lOk = $register($lOkEmail, ['telefono' => str_repeat('é', 20), 'cod_fiscale' => 'BNCLRA85M41F205X', 'data_nascita' => '2000-02-29']);
+$lOkRow = $rowOf($lOkEmail);
+$check($lOk['location'] === $success && $lOkRow !== null && $lOkRow['telefono'] === str_repeat('é', 20) && $lOkRow['data_nascita'] === '2000-02-29',
+    'L. positive control: a 20-character multibyte phone, a 16-character tax code and 29 February 2000 register');
+// Section N narrows the column: this row's 20-character phone would not fit.
+$other->query("UPDATE utenti SET telefono = NULL WHERE email = '" . $other->real_escape_string($lOkEmail) . "'");
+
+echo "M. A known address reaches the INSERT and writes nothing\n";
+$mMember = "{$run}-mmember@example.test";
+$mMemberId = hardeningSeedUser($db, $mMember, 'Mm-Pass-1');
+RateLimiter::reset(RegistrationAttemptNotice::rateLimitKey($mMember));
+$mBefore = $rowOf($mMember);
+$mConsent = $countConsent();
+$mUsers = (int) $scalar('SELECT COUNT(*) FROM utenti');
+$mInserts = 0;
+$db->before('/INSERT INTO utenti \(/', static function () use (&$mInserts): void {
+    $mInserts++;
+});
+$m = $register($mMember, ['custom_field' => [(string) $fieldId => 'x']]);
+$check($mInserts === 1, 'M. the INSERT was attempted for the known address');
+$check($m === $a, 'M. the answer is identical to a new signup');
+$check($sends($mMember) === 1, 'M. one notice to the holder (got ' . $sends($mMember) . ')');
+$check($rowOf($mMember) === $mBefore && (int) $scalar('SELECT COUNT(*) FROM utenti') === $mUsers, 'M. the member row is byte-identical, no account created');
+$check($countConsent() === $mConsent && (int) $scalar("SELECT COUNT(*) FROM utenti_campi_valori WHERE utente_id = {$mMemberId}") === 0,
+    'M. no consent row and no custom field value');
+
+echo "N. A column error on the real engine: one answer for both\n";
+$nMember = "{$run}-nmember@example.test";
+hardeningSeedUser($db, $nMember, 'Nm-Pass-1');
+RateLimiter::reset(RegistrationAttemptNotice::rateLimitKey($nMember));
+$nNewEmail = "{$run}-nnew@example.test";
+$nMode = (string) $db->query('SELECT @@SESSION.sql_mode')->fetch_row()[0];
+$nUsers = (int) $scalar('SELECT COUNT(*) FROM utenti');
+try {
+    $db->query("SET SESSION sql_mode = 'STRICT_TRANS_TABLES'");
+    $other->query('ALTER TABLE utenti MODIFY telefono VARCHAR(10) COLLATE utf8mb4_unicode_ci DEFAULT NULL');
+    $nKnown = $register($nMember, ['telefono' => str_repeat('2', 15)]);
+    $nNew = $register($nNewEmail, ['telefono' => str_repeat('2', 15)]);
+} finally {
+    $other->query('ALTER TABLE utenti MODIFY telefono VARCHAR(20) COLLATE utf8mb4_unicode_ci DEFAULT NULL');
+    $db->query("SET SESSION sql_mode = '" . $db->real_escape_string($nMode) . "'");
+}
+$check($nKnown === $nNew && str_ends_with($nKnown['location'], '?error=db'), 'N. a phone longer than the column: the same ?error=db for a known and a new address (' . $nKnown['location'] . ')');
+$check($rowOf($nNewEmail) === null && (int) $scalar('SELECT COUNT(*) FROM utenti') === $nUsers, 'N. no account created');
+$check($sends($nMember) === 0, 'N. no notice to the holder');
+
+echo "P. mod_php: the answer announces its end, the mail work runs after it\n";
+AfterResponse::useSapiForTests('apache2handler');
+$pNew = "{$run}-pnew@example.test";
+$pMember = "{$run}-pmember@example.test";
+hardeningSeedUser($db, $pMember, 'Pm-Pass-1');
+RateLimiter::reset(RegistrationAttemptNotice::rateLimitKey($pMember));
+$pN = $register($pNew);
+$pK = $register($pMember);
+$check($pN['location'] === $success && $pN['status'] === 302 && ($pN['headers']['Content-Length'] ?? null) === ['0'] && ($pN['headers']['Connection'] ?? null) === ['close'],
+    'P. new address: 302 to the success page with Content-Length: 0 and Connection: close');
+$check($pK === $pN, 'P. known address: the identical status, Location and headers');
+$check(AfterResponse::pending() === 2 && $rowOf($pNew) !== null, 'P. the new account is written, the mails and the notice are queued');
+$check($sends($pNew) === 0 && $sends($pMember) === 0, 'P. no mail attempted before the response ends');
+AfterResponse::flush();
+$check(AfterResponse::pending() === 0 && $sends($pNew) === 1 && $sends($pMember) === 1, 'P. after flush(): one mail to the registrant, one notice to the holder');
+AfterResponse::useSapiForTests(null);
+ignore_user_abort(false);
+$check(!isset($a['headers']['Content-Length']) && !isset($a['headers']['Connection']), 'P. under the plain CLI (section A) finalize() added nothing');
 
 echo PHP_EOL . ($failed === 0 ? "ALL {$passed} PASS" : "{$failed} FAIL, {$passed} PASS") . PHP_EOL;
 exit($failed === 0 ? 0 : 1);

@@ -1020,9 +1020,13 @@ class NotificationService {
                     // 2 = staff alerted, only the reader is retried; 0 = the
                     // alert could not go out either, retry both. "= 1" leaves
                     // alone a flag another writer reset meanwhile.
+                    // "= 1" alone does not say whose claim it is: a loan renewed
+                    // while the e-mail was going out can already carry another
+                    // run's claim for the new due date, so the revert is bound
+                    // to the data_scadenza this run claimed.
                     $reverted = $staffAlerted ? self::OVERDUE_NOTICE_STAFF_ALERTED : self::OVERDUE_NOTICE_PENDING;
-                    $revertStmt = $this->db->prepare("UPDATE prestiti SET overdue_notification_sent = ? WHERE id = ? AND attivo = 1 AND stato = 'in_ritardo' AND overdue_notification_sent = " . self::OVERDUE_NOTICE_SENT);
-                    $revertStmt->bind_param('ii', $reverted, $loan['id']);
+                    $revertStmt = $this->db->prepare("UPDATE prestiti SET overdue_notification_sent = ? WHERE id = ? AND data_scadenza = ? AND attivo = 1 AND stato = 'in_ritardo' AND overdue_notification_sent = " . self::OVERDUE_NOTICE_SENT);
+                    $revertStmt->bind_param('iis', $reverted, $loan['id'], $loan['data_scadenza']);
                     $revertStmt->execute();
                     $revertStmt->close();
                     SecureLogger::warning("Failed to send overdue notification for loan {$loan['id']} after retries, flag reverted");
