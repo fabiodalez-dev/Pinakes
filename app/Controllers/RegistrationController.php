@@ -254,6 +254,27 @@ class RegistrationController
             $values[] = $cod_fiscale;
         }
 
+        // A tax code that is already on an account is refused BEFORE the email
+        // branch, for a known and an unknown address alike. Otherwise a known
+        // address would skip a check an unknown one fails at the INSERT, and
+        // "success page" vs "already registered" for the same tax code would
+        // tell whether the address has an account.
+        if ($cod_fiscale !== null) {
+            try {
+                $stmt = $db->prepare('SELECT 1 FROM utenti WHERE cod_fiscale = ? LIMIT 1');
+                $stmt->bind_param('s', $cod_fiscale);
+                $stmt->execute();
+                $taxCodeTaken = $stmt->get_result()->num_rows > 0;
+                $stmt->close();
+            } catch (\Throwable $e) {
+                SecureLogger::error('[Registration] tax code lookup failed (errno ' . (int) $e->getCode() . ')');
+                return $response->withHeader('Location', RouteTranslator::route('register') . '?error=db')->withStatus(302);
+            }
+            if ($taxCodeTaken) {
+                return $response->withHeader('Location', RouteTranslator::route('register') . '?error=already_registered')->withStatus(302);
+            }
+        }
+
         if ($emailTaken) {
             return $this->answerExistingAccount($response, $db, $email);
         }

@@ -36,7 +36,21 @@ final class RegistrationAttemptNotice
      */
     public static function emailRegistered(\mysqli $db, string $email): bool
     {
-        $stmt = $db->prepare('SELECT id FROM utenti WHERE email = ? LIMIT 1');
+        return self::registeredAddress($db, $email) !== null;
+    }
+
+    /**
+     * The address as stored on the account that $email matches, or null.
+     * The column collation is case- and accent-insensitive, so the submitted
+     * string can differ from the stored one: the notice and its rate limit
+     * always use the stored address, never what the visitor typed, so a
+     * look-alike mailbox cannot receive the holder's notice.
+     *
+     * @phpstan-impure
+     */
+    public static function registeredAddress(\mysqli $db, string $email): ?string
+    {
+        $stmt = $db->prepare('SELECT email FROM utenti WHERE email = ? LIMIT 1');
         if ($stmt === false) {
             throw new \RuntimeException('Unable to prepare the email lookup');
         }
@@ -44,7 +58,8 @@ final class RegistrationAttemptNotice
             $stmt->bind_param('s', $email);
             $stmt->execute();
             $res = $stmt->get_result();
-            return $res instanceof \mysqli_result && $res->num_rows > 0;
+            $row = $res instanceof \mysqli_result ? $res->fetch_row() : null;
+            return is_array($row) && is_string($row[0]) && $row[0] !== '' ? $row[0] : null;
         } finally {
             $stmt->close();
         }
@@ -59,6 +74,11 @@ final class RegistrationAttemptNotice
     public static function send(\mysqli $db, string $email, string $logTag = 'Registration'): bool
     {
         try {
+            $stored = self::registeredAddress($db, $email);
+            if ($stored === null) {
+                return false;
+            }
+            $email = $stored;
             if (RateLimiter::isLimited(self::rateLimitKey($email), self::MAX_PER_WINDOW, self::WINDOW_SECONDS)) {
                 return false;
             }

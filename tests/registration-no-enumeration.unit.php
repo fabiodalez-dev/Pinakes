@@ -297,5 +297,24 @@ $check($finished === 1 && AfterResponse::pending() === 0, 'H. flush(): the respo
 $check($sends($lateNew) === 1 && $sends($lateMember) === 1, 'H. after the response: one mail to the registrant, one notice to the holder');
 AfterResponse::useFinisherForTests(null);
 
+echo "J. A known address does not skip the tax code check\n";
+$jMember = "{$run}-jmember@example.test";
+hardeningSeedUser($db, $jMember, 'Jm-Pass-1');
+RateLimiter::reset(RegistrationAttemptNotice::rateLimitKey($jMember));
+$jKnown = $register($jMember, ['cod_fiscale' => 'rssmra80a01h501u']);
+$jNew = $register("{$run}-jnew@example.test", ['cod_fiscale' => 'rssmra80a01h501u']);
+$check($jKnown === $jNew && str_ends_with($jKnown['location'], '?error=already_registered'), 'J. taken tax code: the same answer for a known and a new address (' . $jKnown['location'] . ')');
+$check($sends($jMember) === 0, 'J. and no notice to the holder of the known address');
+
+echo "K. The notice goes to the stored address, not to what was typed\n";
+$kMember = "{$run}-kmember@example.test";
+hardeningSeedUser($db, $kMember, 'Km-Pass-1');
+RateLimiter::reset(RegistrationAttemptNotice::rateLimitKey($kMember));
+$kTyped = strtoupper($kMember);
+$k = $register($kTyped);
+$check($k['location'] === $success, 'K. a differently-cased known address gets the success answer');
+$check($sends($kMember) === 1 && $sends($kTyped) === 0, 'K. one notice to the stored address, none to the typed string (stored ' . $sends($kMember) . ', typed ' . $sends($kTyped) . ')');
+$check(RegistrationAttemptNotice::registeredAddress($db, $kTyped) === $kMember, 'K. registeredAddress() returns the stored spelling');
+
 echo PHP_EOL . ($failed === 0 ? "ALL {$passed} PASS" : "{$failed} FAIL, {$passed} PASS") . PHP_EOL;
 exit($failed === 0 ? 0 : 1);
