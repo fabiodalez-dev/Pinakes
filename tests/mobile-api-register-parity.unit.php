@@ -31,6 +31,8 @@ declare(strict_types=1);
  *   M. With the notice budget for an address exhausted, the answer is still
  *      the same 201 and no further notice is attempted.
  *   N. The OpenAPI document no longer lists a 409 for /auth/register.
+ *   O. Where the SAPI can end the response early (AfterResponse finisher
+ *      seam), the mails of a new signup and the holder notice run after it.
  *
  * DB: a disposable sandbox rebuilt from schema.sql (tests/helpers/
  *     hardening-sandbox-db.php; E2E_DB_* or .env), dropped at the end.
@@ -304,6 +306,27 @@ for ($i = 0; $i < 5; $i++) {
 $budget = $register($budgetEmail);
 $check($budget['status'] === 201 && $budget['raw'] === $fresh['raw'], 'M. budget exhausted: still the same 201 envelope');
 $check($noticeLogged($budgetEmail) === 0, 'M. and no notice is attempted');
+$check(\App\Support\RegistrationAttemptNotice::rateLimitKey($budgetEmail) === 'register_notice:' . strtolower($budgetEmail),
+    'M. the app spends the budget of the shared RegistrationAttemptNotice key (one budget with the web form)');
+
+echo "O. Mail work runs after the answer where the SAPI can end it early\n";
+$finishes = 0;
+\App\Support\AfterResponse::useFinisherForTests(static function () use (&$finishes): void {
+    $finishes++;
+});
+$lateEmail = "{$run}-late@example.test";
+$lateMember = "{$run}-latemember@example.test";
+hardeningSeedUser($db, $lateMember, 'Late-Pass-1');
+$lateNew = $register($lateEmail);
+$lateKnown = $register($lateMember);
+$check($lateNew['raw'] === $fresh['raw'] && $lateKnown['raw'] === $fresh['raw'], 'O. both answered with the same 201 envelope');
+$check(\App\Support\AfterResponse::pending() === 2 && $rowOf($lateEmail) !== null, 'O. the new account is written, the mails and the notice are queued');
+$check($noticeLogged($lateEmail) === 0 && $noticeLogged($lateMember) === 0 && $finishes === 0, 'O. no mail attempted before the response ends');
+\App\Support\AfterResponse::flush();
+// No trusted host is configured here, so the registrant's verification
+// mail is suppressed by design; the holder notice is the one to see.
+$check($finishes === 1 && \App\Support\AfterResponse::pending() === 0 && $noticeLogged($lateMember) === 1, 'O. after the response: the queue ran and the holder notice was attempted');
+\App\Support\AfterResponse::useFinisherForTests(null);
 
 echo PHP_EOL . ($failed === 0 ? "ALL {$passed} PASS" : "{$failed} FAIL, {$passed} PASS") . PHP_EOL;
 exit($failed === 0 ? 0 : 1);

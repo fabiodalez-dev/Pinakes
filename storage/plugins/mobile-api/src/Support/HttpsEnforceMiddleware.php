@@ -38,9 +38,12 @@ use Slim\Psr7\Response as SlimResponse;
  *  1. A same-host proxy that adds no forwarding header at all is
  *     indistinguishable from a local client and still passes.
  *  2. On a loopback peer the declared protocol is trusted as written, so the
- *     same-host proxy MUST set (overwrite) X-Forwarded-Proto, or Forwarded
- *     proto=, itself — e.g. nginx `proxy_set_header X-Forwarded-Proto $scheme;`
- *     or Apache `RequestHeader set X-Forwarded-Proto "https"` on the TLS vhost.
+ *     same-host proxy MUST set (overwrite) X-Forwarded-Proto itself — e.g.
+ *     nginx `proxy_set_header X-Forwarded-Proto $scheme;` or Apache
+ *     `RequestHeader set X-Forwarded-Proto "https"` on the TLS vhost.
+ *     X-Forwarded-Proto is read first and Forwarded proto= only when it is
+ *     absent, so a proxy that sets only Forwarded must also strip (unset) the
+ *     client's X-Forwarded-Proto.
  *     A proxy that passes the client's header through, or appends to it (the
  *     FIRST entry decides), lets a plain-http client claim https. ProxyTrust is
  *     deliberately not required here: a loopback peer is a local process, and

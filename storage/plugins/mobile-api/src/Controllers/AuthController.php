@@ -9,11 +9,13 @@ use App\Plugins\MobileApi\Support\AppAuthMiddleware;
 use App\Plugins\MobileApi\Support\JsonBody;
 use App\Plugins\MobileApi\Support\ResponseEnvelope;
 use App\Plugins\MobileApi\Support\TokenService;
+use App\Support\AfterResponse;
 use App\Support\ConfigStore;
 use App\Support\EmailService;
 use App\Support\Mailer;
 use App\Support\NotificationService;
 use App\Support\RateLimiter;
+use App\Support\RegistrationAttemptNotice;
 use App\Support\RegistrationFields;
 use App\Support\RouteTranslator;
 use App\Support\SecureLogger;
@@ -237,15 +239,27 @@ final class AuthController
             201
         );
 
+        // An address that already has an account gets the same answer, and its
+        // holder a notice (core RegistrationAttemptNotice, shared with the web
+        // form: same text, same per-address budget). The notice is sent after
+        // the answer has gone out, like the mails of a new signup, so the two
+        // paths take the same time.
+        $db = $this->db;
+        $noticeAndAccept = static function () use ($db, $email, $accepted): ResponseInterface {
+            AfterResponse::defer(static function () use ($db, $email): void {
+                RegistrationAttemptNotice::send($db, $email, 'MobileApi');
+            });
+            return $accepted();
+        };
+
         try {
             // Hashed before the lookup so both paths pay the same cost.
             $hash = password_hash($password, PASSWORD_DEFAULT);
 
-            if ($this->emailRegistered($email)) {
-                $this->notifyExistingAccountOfRegistrationAttempt($email);
-                return $accepted();
-            }
+            $emailTaken = RegistrationAttemptNotice::emailRegistered($this->db, $email);
 
+            // The same preparation for a known and an unknown address: the two
+            // paths part only just before the INSERT.
             $codiceTessera = $this->generateTessera();
             $token         = bin2hex(random_bytes(24));
 
@@ -287,6 +301,10 @@ final class AuthController
                 $values[] = $indirizzo;
             }
 
+            if ($emailTaken) {
+                return $noticeAndAccept();
+            }
+
             $stmt = null;
             try {
                 $this->db->begin_transaction();
@@ -308,9 +326,9 @@ final class AuthController
                 // A duplicate key is either a concurrent signup with the same
                 // email (answered like any existing address) or a card-code
                 // collision, which stays a generic server error.
-                if ($e instanceof \mysqli_sql_exception && $e->getCode() === 1062 && $this->emailRegistered($email)) {
-                    $this->notifyExistingAccountOfRegistrationAttempt($email);
-                    return $accepted();
+                if ($e instanceof \mysqli_sql_exception && $e->getCode() === 1062
+                    && RegistrationAttemptNotice::emailRegistered($this->db, $email)) {
+                    return $noticeAndAccept();
                 }
                 throw $e;
             } finally {
@@ -325,15 +343,18 @@ final class AuthController
             $this->logPrivacyConsent($userId, $privacyVersion, $request);
 
             // Registration already committed: notification failures must not
-            // turn a successfully-created account into an API 500.
-            try {
-                $notifications = new NotificationService($this->db);
-                $notifications->sendUserRegistrationPending($userId);
-                $notifications->notifyNewUserRegistration($userId);
-                $notifications->notifyNewUserInApp($userId, trim($nome . ' ' . $cognome), $email);
-            } catch (\Throwable $e) {
-                SecureLogger::error('[MobileApi] registration side-effect failed for user ' . $userId . ': ' . $e->getMessage());
-            }
+            // turn a successfully-created account into an API 500. The mails
+            // and the in-app notice run after the answer has gone out.
+            AfterResponse::defer(static function () use ($db, $userId, $nome, $cognome, $email): void {
+                try {
+                    $notifications = new NotificationService($db);
+                    $notifications->sendUserRegistrationPending($userId);
+                    $notifications->notifyNewUserRegistration($userId);
+                    $notifications->notifyNewUserInApp($userId, trim($nome . ' ' . $cognome), $email);
+                } catch (\Throwable $e) {
+                    SecureLogger::error('[MobileApi] registration side-effect failed for user ' . $userId . ': ' . $e->getMessage());
+                }
+            });
 
             return $accepted();
         } catch (\Throwable $e) {
@@ -606,28 +627,6 @@ final class AuthController
     }
 
     /**
-     * Whether an account already uses $email (same lookup as the web form).
-     * Reads the database, so a second call can answer differently.
-     *
-     * @phpstan-impure
-     */
-    private function emailRegistered(string $email): bool
-    {
-        $stmt = $this->db->prepare('SELECT id FROM utenti WHERE email = ? LIMIT 1');
-        if ($stmt === false) {
-            throw new \RuntimeException('Unable to prepare the email lookup');
-        }
-        try {
-            $stmt->bind_param('s', $email);
-            $stmt->execute();
-            $res = $stmt->get_result();
-            return $res instanceof \mysqli_result && $res->num_rows > 0;
-        } finally {
-            $stmt->close();
-        }
-    }
-
-    /**
      * consent_log row for the privacy acceptance of an app signup, mirroring
      * the web RegistrationController::logConsent(). Best effort: a missing
      * table (installs older than 0.4.0) or any failure is logged, never thrown.
@@ -664,66 +663,6 @@ final class AuthController
         } catch (\Throwable $e) {
             SecureLogger::error('[MobileApi] consent log failed for user ' . $userId . ' (errno ' . (int) $e->getCode() . ')');
         }
-    }
-
-    /**
-     * Someone asked to register an address that already has an account. The
-     * response is the ordinary "check your email", so the holder gets a mail
-     * saying so, with the way back in (login / password recovery). No token
-     * is minted here: an anonymous caller must not be able to trigger resets.
-     * A per-address budget keeps the endpoint from mailing a member over and
-     * over. Never changes the response.
-     */
-    private function notifyExistingAccountOfRegistrationAttempt(string $email): void
-    {
-        try {
-            if (RateLimiter::isLimited('register_notice:' . strtolower($email), 3, 86400)) {
-                return;
-            }
-
-            // Written in the holder's language, not the caller's.
-            $locale   = (new NotificationService($this->db))->resolveRecipientLocale($email);
-            $previous = \App\Support\I18n::getLocale();
-            \App\Support\I18n::setLocale($locale);
-            try {
-                [$subject, $html] = $this->existingAccountNotice();
-            } finally {
-                \App\Support\I18n::setLocale($previous);
-            }
-
-            (new EmailService($this->db))->sendEmail($email, $subject, $html, '', $locale);
-        } catch (\Throwable $e) {
-            SecureLogger::error('[MobileApi] registration notice to an existing account failed (errno ' . (int) $e->getCode() . ')');
-        }
-    }
-
-    /**
-     * Subject and HTML body of the existing-account notice, in the current locale.
-     *
-     * @return array{0: string, 1: string}
-     */
-    private function existingAccountNotice(): array
-    {
-        $loginUrl  = \App\Support\TrustedLink::build(RouteTranslator::route('login'));
-        $forgotUrl = \App\Support\TrustedLink::build(RouteTranslator::route('forgot_password'));
-
-        $subject = __('Tentativo di registrazione con il tuo indirizzo email');
-        $html = '<h2>' . htmlspecialchars($subject, ENT_QUOTES, 'UTF-8') . '</h2>'
-            . '<p>' . htmlspecialchars(__('Qualcuno ha provato a registrarsi con questo indirizzo email, ma esiste già un account associato.'), ENT_QUOTES, 'UTF-8') . '</p>'
-            . '<p>' . htmlspecialchars(__('Se sei stato tu, accedi con le tue credenziali oppure reimposta la password.'), ENT_QUOTES, 'UTF-8') . '</p>';
-        $links = [];
-        if ($loginUrl !== null) {
-            $links[] = '<a href="' . htmlspecialchars($loginUrl, ENT_QUOTES, 'UTF-8') . '" style="background-color: #111827; color: white; padding: 12px 24px; text-decoration: none; border-radius: 8px;">' . htmlspecialchars(__('Accedi'), ENT_QUOTES, 'UTF-8') . '</a>';
-        }
-        if ($forgotUrl !== null) {
-            $links[] = '<a href="' . htmlspecialchars($forgotUrl, ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars(__('Reimposta password'), ENT_QUOTES, 'UTF-8') . '</a>';
-        }
-        if ($links !== []) {
-            $html .= '<p style="margin: 20px 0;">' . implode(' &nbsp; ', $links) . '</p>';
-        }
-        $html .= '<p>' . htmlspecialchars(__('Se non sei stato tu, puoi ignorare questa email.'), ENT_QUOTES, 'UTF-8') . '</p>';
-
-        return [$subject, $html];
     }
 
     private function sendResetEmail(string $email, string $name, string $resetToken): void

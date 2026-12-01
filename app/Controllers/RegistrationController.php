@@ -4,10 +4,12 @@ declare(strict_types=1);
 namespace App\Controllers;
 
 use mysqli;
+use App\Support\AfterResponse;
 use App\Support\Csrf;
 use App\Support\Mailer;
 use App\Support\ConfigStore;
 use App\Support\NotificationService;
+use App\Support\RegistrationAttemptNotice;
 use App\Support\RouteTranslator;
 use App\Support\SecureLogger;
 use Psr\Http\Message\ResponseInterface as Response;
@@ -129,6 +131,10 @@ class RegistrationController
         if (!preg_match('/[A-Z]/', $password) || !preg_match('/[a-z]/', $password) || !preg_match('/[0-9]/', $password)) {
             return $response->withHeader('Location', RouteTranslator::route('register') . '?error=password_needs_upper_lower_number')->withStatus(302);
         }
+        // Hashed before the lookup so a known and an unknown address pay the
+        // same cost: the bcrypt work is the slowest step of this request.
+        $hash = password_hash($password, PASSWORD_DEFAULT);
+
         // Check existing email. The SELECT is wrapped too: mysqli is in exception mode,
         // so even a read failure here would otherwise throw and 500 the registration.
         try {
@@ -144,16 +150,13 @@ class RegistrationController
             SecureLogger::error('[Registration] email lookup failed (errno ' . (int) $e->getCode() . ')');
             return $response->withHeader('Location', RouteTranslator::route('register') . '?error=db')->withStatus(302);
         }
-        if ($emailTaken) {
-            // Public form: a GENERIC "already registered" message, never field-specific.
-            // Saying which field (email / codice fiscale) is taken would let an anonymous
-            // visitor enumerate members (privacy leak, esp. for the CF). Admin flows keep
-            // the precise messages — see UsersController.
-            return $response->withHeader('Location', RouteTranslator::route('register') . '?error=already_registered')->withStatus(302);
-        }
+        // An address that already has an account is NOT answered here: the
+        // request goes through the same preparation as a new signup and leaves
+        // just before the INSERT with the same redirect as a success (see
+        // answerExistingAccount()), so an anonymous visitor can tell members
+        // from non-members neither from the answer nor from its timing.
 
         $codice_tessera = $this->generateTessera($db);
-        $hash = password_hash($password, PASSWORD_DEFAULT);
         $token = bin2hex(random_bytes(24));
 
         // Default stato: sospeso (richiede approvazione admin). Email da verificare
@@ -251,10 +254,13 @@ class RegistrationController
             $values[] = $cod_fiscale;
         }
 
+        if ($emailTaken) {
+            return $this->answerExistingAccount($response, $db, $email);
+        }
+
         // mysqli runs in exception mode (ConfigStore), so a failed INSERT throws instead of
         // returning false — an unguarded execute() surfaces as a 500. A UNIQUE violation
-        // (1062) can be on email OR cod_fiscale (both user-entered) — map to the precise
-        // field so the user is told which one is taken; anything else is a generic error.
+        // (1062) can be on email, cod_fiscale or the card code; see the catch below.
         // prepare()/bind_param() are inside the try too: under MYSQLI_REPORT_STRICT they can
         // throw as well, and must route to ?error=db, not bubble up as a 500.
         $stmt = null;
@@ -276,11 +282,26 @@ class RegistrationController
             } catch (\Throwable) {
                 // best-effort — never mask the original error below
             }
-            // Public form: collapse ANY unique-key duplicate (email / cod_fiscale /
-            // codice_tessera) into one GENERIC message so an anonymous visitor can't tell
-            // which field is taken (member enumeration). Only a genuine non-duplicate DB
-            // error falls through to the generic 'db' message + errno-only log.
+            // A duplicate key on the INSERT:
+            // - the email is now registered (a concurrent signup with the same
+            //   address won the race): answered like a success and the holder is
+            //   notified, exactly as an address found by the lookup above;
+            // - otherwise the duplicate is on cod_fiscale or the card code and the
+            //   email has no account. No account can be created, and nothing is
+            //   sent to that address (it belongs to no member). The answer stays
+            //   the GENERIC already_registered, which never names the field.
+            // Only a genuine non-duplicate DB error falls through to the generic
+            // 'db' message + errno-only log.
             if ($e instanceof \mysqli_sql_exception && $e->getCode() === 1062) {
+                try {
+                    $raceOnEmail = RegistrationAttemptNotice::emailRegistered($db, $email);
+                } catch (\Throwable $lookup) {
+                    SecureLogger::error('[Registration] email lookup after a duplicate key failed (errno ' . (int) $lookup->getCode() . ')');
+                    return $response->withHeader('Location', RouteTranslator::route('register') . '?error=db')->withStatus(302);
+                }
+                if ($raceOnEmail) {
+                    return $this->answerExistingAccount($response, $db, $email);
+                }
                 $errCode = 'already_registered';
             } else {
                 SecureLogger::error('[Registration] user INSERT failed (errno ' . (int) $e->getCode() . ')');
@@ -299,22 +320,44 @@ class RegistrationController
         // outage, a missing consent_log table on an old install — must NOT turn a
         // successful registration into a 500. Log it and still land the user on success.
         try {
-            // GDPR: Log consent in audit trail (Article 7 compliance)
+            // GDPR: Log consent in audit trail (Article 7 compliance). Stays in the request.
             $this->logConsent($db, $userId, 'privacy_policy', true, $privacy_policy_version, $request);
-
-            // Send notification emails using new service
-            $notificationService = new NotificationService($db);
-            // Send welcome email to user
-            $notificationService->sendUserRegistrationPending($userId);
-            // Notify admins of new registration (email)
-            $notificationService->notifyNewUserRegistration($userId);
-            // Create in-app notification for admins
-            $notificationService->notifyNewUserInApp($userId, trim($nome . ' ' . $cognome), $email);
         } catch (\Throwable $e) {
-            SecureLogger::error('[Registration] post-registration side-effect failed (account ' . $userId . ' was created): ' . $e->getMessage());
+            SecureLogger::error('[Registration] consent log failed (account ' . $userId . ' was created): ' . $e->getMessage());
         }
 
+        // Mails and the in-app notice run after the answer has gone out (where
+        // the SAPI allows it), so a new signup takes as long as an address that
+        // already has an account, whose notice is deferred the same way.
+        AfterResponse::defer(static function () use ($db, $userId, $nome, $cognome, $email): void {
+            try {
+                $notificationService = new NotificationService($db);
+                // Send welcome email to user
+                $notificationService->sendUserRegistrationPending($userId);
+                // Notify admins of new registration (email)
+                $notificationService->notifyNewUserRegistration($userId);
+                // Create in-app notification for admins
+                $notificationService->notifyNewUserInApp($userId, trim($nome . ' ' . $cognome), $email);
+            } catch (\Throwable $e) {
+                SecureLogger::error('[Registration] post-registration side-effect failed (account ' . $userId . ' was created): ' . $e->getMessage());
+            }
+        });
+
         // Redirect to success page
+        return $response->withHeader('Location', RouteTranslator::route('register_success'))->withStatus(302);
+    }
+
+    /**
+     * The address already has an account: the same redirect and page as a new
+     * signup, and the holder is told by mail (after the answer has gone out)
+     * that someone tried to register with it. Nothing is created or changed.
+     */
+    private function answerExistingAccount(Response $response, mysqli $db, string $email): Response
+    {
+        AfterResponse::defer(static function () use ($db, $email): void {
+            RegistrationAttemptNotice::send($db, $email, 'Registration');
+        });
+
         return $response->withHeader('Location', RouteTranslator::route('register_success'))->withStatus(302);
     }
 

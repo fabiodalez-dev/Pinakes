@@ -402,6 +402,41 @@ test.describe.serial('Email Notifications E2E', () => {
     expect(adminMail).toBeTruthy();
   });
 
+  // ── B.2b: Registering an address that already has an account ──
+  // The visitor gets the same success page as a new signup (no "already
+  // registered"), no second account is created, and the holder receives the
+  // "someone tried to register with your address" notice.
+  test('B.2b — Registration with an existing email: success page + holder notice', async () => {
+    await clearMailpit();
+    clearRateLimits(); // registration 3/hour per IP + notice budget 3/day per address
+
+    const before = dbQuery(`SELECT COUNT(*) FROM utenti WHERE email = '${TEST_USER_EMAIL}'`);
+    expect(before).toBe('1');
+
+    const page = await browserRef.newPage();
+    await page.goto(`${BASE}/registrati`, { waitUntil: 'domcontentloaded' });
+    await page.fill('input[name="nome"]', 'Someone');
+    await page.fill('input[name="cognome"]', 'Else');
+    await page.fill('input[name="email"]', TEST_USER_EMAIL);
+    await page.fill('input[name="telefono"]', '1234567890');
+    await page.locator('[name="indirizzo"]').fill('Via Altra 2');
+    await page.fill('input[name="password"]', 'Other1234!');
+    await page.fill('input[name="password_confirm"]', 'Other1234!');
+    await page.locator('input[name="privacy_acceptance"]').check();
+    await page.locator('button[type="submit"], input[type="submit"]').first().click();
+
+    await page.waitForURL(/successo|success/, { timeout: 10000 });
+    expect(page.url()).not.toContain('error=');
+    await expect(page.locator('body')).not.toContainText('già registrat');
+    await page.close();
+
+    expect(dbQuery(`SELECT COUNT(*) FROM utenti WHERE email = '${TEST_USER_EMAIL}'`)).toBe('1');
+
+    const notice = await waitForMail(`to:${TEST_USER_EMAIL}`);
+    const noticeMsg = await getMessage(notice.ID);
+    expect(noticeMsg.Subject).toMatch(/Tentativo di registrazione|Registration attempt|Registrierungsversuch|Tentative d.inscription|Registreringsforsøg/i);
+  });
+
   // ── B.3: Account approved ────────────────────────────────────
   test('B.3 — Account approved email', async () => {
     await clearMailpit();
