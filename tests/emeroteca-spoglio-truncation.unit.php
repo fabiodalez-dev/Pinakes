@@ -140,11 +140,22 @@ check(($odd['titolo'] ?? '') === 'Bold', 'JSON titles are stripped of tags');
 check(($odd['tipo'] ?? '') === 'articolo', 'unknown tipo falls back to articolo');
 check(($odd['pagina_inizio'] ?? null) === 32767 && array_key_exists('pagina_fine', $odd) && $odd['pagina_fine'] === null, 'pages clamped to 32767, non-numeric -> null');
 check(($r['rows'][0]['tipo'] ?? '') === 'recensione' && ($r['rows'][0]['keywords'] ?? '') === 'k', 'known tipo and keywords kept');
+$r = IssueAdminController::parsePostedArticles(['art_json' => '[{"titolo":"T","autori":{"a":1},"keywords":["k"]}]', 'art_end' => '1']);
+check(
+    $r['status'] === 'ok' && count($r['rows']) === 1 && $r['rows'][0]['autori'] === '' && $r['rows'][0]['keywords'] === '',
+    'non-scalar field values (object, list) collapse to empty strings'
+);
+$r = IssueAdminController::parsePostedArticles(['art_json' => '[{"titolo":"T"}]', 'art_end' => '1']);
+check(
+    $r['status'] === 'ok' && count($r['rows']) === 1 && $r['rows'][0]['tipo'] === 'articolo'
+        && $r['rows'][0]['pagina_inizio'] === null && $r['rows'][0]['pagina_fine'] === null,
+    'a row with only titolo -> ok, tipo articolo, null pages'
+);
 
 // (g) Broken JSON.
-foreach (['{not json', '{"a":1}', '"text"', '[1,2]', '[["no-titolo"]]', '[[[["too-deep"]]]]'] as $bad) {
+foreach (['{not json', '{"a":1}', '"text"', '[1,2]', '[["no-titolo"]]', '[[[["too-deep"]]]]', '{}', '[{}]', '[[]]', '{"0":{"titolo":"x"}}'] as $bad) {
     $r = IssueAdminController::parsePostedArticles(['art_json' => $bad, 'art_end' => '1']);
-    check($r['status'] === 'truncated', 'art_json ' . $bad . ' -> truncated');
+    check($r['status'] === 'truncated' && $r['rows'] === [], 'art_json ' . $bad . ' -> truncated');
 }
 check(
     IssueAdminController::parsePostedArticles(['art_json' => ['x'], 'art_end' => '1'])['status'] === 'truncated',

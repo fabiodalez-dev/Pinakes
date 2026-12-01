@@ -588,6 +588,8 @@ class DeweyEditorPlugin
                 return $this->jsonError($response, __('Errore nella lettura del backup.'), 500);
             case DeweyBackupStore::RESTORE_INVALID_CONTENT:
                 return $this->jsonError($response, __('JSON non valido.'), 422);
+            case DeweyBackupStore::RESTORE_SNAPSHOT_FAILED:
+                return $this->jsonError($response, __('Impossibile creare il backup di sicurezza pre-ripristino'), 500);
             default:
                 return $this->jsonError($response, __('Errore nel ripristino.'), 500);
         }
@@ -631,8 +633,9 @@ class DeweyEditorPlugin
     private function createBackup(string $locale): void
     {
         $store = $this->backups();
-        if ($store->snapshot($this->resolveDataPath($locale), $locale) !== null) {
-            $store->prune($locale);
+        $path = $store->snapshot($this->resolveDataPath($locale), $locale);
+        if ($path !== null) {
+            $store->prune($locale, $path);
         }
     }
 

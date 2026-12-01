@@ -8,9 +8,11 @@ declare(strict_types=1);
  * fetchBooks() and fetchChangedBooks() selected no author, so book_path() fell
  * back to the 'autore' placeholder and every book with a principal author was
  * listed as /autore/<title>/<id>, which FrontendController::bookDetail answers
- * with a 301 to /<author>/<title>/<id>. The expected URL below is computed the
- * way the detail page computes its own canonical path, independently of the
- * plugin.
+ * with a 301 to /<author>/<title>/<id>. The expected URL below is computed BY
+ * the detail page's own query (FrontendController::buildBookDetailStatic(),
+ * through reflection), not by a copy of its SQL, so the test follows the page.
+ * With several principal authors both producers must pick the first one in
+ * credit order (ordine_credito, NULL last), then the lowest autore_id.
  *
  * Run: php tests/resource-sync-canonical-loc.unit.php   (exit 0 iff all pass)
  */
@@ -61,9 +63,11 @@ try {
         $stmt->execute();
         $id = (int) $db->insert_id;
         $stmt->close();
-        foreach ($links as [$authorId, $role]) {
-            $l = $db->prepare('INSERT INTO libri_autori (libro_id, autore_id, ruolo) VALUES (?, ?, ?)');
-            $l->bind_param('iis', $id, $authorId, $role);
+        foreach ($links as $link) {
+            [$authorId, $role] = $link;
+            $credit = $link[2] ?? null;
+            $l = $db->prepare('INSERT INTO libri_autori (libro_id, autore_id, ruolo, ordine_credito) VALUES (?, ?, ?, ?)');
+            $l->bind_param('iisi', $id, $authorId, $role, $credit);
             $l->execute();
             $l->close();
         }
@@ -79,17 +83,19 @@ try {
     $idA = $book('Il nome della rosa', [[$eco, 'principale']]);
     $idB = $book('Libro senza autori', []);
     $idC = $book('Solo coautori', [[$co, 'co-autore']]);
-    $idD = $book('Due principali', [[$first, 'principale'], [$second, 'principale']]);
+    // Credit order contradicts id order: Beta (higher id) is credited first.
+    $idD = $book('Due principali', [[$first, 'principale', 2], [$second, 'principale', 1]]);
     $idE = $book('Le citta invisibili', [[$calvino, 'principale']]);
+    // No credit order at all: the tie-break is the lowest autore_id.
+    $idF = $book('Pari merito', [[$second, 'principale'], [$first, 'principale']]);
 
-    /** The canonical URL, derived as FrontendController::bookDetail does. */
-    $canonical = static function (int $id) use ($db): string {
-        $r = $db->query(
-            'SELECT l.titolo, a.nome AS autore_principale FROM libri l
-               LEFT JOIN libri_autori la ON l.id = la.libro_id AND la.ruolo = \'principale\'
-               LEFT JOIN autori a ON la.autore_id = a.id
-              WHERE l.id = ' . $id . ' LIMIT 1'
-        )->fetch_assoc();
+    /** The canonical URL, from the detail page's own query, built as bookDetail() does. */
+    $detailQuery = new ReflectionMethod(\App\Controllers\FrontendController::class, 'buildBookDetailStatic');
+    $detailQuery->setAccessible(true);
+    $frontend = new \App\Controllers\FrontendController();
+    $canonical = static function (int $id) use ($db, $detailQuery, $frontend): string {
+        $detail = $detailQuery->invoke($frontend, $db, $id);
+        $r = is_array($detail) ? $detail['book'] : [];
         return \App\Support\HtmlHelper::getBaseUrl() . book_path([
             'id' => $id,
             'titolo' => $r['titolo'] ?? '',
@@ -133,10 +139,14 @@ try {
     [$ok, $rl] = $parse($call('resourceListAction'));
     $locA = $rl[$idA]['loc'] ?? '';
     $check(str_ends_with($locA, '/umberto-eco/il-nome-della-rosa/' . $idA) && !str_contains($locA, '/autore/'), '01 resource list: A is listed under its author (' . $locA . ')');
-    foreach (['A' => $idA, 'B' => $idB, 'C' => $idC, 'D' => $idD, 'E' => $idE] as $label => $id) {
+    foreach (['A' => $idA, 'B' => $idB, 'C' => $idC, 'D' => $idD, 'E' => $idE, 'F' => $idF] as $label => $id) {
         $check(($rl[$id]['loc'] ?? null) === $canonical($id), "02 resource list: {$label} <loc> is the canonical URL (" . ($rl[$id]['loc'] ?? 'missing') . ')');
     }
-    $check($ok && count($rl) === 5, '05 resource list well-formed with one <url> per visible book (' . count($rl) . ')');
+    $locD = $rl[$idD]['loc'] ?? '';
+    $check(str_ends_with($locD, '/beta-secondo/due-principali/' . $idD), '02b D: credit order beats id order (' . $locD . ')');
+    $locF = $rl[$idF]['loc'] ?? '';
+    $check(str_ends_with($locF, '/alfa-primo/pari-merito/' . $idF), '02c F: without credit order the lowest autore_id wins (' . $locF . ')');
+    $check($ok && count($rl) === 6, '05 resource list well-formed with one <url> per visible book (' . count($rl) . ')');
     $w3c = '/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$/';
     $check(array_reduce($rl, static fn (bool $c, array $u): bool => $c && preg_match($w3c, $u['lastmod']) === 1, true), '05b resource list lastmod values are W3C datetimes');
 
@@ -145,12 +155,13 @@ try {
 
     [$ok, $cl] = $parse($call('changeListAction'));
     $check($ok && ($cl[$idA]['loc'] ?? null) === $locA, '03 change list (no from): A has the same <loc> as in the resource list');
+    $check(($cl[$idD]['loc'] ?? null) === $locD && ($cl[$idF]['loc'] ?? null) === $locF, '03c change list: D and F have the same <loc> as in the resource list');
     [$ok2, $clFrom] = $parse($call('changeListAction', ['from' => gmdate('Y-m-d\TH:i:s\Z', time() - 86400)]));
     $check($ok2 && ($clFrom[$idA]['loc'] ?? null) === $locA, '03b change list (from yesterday): A has the same <loc>');
     $check(($cl[$idE]['change'] ?? '') === 'deleted' && ($cl[$idE]['loc'] ?? null) === $locEBefore, '04 the deleted entry for E carries the <loc> E had in the resource list');
     $check(
-        count($cl) === 5 && array_reduce($cl, static fn (bool $c, array $u): bool => $c && preg_match($w3c, $u['lastmod']) === 1, true),
-        '05c change list well-formed, five entries, W3C lastmod (bind order intact)'
+        count($cl) === 6 && array_reduce($cl, static fn (bool $c, array $u): bool => $c && preg_match($w3c, $u['lastmod']) === 1, true),
+        '05c change list well-formed, six entries, W3C lastmod (bind order intact)'
     );
 
     // BIBFRAME branch unchanged.

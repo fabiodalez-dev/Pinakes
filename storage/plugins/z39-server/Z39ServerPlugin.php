@@ -440,11 +440,15 @@ class Z39ServerPlugin
             ]
         ];
 
-        $this->deleteHooks();
+        // The delete and every insert are one unit: a failure part-way would
+        // otherwise leave a partial hook set (e.g. no author.save.after, so
+        // the authority panel is silently not saved) while activation goes on.
+        // DbAtomic opens its own transaction only when the caller has none,
+        // rolls back and rethrows on failure.
+        \App\Support\DbAtomic::run($this->db, function () use ($hooks): void {
+            $this->deleteHooks();
 
-        $callbackClass = 'Z39ServerPlugin';
-
-        foreach ($hooks as $hook) {
+            $callbackClass = 'Z39ServerPlugin';
             $stmt = $this->db->prepare("
                 INSERT INTO plugin_hooks (plugin_id, hook_name, callback_class, callback_method, priority, is_active, created_at)
                 VALUES (?, ?, ?, ?, ?, 1, NOW())
@@ -454,27 +458,28 @@ class Z39ServerPlugin
                     priority = VALUES(priority),
                     is_active = 1
             ");
-
             if ($stmt === false) {
-                \App\Support\SecureLogger::error('[Z39 Server Plugin] Failed to prepare hook registration', ['error' => $this->db->error]);
-                continue;
+                throw new \RuntimeException('[Z39Server] Failed to prepare hook registration: ' . $this->db->error);
             }
 
-            $stmt->bind_param(
-                'isssi',
-                $this->pluginId,
-                $hook['hook_name'],
-                $callbackClass,
-                $hook['callback_method'],
-                $hook['priority']
-            );
-
-            if (!$stmt->execute()) {
-                \App\Support\SecureLogger::error('[Z39 Server Plugin] Failed to register hook', ['hook' => $hook['hook_name'], 'error' => $stmt->error]);
+            try {
+                foreach ($hooks as $hook) {
+                    $stmt->bind_param(
+                        'isssi',
+                        $this->pluginId,
+                        $hook['hook_name'],
+                        $callbackClass,
+                        $hook['callback_method'],
+                        $hook['priority']
+                    );
+                    if (!$stmt->execute()) {
+                        throw new \RuntimeException('[Z39Server] Failed to register hook ' . $hook['hook_name'] . ': ' . $stmt->error);
+                    }
+                }
+            } finally {
+                $stmt->close();
             }
-
-            $stmt->close();
-        }
+        }, 'Z39 Server Plugin');
     }
 
     /**
@@ -503,7 +508,11 @@ class Z39ServerPlugin
     }
 
     /**
-     * Remove all hooks for this plugin (used before re-registering)
+     * Remove all hooks for this plugin (used before re-registering, inside
+     * registerHooks()'s transaction). Throws on failure so the caller rolls
+     * back instead of inserting over a half-cleared set.
+     *
+     * @throws \RuntimeException
      */
     private function deleteHooks(): void
     {
@@ -513,12 +522,17 @@ class Z39ServerPlugin
 
         $stmt = $this->db->prepare("DELETE FROM plugin_hooks WHERE plugin_id = ?");
         if ($stmt === false) {
-            return;
+            throw new \RuntimeException('[Z39Server] Failed to prepare hook removal: ' . $this->db->error);
         }
 
-        $stmt->bind_param('i', $this->pluginId);
-        $stmt->execute();
-        $stmt->close();
+        try {
+            $stmt->bind_param('i', $this->pluginId);
+            if (!$stmt->execute()) {
+                throw new \RuntimeException('[Z39Server] Failed to remove hooks: ' . $stmt->error);
+            }
+        } finally {
+            $stmt->close();
+        }
     }
 
     /**
@@ -1532,7 +1546,13 @@ class Z39ServerPlugin
     public function applyAuthorityAction(ServerRequestInterface $request, ResponseInterface $response, int $id): ResponseInterface
     {
         $body = (array) $request->getParsedBody();
-        $form = $this->normaliseAuthorityValue($body['authorized_form'] ?? '', self::AUTHOR_AUTHORITY_COLUMNS['sbn_authorized_form']);
+        // Form fields are strings; an array (authorized_form[]=x, ccn[]=x)
+        // is refused before anything is written, never read as a clear.
+        $rawForm = $body['authorized_form'] ?? '';
+        if (!is_string($rawForm)) {
+            return $this->jsonResponse($response, ['success' => false, 'error' => __('Valore non valido.')], 400);
+        }
+        $form = $this->normaliseAuthorityValue($rawForm, self::AUTHOR_AUTHORITY_COLUMNS['sbn_authorized_form']);
         if (!$form['ok']) {
             return $this->jsonResponse($response, ['success' => false, 'error' => __('Valore troppo lungo.')], 400);
         }
@@ -1544,6 +1564,9 @@ class Z39ServerPlugin
         foreach (['qualifier_dates', 'qualifier_role', 'ccn'] as $column) {
             if (!array_key_exists($column, $body)) {
                 continue;
+            }
+            if (!is_string($body[$column])) {
+                return $this->jsonResponse($response, ['success' => false, 'error' => __('Valore non valido.')], 400);
             }
             $normalised = $this->normaliseAuthorityValue($body[$column], self::AUTHOR_AUTHORITY_COLUMNS[$column]);
             if (!$normalised['ok']) {
@@ -1737,17 +1760,19 @@ class Z39ServerPlugin
 
     /**
      * Trim a submitted identifier/qualifier and strip control characters.
-     * Empty => null. ok=false when it exceeds $max characters: the caller
-     * keeps the stored value instead of truncating it.
+     * Only an explicitly empty string yields ok=true/value=null (the clear).
+     * ok=false when the value is not a string, is invalid UTF-8, or exceeds
+     * $max characters: the caller keeps the stored value instead of
+     * clearing or truncating it.
      *
      * @return array{ok: bool, value: ?string}
      */
     private function normaliseAuthorityValue(mixed $raw, int $max): array
     {
-        if (!is_scalar($raw)) {
-            return ['ok' => true, 'value' => null];
+        if (!is_string($raw)) {
+            return ['ok' => false, 'value' => null];
         }
-        $stripped = preg_replace('/[\x00-\x1F\x7F]/u', '', (string) $raw);
+        $stripped = preg_replace('/[\x00-\x1F\x7F]/u', '', $raw);
         if ($stripped === null) {
             // Invalid UTF-8: reject rather than silently clear the column.
             return ['ok' => false, 'value' => null];

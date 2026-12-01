@@ -113,6 +113,9 @@ class OaiPmhServerPlugin
     /** Resumption token TTL in seconds (24 hours) */
     private const TOKEN_TTL = 86400;
 
+    /** MySQL/MariaDB ER_TRG_ALREADY_EXISTS (same code on both servers). */
+    private const ER_TRG_ALREADY_EXISTS = 1359;
+
     /** MARCXchange XML container for UNIMARC records (ISO 25577). */
     private const XLINK_NS    = 'http://www.w3.org/1999/xlink';
     /** NISO Z39.87 data dictionary namespace MAG 2.0.1 imports for image metrics. */
@@ -423,7 +426,10 @@ class OaiPmhServerPlugin
     // $only restricts the run to the named triggers (the lazy heal in
     // healMissingTriggers() passes just the per-set ones it found missing,
     // so a GET request never drops and re-creates trg_libri_soft_delete).
-    // null = all three, the ensureSchema() behaviour.
+    // It is restore mode: no DROP TRIGGER is issued and a trigger that
+    // already exists (a concurrent request created it first) is left as is
+    // and counted as a success. null = all three with DROP + CREATE, the
+    // ensureSchema() refresh that deploys a changed trigger body.
     /** @param list<string>|null $only */
     private function installTriggers(?array $only = null): void
     {
@@ -511,15 +517,32 @@ class OaiPmhServerPlugin
                 continue;
             }
 
-            if ($this->db->query("DROP TRIGGER IF EXISTS `{$name}`") === false) {
-                SecureLogger::warning('[OaiPmhServer] DROP TRIGGER failed for ' . $name . ': ' . $this->db->error);
+            // The restore path only ever names triggers it found missing.
+            // Dropping there could remove the trigger a concurrent request has
+            // just created, leaving deletions unrecorded until this request's CREATE lands.
+            if ($only === null) {
+                if ($this->db->query("DROP TRIGGER IF EXISTS `{$name}`") === false) {
+                    SecureLogger::warning('[OaiPmhServer] DROP TRIGGER failed for ' . $name . ': ' . $this->db->error);
+                }
             }
             $timing = $def['timing'] === 'AFTER DELETE' ? 'AFTER DELETE' : 'BEFORE UPDATE';
-            $created = $this->db->query(
-                "CREATE TRIGGER `{$name}` {$timing} ON `{$table}`
-                 FOR EACH ROW BEGIN {$def['body']}; END"
-            );
+            try {
+                $created = $this->db->query(
+                    "CREATE TRIGGER `{$name}` {$timing} ON `{$table}`
+                     FOR EACH ROW BEGIN {$def['body']}; END"
+                );
+            } catch (\mysqli_sql_exception $e) {
+                // Restore mode lost the race to a concurrent request: the
+                // trigger is there, which is all this call wanted.
+                if ($only !== null && $e->getCode() === self::ER_TRG_ALREADY_EXISTS) {
+                    continue;
+                }
+                throw $e;
+            }
             if ($created === false) {
+                if ($only !== null && $this->db->errno === self::ER_TRG_ALREADY_EXISTS) {
+                    continue;
+                }
                 SecureLogger::error(
                     '[OaiPmhServer] CREATE TRIGGER ' . $name . ' failed: ' . $this->db->error
                     . ' — deleted record tracking inactive; Identify will advertise deletedRecord=no'
@@ -634,8 +657,10 @@ class OaiPmhServerPlugin
             return;
         }
         try {
-            // ConfigStore sets MYSQLI_REPORT_STRICT: a refused CREATE TRIGGER,
-            // or a concurrent request that created it first, throws here.
+            // ConfigStore sets MYSQLI_REPORT_STRICT: a refused CREATE TRIGGER
+            // throws here. A concurrent request that created the trigger first
+            // is not an error: installTriggers() treats 'already exists' as
+            // done in restore mode and goes on with the next trigger.
             $this->installTriggers($missing);
         } catch (\Throwable $e) {
             SecureLogger::warning(
@@ -2956,6 +2981,12 @@ class OaiPmhServerPlugin
      */
     private function resolveDeletedIdentifier(string $identifier, string $host): ?array
     {
+        // Same §2.5.1 rule as the de-listing branch of resolveIdentifier():
+        // while Identify advertises deletedRecord=no no response may carry a
+        // deleted status, so a tombstoned id answers idDoesNotExist.
+        if (!$this->hasActiveTriggers()) {
+            return null;
+        }
         // Parse entity_type + entity_id from the identifier so the lookup is
         // host-independent: the trigger stores oai:pinakes:book:{id} but requests
         // arrive with oai:{realhost}:book:{id} — matching by entity fields avoids
@@ -3174,6 +3205,15 @@ class OaiPmhServerPlugin
             $parts[] = 'book_delisted_unbounded';
         }
 
+        // The tombstone arms leave the union while the triggers are not all
+        // active (harvestUnion()), so a token minted on the other shape must
+        // be refused. A negative marker on purpose: tokens minted on a healthy
+        // install keep their fingerprint, so this change does not invalidate
+        // harvests in flight across the upgrade.
+        if (!$this->hasActiveTriggers()) {
+            $parts[] = 'no_tombstones';
+        }
+
         return implode('|', $parts);
     }
 
@@ -3255,6 +3295,9 @@ class OaiPmhServerPlugin
         $doArchives = $arms['archival_unit'];
         $doPeriodicals = $arms['periodical'];
         $auExists   = $doArchives && $this->hasArchivalUnitsTable();
+        // Every arm that selects 'deleted' AS _status is gated on this, for
+        // OAI-PMH 2.0 §2.5.1 conformance (see the de-listing arm below).
+        $revealDeleted = $this->hasActiveTriggers();
 
         // Build UNION ALL parts for page identifiers only.
         // Each part returns: _id INT, _entity VARCHAR, _status VARCHAR,
@@ -3302,9 +3345,12 @@ class OaiPmhServerPlugin
             // without them, but oaiIdentify() advertises deletedRecord='no' when
             // the triggers are absent (shared hosting with no TRIGGER privilege),
             // and OAI-PMH 2.0 §2.5.1 forbids revealing a deleted status at that
-            // level. The pre-existing oai_deleted_records arm never had to say so
-            // because its table simply stays empty without the triggers.
-            if ($this->hasActiveTriggers()) {
+            // level. Every tombstone arm below is gated the same way: the
+            // tombstone tables can hold rows while Identify says
+            // deletedRecord=no (one per-set trigger cannot be installed while
+            // the libri one keeps writing, or the triggers were lost after
+            // tombstones had been recorded).
+            if ($revealDeleted) {
             $delisted = \App\Support\BookVisibility::delisted($this->db, 'l');
             // Both halves, and the second is not redundant. "Wanted" alone
             // tombstones a record that was BORN a request and therefore never
@@ -3354,7 +3400,7 @@ class OaiPmhServerPlugin
             // PluginManager's self-heal may not have created it yet — a missing
             // table must degrade to "no periodical tombstones", never break the
             // whole ListRecords query.
-            if ($this->hasPeriodicalTombstoneTable()) {
+            if ($revealDeleted && $this->hasPeriodicalTombstoneTable()) {
                 $delW = [];
                 if ($fromMysql !== null)  { $delW[] = 'datestamp >= ?'; $types .= 's'; $vals[] = $fromMysql; }
                 if ($untilMysql !== null) { $delW[] = 'datestamp <= ?'; $types .= 's'; $vals[] = $untilMysql; }
@@ -3371,7 +3417,7 @@ class OaiPmhServerPlugin
         $delTypes = [];
         if ($doBooks)    { $delTypes[] = 'book'; }
         if ($doArchives) { $delTypes[] = 'archival_unit'; }
-        if ($delTypes !== []) {
+        if ($revealDeleted && $delTypes !== []) {
             $delW = [];
             // FIX (issue #140 review): the filter used to be applied only when
             // exactly ONE type was allowed, on the assumption that "two types"

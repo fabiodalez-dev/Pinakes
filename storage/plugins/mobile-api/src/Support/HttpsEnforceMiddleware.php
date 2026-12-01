@@ -34,8 +34,18 @@ use Slim\Psr7\Response as SlimResponse;
  * existing same-host TLS proxies working, while an explicit `http`, or a
  * forwarded request with no protocol at all, now gets the 426.
  *
- * Known residual: a same-host proxy that adds no forwarding header at all is
- * indistinguishable from a local client and still passes.
+ * Known residuals (deployment requirements, not checks this class can make):
+ *  1. A same-host proxy that adds no forwarding header at all is
+ *     indistinguishable from a local client and still passes.
+ *  2. On a loopback peer the declared protocol is trusted as written, so the
+ *     same-host proxy MUST set (overwrite) X-Forwarded-Proto, or Forwarded
+ *     proto=, itself — e.g. nginx `proxy_set_header X-Forwarded-Proto $scheme;`
+ *     or Apache `RequestHeader set X-Forwarded-Proto "https"` on the TLS vhost.
+ *     A proxy that passes the client's header through, or appends to it (the
+ *     FIRST entry decides), lets a plain-http client claim https. ProxyTrust is
+ *     deliberately not required here: a loopback peer is a local process, and
+ *     requiring trusted_proxies would break existing same-host TLS proxies on
+ *     upgrade.
  */
 final class HttpsEnforceMiddleware implements MiddlewareInterface
 {
@@ -44,7 +54,8 @@ final class HttpsEnforceMiddleware implements MiddlewareInterface
         if ($this->isLoopback($request)) {
             // A direct local client (no forwarding evidence) keeps the dev
             // exemption. A request forwarded by a local proxy must have been
-            // https on the client side, as declared by that proxy.
+            // https on the client side, as declared by that proxy, which must
+            // overwrite the protocol header (see the class docblock, residual 2).
             if (!$this->isForwarded($request) || $this->forwardedProto($request) === 'https') {
                 return $handler->handle($request);
             }

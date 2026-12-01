@@ -211,6 +211,114 @@ try {
         $check($delivered($readerB, 'loan_recall_notification', $loanB) === 0, 'G2 it gets no recall: the reader never had the first notice');
         $service->sendLoanRecalls();
         $check($delivered($readerF, 'loan_recall_notification', $loanF) >= 1, 'G3 control: a settled overdue loan does get a recall');
+
+        // ── H. Another worker settles the flag between read and claim ─────
+        // The revert after a failed reader e-mail runs outside the calendar
+        // lock, so it can land between this run's read of the flag and its
+        // claim. The claim must then fail rather than take a loan whose staff
+        // alert it believes is still to send.
+        echo "H. The flag changes between the read and the claim\n";
+        [$readerHId, $readerH] = $makeUser();
+        $mailbox->failing[$readerH] = true;
+        $loanH = $makeLoan($readerHId, $day(-5));
+        // Only loan H is a candidate for the racing run, so the first loan
+        // write it prepares is H's claim.
+        $parked = [];
+        $res = $db->query("SELECT id, overdue_notification_sent FROM prestiti WHERE id <> {$loanH} AND (overdue_notification_sent IS NULL OR overdue_notification_sent IN (0, 2))");
+        while ($row = $res->fetch_row()) {
+            $parked[(int) $row[0]] = $row[1] === null ? null : (int) $row[1];
+        }
+        $db->query("UPDATE prestiti SET overdue_notification_sent = 1 WHERE id IN (" . implode(',', array_merge([0], array_keys($parked))) . ")");
+        $s = hardeningDbSettings();
+        $useSocket = $s['socket'] !== '' && file_exists($s['socket']);
+        $racingDb = new class (
+            $useSocket ? 'localhost' : ($s['host'] !== '' ? $s['host'] : '127.0.0.1'),
+            $s['user'],
+            $s['pass'],
+            (string) $db->query('SELECT DATABASE()')->fetch_row()[0],
+            $useSocket ? 0 : $s['port'],
+            $useSocket ? $s['socket'] : null
+        ) extends mysqli {
+            public ?Closure $beforeLoanWrite = null;
+            public bool $fired = false;
+            public function prepare(string $query): mysqli_stmt|false
+            {
+                if ($this->beforeLoanWrite !== null && preg_match('/^\s*UPDATE\s+prestiti\b/i', $query) === 1) {
+                    $hook = $this->beforeLoanWrite;
+                    $this->beforeLoanWrite = null;
+                    $this->fired = true;
+                    $hook();
+                }
+                return parent::prepare($query);
+            }
+        };
+        try {
+            $racingDb->set_charset('utf8mb4');
+            DateHelper::synchronizeDatabaseSession($racingDb);
+            $racing = new NotificationService($racingDb);
+            (new ReflectionProperty($racing, 'emailService'))->setValue($racing, $mailbox);
+            $racingDb->beforeLoanWrite = static function () use ($db, $loanH): void {
+                // What the other worker's revert leaves when staff were alerted.
+                $db->query("UPDATE prestiti SET overdue_notification_sent = 2, stato = 'in_ritardo' WHERE id = {$loanH}");
+            };
+            $racing->sendOverdueLoanNotifications();
+            $check($racingDb->fired, 'H0 the other worker wrote between the read and the claim');
+            $check($staffMails($loanH) === 0 && $flag($loanH) === 2 && $notices($loanH) === 0,
+                'H1 the run does not alert staff for a loan already settled as alerted',
+                'staff=' . $staffMails($loanH) . ' flag=' . $flag($loanH) . ' notices=' . $notices($loanH));
+            $before = $attempts($readerH);
+            $service->sendOverdueLoanNotifications();
+            $check($staffMails($loanH) === 0 && $attempts($readerH) > $before && $flag($loanH) === 2,
+                'H2 the next run retries the reader and still reads staff as alerted',
+                'staff=' . $staffMails($loanH) . ' flag=' . $flag($loanH));
+        } finally {
+            $racingDb->close();
+            foreach ($parked as $id => $value) {
+                $db->query("UPDATE prestiti SET overdue_notification_sent = " . ($value === null ? 'NULL' : $value) . " WHERE id = {$id}");
+            }
+        }
+
+        // ── I. Neither channel reaches staff ──────────────────────────────
+        echo "I. Neither the e-mail nor the notice reaches staff\n";
+        [$readerIId, $readerI] = $makeUser();
+        $mailbox->failing[$readerI] = true;
+        $loanI = $makeLoan($readerIId, $day(-5));
+        $mailbox->failing[$adminEmail] = true;
+        $db->query('RENAME TABLE admin_notifications TO admin_notifications_off');
+        try {
+            $service->sendOverdueLoanNotifications();
+        } finally {
+            $db->query('RENAME TABLE admin_notifications_off TO admin_notifications');
+            unset($mailbox->failing[$adminEmail]);
+        }
+        $check($flag($loanI) === 0 && $staffMails($loanI) === 0,
+            'I1 a staff alert that went out on no channel is not recorded as sent',
+            'flag=' . $flag($loanI) . ' staff=' . $staffMails($loanI));
+        $service->sendOverdueLoanNotifications();
+        $check($staffMails($loanI) === 1 && $notices($loanI) === 1 && $flag($loanI) === 2,
+            'I2 once the services are back, staff are alerted',
+            'staff=' . $staffMails($loanI) . ' notices=' . $notices($loanI) . ' flag=' . $flag($loanI));
+        $service->sendOverdueLoanNotifications();
+        $check($staffMails($loanI) === 1 && $notices($loanI) === 1, 'I3 and only once');
+
+        // One channel is enough: the bell notice alone counts as the alert.
+        [$readerJId, $readerJ] = $makeUser();
+        $mailbox->failing[$readerJ] = true;
+        $loanJ = $makeLoan($readerJId, $day(-5));
+        $mailbox->failing[$adminEmail] = true;
+        try {
+            $service->sendOverdueLoanNotifications();
+        } finally {
+            unset($mailbox->failing[$adminEmail]);
+        }
+        $check($notices($loanJ) === 1 && $flag($loanJ) === 2, 'I4 e-mail to staff failed, notice written: recorded as alerted');
+        $service->sendOverdueLoanNotifications();
+        $check($staffMails($loanJ) === 0 && $notices($loanJ) === 1, 'I5 no repeat by e-mail once the mail service is back');
+        $mailbox->failing[$adminEmail] = true;
+        $failedSend = $service->notifyAdminsOverdue($loanJ);
+        unset($mailbox->failing[$adminEmail]);
+        $check($failedSend === false, 'I6 notifyAdminsOverdue() reports an e-mail no admin received');
+        $check($service->notifyAdminsOverdue($loanJ) === true, 'I7 and a delivered one');
     });
 } catch (Throwable $e) {
     $fatal = $e;

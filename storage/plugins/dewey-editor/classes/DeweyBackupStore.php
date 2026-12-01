@@ -17,6 +17,7 @@ class DeweyBackupStore
     public const RESTORE_UNREADABLE = 'unreadable';
     public const RESTORE_INVALID_CONTENT = 'invalid_content';
     public const RESTORE_WRITE_FAILED = 'write_failed';
+    public const RESTORE_SNAPSHOT_FAILED = 'snapshot_failed';
 
     /** Upper bound for the same-second collision suffix (_2 .. _99). */
     private const MAX_SUFFIX = 99;
@@ -38,6 +39,9 @@ class DeweyBackupStore
     /**
      * Copy the live data file to a new backup. Never overwrites an existing
      * backup: a name already taken in the same second gets a _2, _3 ... suffix.
+     * A name is never reused within the same second: the suffix continues
+     * after the highest one present, so a name freed by rotation cannot come
+     * back and sort as older than the backups taken before it.
      * Does NOT rotate; callers decide when pruning is safe.
      *
      * @return string|null Path of the new backup, or null when nothing was written
@@ -57,7 +61,7 @@ class DeweyBackupStore
 
         $base = $this->backupDir . '/dewey_' . $locale . '_' . date('Ymd_His');
         $backupPath = null;
-        for ($n = 1; $n <= self::MAX_SUFFIX; $n++) {
+        for ($n = $this->highestSuffix($base, $locale) + 1; $n <= self::MAX_SUFFIX; $n++) {
             $candidate = $n === 1 ? $base . '.json' : $base . '_' . $n . '.json';
             // 'x' mode fails when the file exists, so two concurrent snapshots
             // can never claim the same name.
@@ -84,12 +88,22 @@ class DeweyBackupStore
 
     /**
      * Keep only the newest $maxBackups backups of a locale.
+     *
+     * @param string|null $keepPath A backup that must survive this rotation
+     *                              (e.g. the snapshot the caller just took);
+     *                              it counts toward $maxBackups.
      */
-    public function prune(string $locale): void
+    public function prune(string $locale, ?string $keepPath = null): void
     {
         $files = $this->listFiles($locale);
         if (count($files) <= $this->maxBackups) {
             return;
+        }
+
+        $limit = $this->maxBackups;
+        if ($keepPath !== null && in_array($keepPath, $files, true)) {
+            $files = array_values(array_filter($files, static fn(string $f): bool => $f !== $keepPath));
+            $limit = max(0, $this->maxBackups - 1);
         }
 
         clearstatcache();
@@ -103,7 +117,7 @@ class DeweyBackupStore
             return ($mtimes[$b] <=> $mtimes[$a]) ?: strnatcmp(basename($b), basename($a));
         });
 
-        foreach (array_slice($files, $this->maxBackups) as $file) {
+        foreach (array_slice($files, $limit) as $file) {
             if (!@unlink($file)) {
                 self::warn("Dewey Editor: impossibile eliminare vecchio backup: {$file}");
             }
@@ -127,7 +141,9 @@ class DeweyBackupStore
      * Order matters: the chosen backup is read and checked BEFORE the live
      * data is snapshotted, and rotation runs only after the write succeeded,
      * so the backup being restored can never be rotated away or overwritten
-     * before it is read.
+     * before it is read. When a live file exists, a failed snapshot of it
+     * aborts the restore before anything is written, and the snapshot taken
+     * here is excluded from the rotation that follows.
      *
      * @param mixed $filename Raw value from the request body
      * @return string One of the RESTORE_* constants
@@ -156,18 +172,43 @@ class DeweyBackupStore
             return self::RESTORE_INVALID_CONTENT;
         }
 
-        // Keep the current state recoverable (no rotation yet).
-        $this->snapshot($currentSourcePath, $locale);
+        // The current state must be recoverable before it is overwritten: a
+        // failed snapshot of an existing file aborts the restore. With no
+        // current file there is nothing to lose, so the restore proceeds.
+        clearstatcache(true, $currentSourcePath);
+        $snapshotPath = $this->snapshot($currentSourcePath, $locale);
+        if ($snapshotPath === null && is_file($currentSourcePath)) {
+            return self::RESTORE_SNAPSHOT_FAILED;
+        }
 
         if (@file_put_contents($targetPath, $content, LOCK_EX) === false) {
             return self::RESTORE_WRITE_FAILED;
         }
 
-        // At worst this removes the backup just restored, whose content is
-        // now the live file, so no state is lost.
-        $this->prune($locale);
+        // The pre-restore snapshot is excluded from rotation. At worst this
+        // removes the backup just restored, whose content is now the live
+        // file, so no state is lost.
+        $this->prune($locale, $snapshotPath);
 
         return self::RESTORE_OK;
+    }
+
+    /**
+     * Highest same-second suffix already used for $base (unsuffixed = 1),
+     * or 0 when no backup of that second exists.
+     */
+    private function highestSuffix(string $base, string $locale): int
+    {
+        $highest = 0;
+        foreach (glob($base . '*.json') ?: [] as $file) {
+            $name = basename($file);
+            if (!$this->isBackupName($locale, $name)) {
+                continue;
+            }
+            $n = preg_match('/_\d{6}_(\d{1,2})\.json$/', $name, $m) === 1 ? (int) $m[1] : 1;
+            $highest = max($highest, $n);
+        }
+        return $highest;
     }
 
     /**

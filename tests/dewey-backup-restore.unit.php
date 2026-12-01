@@ -171,8 +171,8 @@ try {
     }
     $after = $listing($bdir);
     $check(count($after) === 5, 'exactly 5 backups remain (' . count($after) . ')');
-    // Names freed by rotation can be reused within the same second, so the
-    // check is on content, not on file names.
+    // The mtimes are forced here, so the check is on content, not on file
+    // names.
     $check(!in_array(json_encode(['save' => 1]), $after, true) && !in_array(json_encode(['save' => 2]), $after, true), 'the two oldest were rotated out');
     $kept = array_values($after);
     sort($kept);
@@ -185,6 +185,131 @@ try {
     $check($store->isBackupName('it_IT', 'dewey_it_IT_20260101_120000_2.json'), 'suffixed name accepted');
     $check(!$store->isBackupName('it_IT', 'dewey_en_US_20260101_120000.json'), 'other locale rejected');
     $check(!$store->isBackupName('it_IT', 'dewey_it_IT_20260101_120000_123.json'), '3-digit suffix rejected');
+
+    echo "9. Seven restores in the same second keep every pre-restore snapshot:\n";
+    $ok = false;
+    for ($attempt = 0; $attempt < 3 && !$ok; $attempt++) {
+        $rrmdir($root . '/seven');
+        [$bdir, $live] = $setup('seven');
+        $store = new DeweyBackupStore($bdir, 5);
+        $seed = "dewey_{$locale}_20260101_120000.json";
+        file_put_contents("$bdir/$seed", json_encode(['live' => 'L0']));
+        touch("$bdir/$seed", time() - 5000);
+        clearstatcache();
+        $stamp = date('Ymd_His');
+        $results = [];
+        for ($i = 1; $i <= 7; $i++) {
+            $marker = (string) json_encode(['live' => "L$i"]);
+            file_put_contents($live, $marker);
+            $prev = (string) json_encode(['live' => 'L' . ($i - 1)]);
+            $name = array_search($prev, $listing($bdir), true);
+            $result = $name === false ? 'missing L' . ($i - 1) : $store->restore($locale, $name, $live, $live);
+            $results[$i] = [$result, in_array($marker, $listing($bdir), true)];
+        }
+        if (date('Ymd_His') !== $stamp) {
+            continue; // second rolled over, not a same-second case
+        }
+        $ok = true;
+        foreach ($results as $i => [$result, $kept]) {
+            $check($result === DeweyBackupStore::RESTORE_OK, "restore $i returns ok (got $result)");
+            $check($kept, "pre-restore state L$i is kept as a backup");
+        }
+        $check(count($listing($bdir)) <= 5, 'at most 5 backups remain (' . count($listing($bdir)) . ')');
+    }
+    $check($ok, 'same-second case exercised');
+
+    echo "10. Rotation never removes the snapshot taken by the same restore:\n";
+    [$bdir, $live] = $setup('keepsnap');
+    $store = new DeweyBackupStore($bdir, 5);
+    $future = time() + 1000;
+    $names = [];
+    for ($i = 1; $i <= 5; $i++) {
+        $name = sprintf('dewey_%s_2026010%d_120000.json', $locale, $i);
+        file_put_contents("$bdir/$name", json_encode(['backup' => "F$i"]));
+        touch("$bdir/$name", $future + $i * 10); // all newer than the snapshot
+        $names[$i] = $name;
+    }
+    clearstatcache();
+    $result = $store->restore($locale, $names[3], $live, $live);
+    $check($result === DeweyBackupStore::RESTORE_OK, "restore returns ok (got $result)");
+    $after = $listing($bdir);
+    $check(in_array($liveJson, $after, true), 'the pre-restore snapshot survives rotation');
+    $check(count($after) === 5, 'exactly 5 backups remain (' . count($after) . ')');
+
+    echo "11. Same-second snapshots never reuse a freed name:\n";
+    $ok = false;
+    for ($attempt = 0; $attempt < 3 && !$ok; $attempt++) {
+        $rrmdir($root . '/noreuse');
+        [$bdir, $live] = $setup('noreuse');
+        $store = new DeweyBackupStore($bdir, 5);
+        $stamp = date('Ymd_His');
+        for ($i = 1; $i <= 7; $i++) {
+            file_put_contents($live, json_encode(['save' => $i]));
+            $p = $store->snapshot($live, $locale);
+            $store->prune($locale, $p);
+        }
+        if (date('Ymd_His') !== $stamp) {
+            continue;
+        }
+        $ok = true;
+        $kept = array_values($listing($bdir));
+        sort($kept);
+        $expected = array_map(static fn(int $i): string => (string) json_encode(['save' => $i]), [3, 4, 5, 6, 7]);
+        sort($expected);
+        $check($kept === $expected, 'the 5 newest snapshots are kept');
+    }
+    $check($ok, 'same-second case exercised');
+
+    echo "12. A failed pre-restore snapshot aborts the restore:\n";
+    [$bdir, $live] = $setup('snapfail');
+    $store = new class ($bdir, 5) extends DeweyBackupStore {
+        public function snapshot(string $sourcePath, string $locale): ?string
+        {
+            return null;
+        }
+    };
+    $name = "dewey_{$locale}_20260101_120000.json";
+    file_put_contents("$bdir/$name", json_encode(['backup' => 'S']));
+    $before = $listing($bdir);
+    $result = $store->restore($locale, $name, $live, $live);
+    $check($result === DeweyBackupStore::RESTORE_SNAPSHOT_FAILED, "returns snapshot_failed (got $result)");
+    $check(file_get_contents($live) === $liveJson, 'live file not overwritten');
+    $check($listing($bdir) === $before, 'no backup created or deleted');
+
+    echo "13. Read-only backup directory aborts the restore:\n";
+    if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+        echo "  SKIP (running as root)\n";
+    } else {
+        [$bdir, $live] = $setup('readonly');
+        $store = new DeweyBackupStore($bdir, 5);
+        $name = "dewey_{$locale}_20260101_120000.json";
+        file_put_contents("$bdir/$name", json_encode(['backup' => 'R']));
+        $before = $listing($bdir);
+        chmod($bdir, 0555);
+        clearstatcache();
+        try {
+            $result = $store->restore($locale, $name, $live, $live);
+        } finally {
+            chmod($bdir, 0755);
+            clearstatcache();
+        }
+        $check($result === DeweyBackupStore::RESTORE_SNAPSHOT_FAILED, "returns snapshot_failed (got $result)");
+        $check(file_get_contents($live) === $liveJson, 'live file not overwritten');
+        $check($listing($bdir) === $before, 'no backup created or deleted');
+    }
+
+    echo "14. No current file still restores:\n";
+    [$bdir, $live] = $setup('nocurrent');
+    $store = new DeweyBackupStore($bdir, 5);
+    $name = "dewey_{$locale}_20260101_120000.json";
+    $content = json_encode(['backup' => 'N']);
+    file_put_contents("$bdir/$name", $content);
+    $before = $listing($bdir);
+    $target = dirname($live) . '/dewey_completo_xx.json';
+    $result = $store->restore($locale, $name, $target, $target);
+    $check($result === DeweyBackupStore::RESTORE_OK, "returns ok (got $result)");
+    $check(is_file($target) && file_get_contents($target) === $content, 'target holds the backup content');
+    $check($listing($bdir) === $before, 'no extra backup created');
 } finally {
     $rrmdir($root);
 }

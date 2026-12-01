@@ -6,19 +6,25 @@ declare(strict_types=1);
  *
  * The limiter used to key its row on (ip, window_start = current second), so
  * every request in a new second inserted a fresh row with request_count = 1:
- * one request per second was never refused. It is now a fixed-window counter
- * (one row per key and window bucket) and these checks drive what a client
- * sees, allowed or refused, against the table the plugin really creates.
+ * one request per second was never refused. It is now a sliding-window
+ * limiter over one row per key and window bucket (the previous bucket is
+ * weighted by the share of it still inside the trailing window), and these
+ * checks drive what a client sees, allowed or refused, against the table the
+ * plugin really creates.
  *
  *   A. one request per second: refused after max within the window
  *   B. same-second burst still limited
  *   C. another IP is unaffected
- *   D. the next window allows again
+ *   D. crossing the bucket boundary does not reset the budget; an idle
+ *      window does
  *   E. one row per IP per window
- *   F. legacy per-second rows neither break nor bypass it; day-old rows go
+ *   F. legacy per-second rows neither break nor bypass it; rows past the
+ *      two-day horizon go
  *   G. the 'sbn' scope keeps a budget separate from the SRU one
  *   H. a short-window limiter never purges a long-window bucket
  *   I. absurd windows (0, 10^9) are clamped and still limit
+ *   J. no 2x burst across a boundary; the previous bucket decays with
+ *      elapsed time; a day-long window keeps its previous bucket
  *
  * Disposable database (tests/helpers/hardening-sandbox-db.php; SKIP without one).
  * Run: php tests/z39-rate-limiter-window.unit.php   (exit 0 iff all pass)
@@ -100,7 +106,9 @@ if ($sandboxError !== null) {
 
         echo "D. next window\n";
         $now = $t0 + 3600;
-        $check($rl->checkLimit($ipA) === true, 'D the next window allows A again');
+        $check($rl->checkLimit($ipA) === false, 'D 10s into the next bucket A is still refused (its requests are inside the trailing hour)');
+        $now = $t0 + 3 * 3600;
+        $check($rl->checkLimit($ipA) === true, 'D after a full idle window A is allowed again');
 
         echo "E. one row per window\n";
         $ipE = '198.51.100.5';
@@ -121,7 +129,7 @@ if ($sandboxError !== null) {
             $ins->execute();
         }
         $oldKey = '198.51.100.99';
-        $oldTs = gmdate('Y-m-d H:i:s', $t0 - 2 * 86400);
+        $oldTs = gmdate('Y-m-d H:i:s', $t0 - 3 * 86400);
         $ins->bind_param('ss', $oldKey, $oldTs);
         $ins->execute();
         $ins->close();
@@ -131,7 +139,7 @@ if ($sandboxError !== null) {
             $res[] = $rl->checkLimit($ipF);
         }
         $check($res === [true, true, true, false], 'F with 50 legacy rows: 3 allowed then refused (' . json_encode($res) . ')');
-        $check($rowsFor($oldKey)[0] === 0, 'F rows older than a day are purged');
+        $check($rowsFor($oldKey)[0] === 0, 'F rows older than the two-day cleanup horizon are purged');
 
         echo "G. scope isolation\n";
         $ipG = '203.0.113.7';
@@ -185,6 +193,51 @@ if ($sandboxError !== null) {
                 $check(false, "I window {$w} threw " . get_class($e) . ': ' . $e->getMessage());
             }
         }
+
+        // J moves the clock forward: keep it last.
+        echo "J. sliding window\n";
+        $b = intdiv(time(), 3600) * 3600 + 4 * 3600;
+        $ipJ = '192.0.2.20';
+        $rlJ = $limiter(3, 3600);
+        $allowed = 0;
+        $res = [];
+        foreach ([3599, 3599, 3599, 3600, 3600, 3601, 3601] as $offset) {
+            $now = $b + $offset;
+            $ok = $rlJ->checkLimit($ipJ);
+            $res[] = $ok;
+            $allowed += $ok ? 1 : 0;
+        }
+        $check($res === [true, true, true, false, false, false, false], 'J three at the last second, then refused across the boundary (' . json_encode($res) . ')');
+        $check($allowed <= 3, "J allowed calls in the 3s span across the boundary <= max ({$allowed})");
+        $now = $b + 3 * 3600;
+        $check($rlJ->checkLimit($ipJ) === true, 'J the budget comes back after an idle window');
+
+        $ipJ2 = '192.0.2.21';
+        $now = $b + 3599;
+        $res = [$rlJ->checkLimit($ipJ2), $rlJ->checkLimit($ipJ2), $rlJ->checkLimit($ipJ2)];
+        $now = $b + 3600 + 1800;
+        $res[] = $rlJ->checkLimit($ipJ2);
+        $res[] = $rlJ->checkLimit($ipJ2);
+        $check($res === [true, true, true, true, false], 'J half-way into the next bucket the previous one weighs half: 1 more allowed, then refused (' . json_encode($res) . ')');
+
+        $ipJ3 = '192.0.2.22';
+        $day = $limiter(1, 86400);
+        $d0 = intdiv($b, 86400) * 86400 + 86400;
+        $res = [];
+        foreach ([86399, 86400] as $offset) {
+            $now = $d0 + $offset;
+            $res[] = $day->checkLimit($ipJ3);
+        }
+        $check($res === [true, false], 'J a day-long window: one call at the last second, the next at the first second is refused (' . json_encode($res) . ')');
+        // Half a day into the next bucket the previous day-bucket still
+        // weighs half; a one-day cleanup horizon would have purged it.
+        $ipJ4 = '192.0.2.23';
+        $res = [];
+        foreach ([86399, 86400 + 43200] as $offset) {
+            $now = $d0 + $offset;
+            $res[] = $day->checkLimit($ipJ4);
+        }
+        $check($res === [true, false], 'J a day-long window keeps its previous bucket past one day of age (' . json_encode($res) . ')');
     } catch (\Throwable $e) {
         $check(false, 'unexpected ' . get_class($e) . ': ' . $e->getMessage() . ' @' . basename($e->getFile()) . ':' . $e->getLine());
     } finally {

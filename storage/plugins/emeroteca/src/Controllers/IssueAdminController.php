@@ -1910,14 +1910,19 @@ class IssueAdminController extends AbstractAdminController
             if (!is_string($body['art_json'])) {
                 return ['status' => 'truncated', 'rows' => []];
             }
-            $decoded = json_decode($body['art_json'], true, 4);
-            if (!is_array($decoded) || !array_is_list($decoded)) {
+            // Objects are decoded as \stdClass on purpose: in associative
+            // mode the JSON object {} becomes [] and would be read as "the
+            // operator removed every row", wiping the stored spoglio. Here a
+            // JSON array is the only thing that decodes to a PHP array.
+            $decoded = json_decode($body['art_json'], false, 4);
+            if (!is_array($decoded)) {
                 return ['status' => 'truncated', 'rows' => []];
             }
             foreach ($decoded as $item) {
-                if (!is_array($item) || !array_key_exists('titolo', $item)) {
+                if (!$item instanceof \stdClass || !property_exists($item, 'titolo')) {
                     return ['status' => 'truncated', 'rows' => []];
                 }
+                $item = get_object_vars($item);
                 $row = [];
                 foreach (array_keys(self::ARTICLE_FIELDS) as $field) {
                     $v = $item[$field] ?? '';

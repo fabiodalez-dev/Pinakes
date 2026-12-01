@@ -225,9 +225,11 @@ test.describe.serial('REICAT/SBN — book identifiers typed by hand', () => {
   async function saveBook() {
     await page.locator('#bookForm button[type="submit"]').click();
     const swalConfirm = page.locator('.swal2-confirm');
-    if (await swalConfirm.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await swalConfirm.click();
-    }
+    // The edit form always asks for confirmation before posting: wait for the
+    // dialog (isVisible() does not wait) so a slow render fails here, not as
+    // a 30s waitForURL timeout.
+    await swalConfirm.waitFor({ state: 'visible', timeout: 5000 });
+    await swalConfirm.click();
     await page.waitForURL(/admin\/books(?!.*edit)/, { timeout: 30000 });
   }
 

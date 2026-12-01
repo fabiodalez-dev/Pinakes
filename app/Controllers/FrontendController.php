@@ -1146,7 +1146,11 @@ class FrontendController
      */
     private function buildBookDetailStatic(mysqli $db, int $book_id): ?array
     {
-        // Query per recuperare i dettagli completi del libro con gerarchia generi
+        // Query per recuperare i dettagli completi del libro con gerarchia generi.
+        // The ORDER BY picks autore_principale, i.e. the author slug of the
+        // canonical URL: first principal author in credit order, then by id.
+        // It must match ResourceSyncPlugin::primaryAuthorSelect() and the
+        // catalogue author projection, or their links get a 301.
         $query = "
             SELECT l.*,
                    a.nome AS autore_principale,
@@ -1166,6 +1170,7 @@ class FrontendController
             LEFT JOIN generi sg ON l.sottogenere_id = sg.id
             LEFT JOIN editori e ON l.editore_id = e.id
             WHERE l.id = ? AND l.deleted_at IS NULL AND " . \App\Support\BookVisibility::discoverable($db, 'l') . "
+            ORDER BY COALESCE(la.ordine_credito, 2147483647), la.autore_id
             LIMIT 1
         ";
 

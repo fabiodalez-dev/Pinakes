@@ -933,9 +933,10 @@ class ResourceSyncPlugin
      * Mirrors the derivation of the page that issues that redirect
      * (FrontendController::buildBookDetailStatic(): ruolo = 'principale' only,
      * NOT co-authors — a book credited only to co-authors is canonical under
-     * /autore/...). With several 'principale' rows that query has no ORDER BY
-     * and reads the (libro_id, autore_id, ruolo) primary key in order, so
-     * ORDER BY la.autore_id is the closest deterministic match. Correlated on
+     * /autore/...). With several 'principale' rows both producers apply the
+     * same explicit rule, shared with the catalogue author projection: first
+     * in credit order (ordine_credito, NULL last), then lowest autore_id.
+     * Changing it here without the page query brings the 301 back. Correlated on
      * `libri.id` because both callers read `FROM libri` without an alias.
      * Shared by fetchBooks() and fetchChangedBooks() so the resource list and
      * the change list can never disagree on a resource's <loc>.
@@ -946,7 +947,7 @@ class ResourceSyncPlugin
                    FROM libri_autori la
                    JOIN autori a ON a.id = la.autore_id
                   WHERE la.libro_id = libri.id AND la.ruolo = 'principale'
-                  ORDER BY la.autore_id
+                  ORDER BY COALESCE(la.ordine_credito, 2147483647), la.autore_id
                   LIMIT 1) AS autore_principale";
     }
 

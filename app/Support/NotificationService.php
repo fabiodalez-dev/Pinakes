@@ -947,21 +947,33 @@ class NotificationService {
                     $loan['giorni_ritardo'] = LibraryCalendar::lateDaysForNotice($this->db, (string) $loan['data_scadenza'], $copyId, $today);
                     $loan['effective_due_at'] = $this->usableDueDate($loan);
                     // Whether staff were already alerted for this period
-                    // (state 2). The calendar lock serializes the runs, so
-                    // this read and the claim below agree.
+                    // (state 2). The revert after a failed reader e-mail runs
+                    // outside this lock, so the flag can change between this
+                    // read and the claim: the claim below succeeds only on
+                    // the value read here, and a flag changed in between
+                    // leaves the loan to the next run.
                     $flagStmt = $this->db->prepare('SELECT overdue_notification_sent FROM prestiti WHERE id = ?');
                     $flagStmt->bind_param('i', $loan['id']);
                     $flagStmt->execute();
                     $flagRow = $flagStmt->get_result()->fetch_row();
                     $flagStmt->close();
-                    $loan['staff_already_alerted'] = $flagRow !== null
-                        && (int) $flagRow[0] === self::OVERDUE_NOTICE_STAFF_ALERTED;
+                    if ($flagRow === null) {
+                        return false;
+                    }
+                    $readFlag = $flagRow[0] === null ? null : (int) $flagRow[0];
+                    if ($readFlag !== null
+                        && $readFlag !== self::OVERDUE_NOTICE_PENDING
+                        && $readFlag !== self::OVERDUE_NOTICE_STAFF_ALERTED) {
+                        // Another run holds the claim.
+                        return false;
+                    }
+                    $loan['staff_already_alerted'] = $readFlag === self::OVERDUE_NOTICE_STAFF_ALERTED;
                     // ATOMIC: mark the notice sent BEFORE the e-mail; only an
                     // affected row proceeds. The state guard (M3) keeps a loan
                     // returned meanwhile out, and re-asserting data_scadenza
                     // (#252) keeps a loan renewed meanwhile out.
-                    $updateStmt = $this->db->prepare("UPDATE prestiti SET overdue_notification_sent = 1, stato = 'in_ritardo' WHERE id = ? AND data_scadenza = ? AND (overdue_notification_sent IS NULL OR overdue_notification_sent IN (0, 2)) AND attivo = 1 AND stato IN ('in_corso', 'in_ritardo')");
-                    $updateStmt->bind_param('is', $loan['id'], $loan['data_scadenza']);
+                    $updateStmt = $this->db->prepare("UPDATE prestiti SET overdue_notification_sent = 1, stato = 'in_ritardo' WHERE id = ? AND data_scadenza = ? AND overdue_notification_sent <=> ? AND attivo = 1 AND stato IN ('in_corso', 'in_ritardo')");
+                    $updateStmt->bind_param('isi', $loan['id'], $loan['data_scadenza'], $readFlag);
                     $updateStmt->execute();
                     $claimed = $updateStmt->affected_rows === 1;
                     $updateStmt->close();
@@ -1772,14 +1784,16 @@ class NotificationService {
         // Never throws: the caller still has the reader's flag to settle and
         // the other loans of the run to notify.
         try {
-            $this->notifyAdminsOverdue($loanId);
+            $mailed = $this->notifyAdminsOverdue($loanId);
         } catch (\Throwable $e) {
-            SecureLogger::warning("Overdue staff alert for loan {$loanId} failed: " . $e->getMessage());
-            return false;
+            SecureLogger::warning("Overdue staff alert for loan {$loanId}: e-mail failed: " . $e->getMessage());
+            $mailed = false;
         }
-        // The e-mail went out: from here on the loan row records the alert,
-        // whatever becomes of the bell notice (a failed INSERT, strict mysqli
-        // throwing on it, must not make every later run e-mail staff again).
+        // The bell notice is the second channel. As soon as one channel
+        // reached staff the loan row records the alert (a failed INSERT,
+        // strict mysqli throwing on it, must not make every later run e-mail
+        // staff again). When neither did, false makes the caller revert to
+        // OVERDUE_NOTICE_PENDING so both are retried.
         try {
             $noticeWritten = $this->notifyOverdueLoanInApp(
                 $loanId,
@@ -1791,13 +1805,22 @@ class NotificationService {
             SecureLogger::warning("Overdue staff alert for loan {$loanId}: in-app notice failed: " . $e->getMessage());
             $noticeWritten = false;
         }
+        if (!$mailed && !$noticeWritten) {
+            SecureLogger::warning("Overdue staff alert for loan {$loanId}: neither the e-mail nor the in-app notice went out");
+            return false;
+        }
         if (!$noticeWritten) {
             SecureLogger::warning("Overdue staff alert for loan {$loanId}: in-app notice not written");
         }
         return true;
     }
 
-    public function notifyAdminsOverdue(int $loanId): void
+    /**
+     * E-mail admins and staff about an overdue loan.
+     *
+     * @return bool true when at least one admin/staff e-mail was delivered
+     */
+    public function notifyAdminsOverdue(int $loanId): bool
     {
         try {
             // CI-SOFT-DELETE-EXEMPT: the borrower's overdue notice is exempt, so
@@ -1816,7 +1839,7 @@ class NotificationService {
             $result = $stmt->get_result();
             if (!$loan = $result->fetch_assoc()) {
                 $stmt->close();
-                return;
+                return false;
             }
             $stmt->close();
 
@@ -1832,13 +1855,14 @@ class NotificationService {
             // rispettata, a differenza del precedente SettingsMailTemplates::get() che
             // leggeva solo il PHP hardcoded (GAP-4). Le date sono formattate per la
             // lingua di ogni admin.
-            $this->sendToAdmins('loan_overdue_admin', $variables, [
+            return $this->sendToAdmins('loan_overdue_admin', $variables, [
                 'data_scadenza' => [$this->usableDueDate($loan), false],
                 'data_prestito' => [$loan['data_prestito'], false],
             ]);
 
         } catch (\Throwable $e) {
             SecureLogger::error('Failed to notify admins about overdue loan: ' . $e->getMessage());
+            return false;
         }
     }
 

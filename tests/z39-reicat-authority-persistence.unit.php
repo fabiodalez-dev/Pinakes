@@ -24,7 +24,9 @@ declare(strict_types=1);
  *   K. a candidate with dates replaces only the dates
  *   L. an explicit empty value still clears
  *   M. a full payload stores all four
- *   N. 400 for an empty form / over-length value, 404 for an unknown author
+ *   N. 400 for an empty form / over-length value, 404 for an unknown author;
+ *      a non-string value (field[]=x) is a 400 that changes nothing, never a
+ *      silent clear
  *   O. the panel JS sends qualifier_dates only when the candidate has them
  *
  * Disposable database (tests/helpers/hardening-sandbox-db.php; SKIP without one).
@@ -197,6 +199,15 @@ if ($sandboxError !== null) {
         $check($st === 400 && $row() === $before, 'N 33-char ccn: 400, nothing changed');
         [$st] = $apply(['authorized_form' => 'Ok'], $authorId + 999);
         $check($st === 404, 'N unknown author: 404');
+        foreach (['ccn' => ['x'], 'qualifier_dates' => ['x'], 'qualifier_role' => ['a' => 'b']] as $column => $value) {
+            [$st, $js] = $apply(['authorized_form' => 'Ok', $column => $value], $authorId);
+            $check($st === 400 && ($js['success'] ?? null) === false && $row() === $before,
+                "N {$column}[]: 400, stored values unchanged (" . json_encode($row()) . ')');
+        }
+        [$st, $js] = $apply(['authorized_form' => ['x']], $authorId);
+        $check($st === 400 && ($js['success'] ?? null) === false && $row() === $before, 'N authorized_form[]: 400, nothing changed');
+        [$st] = $apply(['authorized_form' => 'Ok', 'ccn' => ''], $authorId);
+        $check($st === 200 && $row()['ccn'] === null, 'N an explicitly empty ccn still clears it');
     } catch (\Throwable $e) {
         $check(false, 'unexpected ' . get_class($e) . ': ' . $e->getMessage() . ' @' . basename($e->getFile()) . ':' . $e->getLine());
     } finally {
