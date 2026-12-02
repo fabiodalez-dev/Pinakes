@@ -136,7 +136,10 @@ try {
     D4::check(is_array($rows) && count($rows) <= 50, 'anonymous search returns at most 50 rows', 'rows ' . (is_array($rows) ? count($rows) : -1));
     D4::check(is_array($rows) && isset($rows[0]['id'], $rows[0]['label']), 'each row keeps its id and label');
 
-    $r = D4::get($db, '/api/search/editori', ['q' => sprintf('%s editore 60', $prefix)]);
+    // "editore 60" as one quoted group: as loose words, a run id that happens
+    // to contain "60" (bin2hex) would match all sixty rows and the check
+    // would fail one run in forty.
+    $r = D4::get($db, '/api/search/editori', ['q' => sprintf('%s "editore 60"', $prefix)]);
     $rows = json_decode($r['body'], true);
     D4::check(is_array($rows) && count($rows) === 1, 'a precise query still finds the one publisher past the cap');
 
