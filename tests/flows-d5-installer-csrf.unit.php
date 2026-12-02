@@ -218,8 +218,18 @@ foreach ([0, 1, 2, 4, 5, 6] as $n) {
 // ---------------------------------------------------------------------------
 echo "C. installer.js sends the token with the test-connection call\n";
 // ---------------------------------------------------------------------------
-$js = (string) file_get_contents($ROOT . '/installer/assets/installer.js');
-$check(preg_match("/formData\.append\('csrf_token'/", $js) === 1, "the AJAX payload includes csrf_token");
+// Two copies are served: public/installer/assets/ when the document root is
+// public/ (the normal case), installer/assets/ when it is the project root.
+// The token went into one of them only at first, and the wizard's "test the
+// connection" answered 403 in every standard install.
+foreach (['/public/installer/assets/installer.js', '/installer/assets/installer.js'] as $jsPath) {
+    $js = (string) file_get_contents($ROOT . $jsPath);
+    $check(preg_match("/formData\.append\('csrf_token'/", $js) === 1, "{$jsPath}: the AJAX payload includes csrf_token");
+}
+$check(
+    file_get_contents($ROOT . '/public/installer/assets/installer.js') === file_get_contents($ROOT . '/installer/assets/installer.js'),
+    'the two served copies of installer.js are the same file'
+);
 
 $rm($tmpRoot);
 
