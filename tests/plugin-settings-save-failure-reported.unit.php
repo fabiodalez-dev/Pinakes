@@ -178,9 +178,11 @@ try {
     $r = $save('z39-server', $z39Off);
     $check($isError($r), 'z39-server: switching the SRU server off answers an error, not "salvate correttamente" (status ' . $r['status'] . ', success=' . var_export($r['json']['success'] ?? null, true) . ')');
     $check($rawRows() === $before, 'z39-server: the stored settings are unchanged');
+    $check(str_contains((string) ($r['json']['message'] ?? ''), 'PLUGIN_ENCRYPTION_KEY'), 'z39-server: the message points at the missing encryption key');
 
     $r = $save('goodlib', $goodlibForm);
     $check($isError($r), 'goodlib: the save answers an error (status ' . $r['status'] . ')');
+    $check(str_contains((string) ($r['json']['message'] ?? ''), 'PLUGIN_ENCRYPTION_KEY'), 'goodlib: the message points at the missing encryption key');
     $check($rawRows() === $before, 'goodlib: the stored settings are unchanged');
 
     $r = $save('open-library', ['google_books_api_key' => 'AIzaTestKey123']);
@@ -239,10 +241,14 @@ try {
         $r = $save('z39-server', $z39Off);
         $check($isError($r), 'z39-server: a failure on enable_client answers an error (status ' . $r['status'] . ')');
         $check($rawRows() === $before, 'z39-server: server_enabled / enable_server written before it are rolled back');
+        // The key is configured here: pointing the administrator at it would
+        // send them to check the wrong thing (the cause is the failed write).
+        $check(!str_contains((string) ($r['json']['message'] ?? ''), 'PLUGIN_ENCRYPTION_KEY'), 'z39-server: with a key configured the message does not blame the key');
 
         $r = $save('goodlib', $goodlibForm);
         $check($isError($r), 'goodlib: a failure on show_admin answers an error (status ' . $r['status'] . ')');
         $check($rawRows() === $before, 'goodlib: the flags written before it are rolled back');
+        $check(!str_contains((string) ($r['json']['message'] ?? ''), 'PLUGIN_ENCRYPTION_KEY'), 'goodlib: with a key configured the message does not blame the key');
         $db->query('DROP TRIGGER IF EXISTS psfail_insert');
         $db->query('DROP TRIGGER IF EXISTS psfail_update');
     }

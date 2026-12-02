@@ -2187,6 +2187,16 @@ class PluginManager
     }
 
     /**
+     * Whether a key to encrypt plugin settings is configured. Every non-empty
+     * setting is stored encrypted, so without one every such save is refused:
+     * callers use this to tell that cause apart from a failed database write.
+     */
+    public function hasEncryptionKey(): bool
+    {
+        return $this->getEncryptionKey() !== null;
+    }
+
+    /**
      * Encrypt sensitive plugin setting values before persisting them
      */
     private function encryptPluginSettingValue(string $value): string

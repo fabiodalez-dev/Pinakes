@@ -9474,5 +9474,6 @@
   "Utente importato, ma l'invito potrebbe essere già stato inviato: se non è arrivato, l'utente può impostare la password da «Password dimenticata» nella pagina di accesso.": "Brugeren er importeret, men invitationen er muligvis allerede sendt: hvis den ikke er kommet frem, kan brugeren angive adgangskoden via »Glemt adgangskode« på loginsiden.",
   "Questi cookie ci aiutano a capire come i visitatori interagiscono con il sito web.": "Disse cookies hjælper os med at forstå, hvordan besøgende bruger webstedet.",
   "Questi cookie vengono utilizzati per fornire annunci personalizzati.": "Disse cookies bruges til at vise personligt tilpassede annoncer.",
-  "Impostazioni non salvate, nessuna modifica è stata applicata. Verifica che PLUGIN_ENCRYPTION_KEY o APP_KEY sia impostata nel file .env.": "Indstillingerne blev ikke gemt, og ingen ændringer blev anvendt. Kontrollér, at PLUGIN_ENCRYPTION_KEY eller APP_KEY er angivet i .env-filen."
+  "Impostazioni non salvate, nessuna modifica è stata applicata. Verifica che PLUGIN_ENCRYPTION_KEY o APP_KEY sia impostata nel file .env.": "Indstillingerne blev ikke gemt, og ingen ændringer blev anvendt. Kontrollér, at PLUGIN_ENCRYPTION_KEY eller APP_KEY er angivet i .env-filen.",
+  "Impostazioni non salvate, nessuna modifica è stata applicata. Il dettaglio dell'errore è nel log dell'applicazione.": "Indstillingerne blev ikke gemt, og ingen ændringer er anvendt. Detaljerne om fejlen findes i programmets log."
 }

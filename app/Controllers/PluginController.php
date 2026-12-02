@@ -471,11 +471,7 @@ class PluginController
             ], true);
             if (!$saved) {
                 \App\Support\SecureLogger::error('[PluginController] Z39.50 settings not saved for plugin ' . $pluginId);
-                $response->getBody()->write(json_encode([
-                    'success' => false,
-                    'message' => __('Impostazioni non salvate, nessuna modifica è stata applicata. Verifica che PLUGIN_ENCRYPTION_KEY o APP_KEY sia impostata nel file .env.'),
-                ]));
-                return $response->withHeader('Content-Type', 'application/json')->withStatus(500);
+                return $this->settingsNotSavedResponse($response);
             }
 
             $response->getBody()->write(json_encode([
@@ -517,11 +513,7 @@ class PluginController
             }
 
             if (!$this->pluginManager->setSettingsAtomic($pluginId, $toSave, true)) {
-                $response->getBody()->write(json_encode([
-                    'success' => false,
-                    'message' => __('Impostazioni non salvate, nessuna modifica è stata applicata. Verifica che PLUGIN_ENCRYPTION_KEY o APP_KEY sia impostata nel file .env.')
-                ]));
-                return $response->withHeader('Content-Type', 'application/json')->withStatus(500);
+                return $this->settingsNotSavedResponse($response);
             }
 
             $response->getBody()->write(json_encode([
@@ -588,5 +580,24 @@ class PluginController
 
         $port = isset($parts['port']) ? ':' . (int) $parts['port'] : '';
         return $host . $port;
+    }
+
+    /**
+     * The answer to a settings save that wrote nothing (PluginManager::
+     * setSettingsAtomic() rolled back). It names the encryption key only when
+     * the key is what is missing: with a key configured the cause is a failed
+     * database write, which is in the log, and pointing the administrator at
+     * the key would send them to check the wrong thing.
+     */
+    private function settingsNotSavedResponse(Response $response): Response
+    {
+        $message = $this->pluginManager->hasEncryptionKey()
+            ? __('Impostazioni non salvate, nessuna modifica è stata applicata. Il dettaglio dell\'errore è nel log dell\'applicazione.')
+            : __('Impostazioni non salvate, nessuna modifica è stata applicata. Verifica che PLUGIN_ENCRYPTION_KEY o APP_KEY sia impostata nel file .env.');
+        $response->getBody()->write((string) json_encode([
+            'success' => false,
+            'message' => $message,
+        ]));
+        return $response->withHeader('Content-Type', 'application/json')->withStatus(500);
     }
 }

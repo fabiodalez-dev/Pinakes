@@ -9474,5 +9474,6 @@
   "Utente importato, ma l'invito potrebbe essere già stato inviato: se non è arrivato, l'utente può impostare la password da «Password dimenticata» nella pagina di accesso.": "Utilisateur importé, mais l'invitation a peut-être déjà été envoyée : si elle n'est pas arrivée, l'utilisateur peut définir son mot de passe depuis « Mot de passe oublié » sur la page de connexion.",
   "Questi cookie ci aiutano a capire come i visitatori interagiscono con il sito web.": "Ces cookies nous aident à comprendre comment les visiteurs interagissent avec le site web.",
   "Questi cookie vengono utilizzati per fornire annunci personalizzati.": "Ces cookies sont utilisés pour proposer des publicités personnalisées.",
-  "Impostazioni non salvate, nessuna modifica è stata applicata. Verifica che PLUGIN_ENCRYPTION_KEY o APP_KEY sia impostata nel file .env.": "Paramètres non enregistrés, aucune modification n'a été appliquée. Vérifiez que PLUGIN_ENCRYPTION_KEY ou APP_KEY est défini dans le fichier .env."
+  "Impostazioni non salvate, nessuna modifica è stata applicata. Verifica che PLUGIN_ENCRYPTION_KEY o APP_KEY sia impostata nel file .env.": "Paramètres non enregistrés, aucune modification n'a été appliquée. Vérifiez que PLUGIN_ENCRYPTION_KEY ou APP_KEY est défini dans le fichier .env.",
+  "Impostazioni non salvate, nessuna modifica è stata applicata. Il dettaglio dell'errore è nel log dell'applicazione.": "Paramètres non enregistrés, aucune modification n'a été appliquée. Le détail de l'erreur se trouve dans le journal de l'application."
 }

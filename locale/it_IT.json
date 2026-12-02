@@ -9474,5 +9474,6 @@
   "Utente importato, ma l'invito potrebbe essere già stato inviato: se non è arrivato, l'utente può impostare la password da «Password dimenticata» nella pagina di accesso.": "Utente importato, ma l'invito potrebbe essere già stato inviato: se non è arrivato, l'utente può impostare la password da «Password dimenticata» nella pagina di accesso.",
   "Questi cookie ci aiutano a capire come i visitatori interagiscono con il sito web.": "Questi cookie ci aiutano a capire come i visitatori interagiscono con il sito web.",
   "Questi cookie vengono utilizzati per fornire annunci personalizzati.": "Questi cookie vengono utilizzati per fornire annunci personalizzati.",
-  "Impostazioni non salvate, nessuna modifica è stata applicata. Verifica che PLUGIN_ENCRYPTION_KEY o APP_KEY sia impostata nel file .env.": "Impostazioni non salvate, nessuna modifica è stata applicata. Verifica che PLUGIN_ENCRYPTION_KEY o APP_KEY sia impostata nel file .env."
+  "Impostazioni non salvate, nessuna modifica è stata applicata. Verifica che PLUGIN_ENCRYPTION_KEY o APP_KEY sia impostata nel file .env.": "Impostazioni non salvate, nessuna modifica è stata applicata. Verifica che PLUGIN_ENCRYPTION_KEY o APP_KEY sia impostata nel file .env.",
+  "Impostazioni non salvate, nessuna modifica è stata applicata. Il dettaglio dell'errore è nel log dell'applicazione.": "Impostazioni non salvate, nessuna modifica è stata applicata. Il dettaglio dell'errore è nel log dell'applicazione."
 }
