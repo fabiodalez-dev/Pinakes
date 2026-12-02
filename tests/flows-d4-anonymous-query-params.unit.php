@@ -36,6 +36,8 @@ $run = bin2hex(random_bytes(4));
 $prefix = "zzd4q{$run}";
 $publisherIds = [];
 $genreKeys = [];
+$bookId = 0;
+$adminId = 0;
 
 try {
     // -----------------------------------------------------------------------
@@ -73,11 +75,16 @@ try {
     // -----------------------------------------------------------------------
     D4::section('C. reserve_date as an array does not crash the book page');
     // -----------------------------------------------------------------------
-    $book = $db->query('SELECT l.id, l.titolo, (SELECT a.nome FROM libri_autori la JOIN autori a ON a.id = la.autore_id
-                               WHERE la.libro_id = l.id ORDER BY la.ruolo = \'principale\' DESC LIMIT 1) AS autore_principale
-                        FROM libri l WHERE l.deleted_at IS NULL AND ' . \App\Support\BookVisibility::catalogue($db, 'l') . ' ORDER BY l.id LIMIT 1')->fetch_assoc();
-    if ($book === null) {
-        D4::check(false, 'a catalogue book exists to open');
+    // Its own book: the catalogue this runs against may be empty.
+    $bookTitle = "{$prefix} libro aperto";
+    $stmt = $db->prepare("INSERT INTO libri (titolo, stato, copie_totali, copie_disponibili) VALUES (?, 'disponibile', 1, 1)");
+    $stmt->bind_param('s', $bookTitle);
+    $stmt->execute();
+    $stmt->close();
+    $bookId = (int) $db->insert_id;
+    $book = ['id' => $bookId, 'titolo' => $bookTitle, 'autore_principale' => null];
+    if ($bookId <= 0) {
+        D4::check(false, 'the fixture book was created');
     } else {
         $bookPath = book_path($book);
         $plain = D4::get($db, $bookPath);
@@ -134,9 +141,16 @@ try {
     D4::check(is_array($rows) && count($rows) === 1, 'a precise query still finds the one publisher past the cap');
 
     // An operator session — what the staff book form runs under — is not capped.
-    $adminId = (int) ($db->query("SELECT id FROM utenti WHERE tipo_utente = 'admin' AND stato = 'attivo' ORDER BY id LIMIT 1")->fetch_row()[0] ?? 0);
-    if ($adminId === 0) {
-        D4::check(false, 'an active admin exists for the operator half');
+    // Its own admin: the database this runs against may have none.
+    $adminEmail = "{$prefix}-admin@example.invalid";
+    $adminCard = strtoupper(substr("D4Q{$run}", 0, 20));
+    $stmt = $db->prepare("INSERT INTO utenti (codice_tessera, nome, cognome, email, password, stato, tipo_utente, email_verificata) VALUES (?, 'Query', ?, ?, 'x', 'attivo', 'admin', 1)");
+    $stmt->bind_param('sss', $adminCard, $prefix, $adminEmail);
+    $stmt->execute();
+    $stmt->close();
+    $adminId = (int) $db->insert_id;
+    if ($adminId <= 0) {
+        D4::check(false, 'the fixture admin was created');
     } else {
         $_SESSION = ['user' => ['id' => $adminId, 'tipo_utente' => 'admin', 'stato' => 'attivo']];
         \App\Support\SessionRoleRevalidator::reset();
@@ -153,6 +167,12 @@ try {
     }
     if ($publisherIds !== []) {
         $db->query('DELETE FROM editori WHERE id IN (' . implode(',', $publisherIds) . ')');
+    }
+    if ($bookId > 0) {
+        $db->query("DELETE FROM libri WHERE id = {$bookId}");
+    }
+    if ($adminId > 0) {
+        $db->query("DELETE FROM utenti WHERE id = {$adminId}");
     }
     $db->close();
 }

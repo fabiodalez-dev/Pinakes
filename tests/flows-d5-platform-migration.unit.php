@@ -19,7 +19,7 @@ declare(strict_types=1);
  * production path), against a sandbox database seeded with the OLD state; then
  * runs it again to prove it is idempotent.
  *
- * Needs MySQL (sandbox database fabiodal_wt3_d5mig, dropped at the end).
+ * Needs MySQL (sandbox database <DB_NAME>_d5mig, dropped at the end).
  * Run: php tests/flows-d5-platform-migration.unit.php
  */
 
@@ -65,7 +65,7 @@ $statements = $splitter->invoke($updaterRef->newInstanceWithoutConstructor(), $m
 
 $texts = require $ROOT . '/config/default_texts.php';
 
-$sandbox = 'fabiodal_wt3_d5mig';
+$sandbox = (string) (getenv('E2E_DB_NAME') ?: ($env['DB_NAME'] ?? 'pinakes_test')) . '_d5mig';
 $admin = $connect(null);
 $admin->query("DROP DATABASE IF EXISTS `{$sandbox}`");
 $admin->query("CREATE DATABASE `{$sandbox}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");

@@ -103,9 +103,7 @@ $row = static function (array $fields) use (&$headerLine): string {
 };
 /** @return array{imported:int, updated:int, errors:list<array<string,mixed>>} */
 $import = static function (array $rows) use ($controller, $factory, $db, $staging, $prefix, &$headerLine, &$files, $t): array {
-    if (!is_dir($staging)) {
-        mkdir($staging, 0700, true);
-    }
+    $t->ensureDir($staging);
     $name = strtolower($prefix) . '_' . bin2hex(random_bytes(4)) . '.tsv';
     $path = $staging . '/' . $name;
     file_put_contents($path, $headerLine . "\n" . implode("\n", $rows) . "\n");

@@ -25,7 +25,8 @@ declare(strict_types=1);
  *   F. No encryption key: nothing is written, false is returned, and the clear
  *      text keeps verifying.
  *
- * Needs a user allowed to create the sandbox database.
+ * Needs a user allowed to create the sandbox database (E2E_MIG_DB, default
+ * the configured database name plus a suffix).
  * Run: php tests/recaptcha-secret-encryption-backfill.unit.php
  */
 
@@ -65,11 +66,13 @@ foreach (D4::$env as $key => $value) {
         $_ENV[$key] = $value;
     }
 }
-SettingsEncryption::resetKeyCache();
+// An environment without any encryption key (CI) gets one for this run.
+$restoreEncryptionKey = D4::ensureEncryptionKey();
 
 $slot = D4::db();
 $slotName = (string) $slot->query('SELECT DATABASE()')->fetch_row()[0];
-$sandboxName = getenv('E2E_MIG_DB') ?: 'fabiodal_wt3_d4recaptcha';
+// Named after the configured database, so it is created where this user may.
+$sandboxName = getenv('E2E_MIG_DB') ?: $slotName . '_d4rcbf';
 if (preg_match('/^[A-Za-z0-9_]+$/', $sandboxName) !== 1 || $sandboxName === $slotName) {
     fwrite(STDERR, "invalid sandbox name\n");
     exit(1);
@@ -85,12 +88,7 @@ try {
     foreach (['system_settings', 'contact_messages', 'admin_notifications'] as $table) {
         $slot->query("CREATE TABLE `{$sandboxName}`.`{$table}` LIKE `{$slotName}`.`{$table}`");
     }
-    $env = D4::$env;
-    $socket = getenv('E2E_DB_SOCKET') ?: ($env['DB_SOCKET'] ?? '');
-    $sandbox = $socket !== '' && file_exists($socket)
-        ? new mysqli(null, $env['DB_USER'], $env['DB_PASS'] ?? '', $sandboxName, 0, $socket)
-        : new mysqli($env['DB_HOST'] ?? '127.0.0.1', $env['DB_USER'], $env['DB_PASS'] ?? '', $sandboxName, (int) ($env['DB_PORT'] ?? 3306));
-    $sandbox->set_charset('utf8mb4');
+    $sandbox = D4::connect($sandboxName);
 
     // ── The OLD state: what a 0.9.6 installation holds ──────────────────────
     $seed = $sandbox->prepare('INSERT INTO system_settings (category, setting_key, setting_value) VALUES (?, ?, ?)');
@@ -194,30 +192,15 @@ try {
     $stmt->bind_param('s', $secret);
     $stmt->execute();
     $stmt->close();
-    $keys = ['PLUGIN_ENCRYPTION_KEY' => $_ENV['PLUGIN_ENCRYPTION_KEY'] ?? null, 'APP_KEY' => $_ENV['APP_KEY'] ?? null];
-    $envKeys = ['PLUGIN_ENCRYPTION_KEY' => getenv('PLUGIN_ENCRYPTION_KEY'), 'APP_KEY' => getenv('APP_KEY')];
+    $restoreKeyForSection = D4::withoutEncryptionKey();
     try {
-        unset($_ENV['PLUGIN_ENCRYPTION_KEY'], $_ENV['APP_KEY']);
-        putenv('PLUGIN_ENCRYPTION_KEY');
-        putenv('APP_KEY');
-        SettingsEncryption::resetKeyCache();
         $result = $run();
         D4::check($result === false, 'run() returns false', var_export($result, true));
         D4::check($raw() === $secret, 'the clear text is left exactly as it was');
         $seen = $secretSeenBy();
         D4::check($seen['contact'] === $secret && $seen['donation'] === $secret && $seen['donation_refused'] === false, 'and both forms keep verifying with it', json_encode($seen));
     } finally {
-        foreach ($keys as $name => $value) {
-            if ($value !== null) {
-                $_ENV[$name] = $value;
-            }
-        }
-        foreach ($envKeys as $name => $value) {
-            if ($value !== false) {
-                putenv($name . '=' . $value);
-            }
-        }
-        SettingsEncryption::resetKeyCache();
+        $restoreKeyForSection();
     }
     D4::check($run() === true && str_starts_with((string) $raw(), 'ENC:v2:'), 'once the key is back, the next run encrypts it');
 } finally {
@@ -228,6 +211,7 @@ try {
     ConfigStore::clearCache();
     $slot->query("DROP DATABASE IF EXISTS `{$sandboxName}`");
     $slot->close();
+    $restoreEncryptionKey();
 }
 
 D4::finish();

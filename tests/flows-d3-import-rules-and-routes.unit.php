@@ -128,9 +128,7 @@ $error = ['line' => 7, 'title' => $rawTitle, 'message' => 'Titolo "mancante" & a
 
 // CSV: the last chunk request builds both the JSON details and the flash.
 $csvPath = $t->root . '/storage/tmp/' . strtolower($prefix) . '.csv';
-if (!is_dir(dirname($csvPath))) {
-    mkdir(dirname($csvPath), 0700, true);
-}
+$t->ensureDir(dirname($csvPath));
 file_put_contents($csvPath, "titolo;autori\n");
 $files[] = $csvPath;
 $_SESSION['csv_import_data'] = [

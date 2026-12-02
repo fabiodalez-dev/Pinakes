@@ -28,7 +28,7 @@ declare(strict_types=1);
  *      nothing on an install that never configured the plugin, and a second
  *      run changes nothing.
  *
- * Needs MySQL (sandbox database fabiodal_wt3_d5z39, dropped at the end).
+ * Needs MySQL (sandbox database <DB_NAME>_d5z39, dropped at the end).
  * Run: php tests/flows-d5-z39-server-toggle.unit.php
  */
 
@@ -43,6 +43,16 @@ $ROOT = dirname(__DIR__);
 require $ROOT . '/vendor/autoload.php';
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 Dotenv\Dotenv::createImmutable($ROOT)->safeLoad();
+
+// Plugin settings are stored encrypted (server_enabled included, once saved
+// from the admin): PluginManager refuses to write them without a key. Where
+// the environment has none (CI), the test brings its own for its duration.
+$ownKey = ($_ENV['PLUGIN_ENCRYPTION_KEY'] ?? '') === '' && (string) getenv('PLUGIN_ENCRYPTION_KEY') === ''
+    && ($_ENV['APP_KEY'] ?? '') === '' && (string) getenv('APP_KEY') === '';
+if ($ownKey) {
+    $_ENV['PLUGIN_ENCRYPTION_KEY'] = bin2hex(random_bytes(32));
+    putenv('PLUGIN_ENCRYPTION_KEY=' . $_ENV['PLUGIN_ENCRYPTION_KEY']);
+}
 require_once $ROOT . '/installer/classes/Installer.php';
 require_once $ROOT . '/storage/plugins/z39-server/endpoint.php';
 
@@ -67,7 +77,7 @@ $connect = static function (?string $database) use ($env, $socket): mysqli {
     return $db;
 };
 
-$sandbox = 'fabiodal_wt3_d5z39';
+$sandbox = (string) (getenv('E2E_DB_NAME') ?: ($env['DB_NAME'] ?? 'pinakes_test')) . '_d5z39';
 $admin = $connect(null);
 $admin->query("DROP DATABASE IF EXISTS `{$sandbox}`");
 $admin->query("CREATE DATABASE `{$sandbox}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
@@ -244,6 +254,10 @@ try {
     $db->close();
     $admin->query("DROP DATABASE IF EXISTS `{$sandbox}`");
     $admin->close();
+    if ($ownKey) {
+        unset($_ENV['PLUGIN_ENCRYPTION_KEY']);
+        putenv('PLUGIN_ENCRYPTION_KEY');
+    }
 }
 
 echo "\n$passed passed, $failed failed\n";

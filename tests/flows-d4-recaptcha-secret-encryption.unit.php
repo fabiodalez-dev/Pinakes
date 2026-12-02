@@ -77,14 +77,15 @@ final class D4RecaptchaMail extends \App\Support\EmailService
     }
 }
 
-// The web bootstrap loads .env into $_ENV; a bare CLI process has none of it,
-// and both ConfigStore and the encryption key are read from there.
+// The web bootstrap loads .env into $_ENV; a bare CLI process has none of it.
 foreach (D4::$env as $key => $value) {
     if (!array_key_exists($key, $_ENV)) {
         $_ENV[$key] = $value;
     }
 }
 $_ENV['PINAKES_E2E_BYPASS_RATE_LIMIT'] = '';
+// An environment without any encryption key (CI) gets one for this run.
+$restoreEncryptionKey = D4::ensureEncryptionKey();
 
 $db = D4::db();
 $run = bin2hex(random_bytes(4));
@@ -164,7 +165,6 @@ $contactAccepted = static function (string $tag) use ($db, $prefix): array {
 
 try {
     D4::app($db);
-    SettingsEncryption::resetKeyCache();
     $admin = $mkUser('admin');
     $staff = $mkUser('staff');
     D4::setSetting($db, 'contacts', 'recaptcha_site_key', 'flows-d4-site-key');
@@ -278,30 +278,20 @@ try {
     D4::section('8. Without an encryption key the save is refused');
     // -----------------------------------------------------------------------
     D4::setSetting($db, 'contacts', 'recaptcha_secret_key', $secret);
-    $keys = ['PLUGIN_ENCRYPTION_KEY' => $_ENV['PLUGIN_ENCRYPTION_KEY'] ?? null, 'APP_KEY' => $_ENV['APP_KEY'] ?? null];
-    $envKeys = ['PLUGIN_ENCRYPTION_KEY' => getenv('PLUGIN_ENCRYPTION_KEY'), 'APP_KEY' => getenv('APP_KEY')];
+    $restoreKeyForSection = D4::withoutEncryptionKey();
     try {
-        unset($_ENV['PLUGIN_ENCRYPTION_KEY'], $_ENV['APP_KEY']);
-        putenv('PLUGIN_ENCRYPTION_KEY');
-        putenv('APP_KEY');
-        SettingsEncryption::resetKeyCache();
         $save(['recaptcha_secret_key' => 'another-secret']);
-        D4::check($rawSecret() === $secret, 'the stored value is left as it was', (string) $rawSecret());
+        D4::check($rawSecret() === $secret, 'the save is refused: the stored value is left as it was', (string) $rawSecret());
+        D4::check($rawSecret() !== 'another-secret' && !str_contains((string) $rawSecret(), 'another-secret'), 'the new secret is not stored in clear text');
         D4::check((string) ($_SESSION['error_message'] ?? '') !== '', 'and the administrator is told the key could not be saved');
+        D4::setSetting($db, 'contacts', 'recaptcha_secret_key', $encrypted);
+        $save(['recaptcha_secret_key' => 'another-secret']);
+        D4::check($rawSecret() === $encrypted, 'an encrypted value already stored is left intact too');
+        D4::setSetting($db, 'contacts', 'recaptcha_secret_key', $secret);
         $r = $contactAccepted('nokey');
         D4::check($r['sent'] === $secret && str_contains($r['location'], 'success=1'), 'a clear-text secret keeps verifying without an encryption key', $r['location']);
     } finally {
-        foreach ($keys as $name => $value) {
-            if ($value !== null) {
-                $_ENV[$name] = $value;
-            }
-        }
-        foreach ($envKeys as $name => $value) {
-            if ($value !== false) {
-                putenv($name . '=' . $value);
-            }
-        }
-        SettingsEncryption::resetKeyCache();
+        $restoreKeyForSection();
     }
 
     // -----------------------------------------------------------------------
@@ -349,6 +339,7 @@ try {
     D4::restoreSetting($db, 'contacts', 'recaptcha_secret_key', $secretRow);
     D4::restoreSetting($db, 'contacts', 'recaptcha_site_key', $siteRow);
     $restored = true;
+    $restoreEncryptionKey();
     D4::check(($rawSecret)() === ($secretRow[0] ?? null), 'the installation\'s own secret is back as it was found');
     $db->close();
 }

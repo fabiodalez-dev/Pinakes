@@ -22,7 +22,7 @@ declare(strict_types=1);
  *   B. deleteDirectory() removes a link without touching its target.
  *   C. An upload without a filename is a 400 "only ZIP files", not a 500.
  *
- * Needs MySQL for A (sandbox database fabiodal_wt3_d5zip, dropped at the end).
+ * Needs MySQL for A (sandbox database <DB_NAME>_d5zip, dropped at the end).
  * Run: php tests/flows-d5-plugin-zip-install.unit.php
  */
 
@@ -111,7 +111,7 @@ $connect = static function (?string $database) use ($env, $socket): mysqli {
     $db->set_charset('utf8mb4');
     return $db;
 };
-$sandbox = 'fabiodal_wt3_d5zip';
+$sandbox = (string) (getenv('E2E_DB_NAME') ?: ($env['DB_NAME'] ?? 'pinakes_test')) . '_d5zip';
 $admin = $connect(null);
 $admin->query("DROP DATABASE IF EXISTS `{$sandbox}`");
 $admin->query("CREATE DATABASE `{$sandbox}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");

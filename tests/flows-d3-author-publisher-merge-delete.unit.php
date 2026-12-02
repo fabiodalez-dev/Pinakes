@@ -39,6 +39,8 @@ $db = $t->db;
 $prefix = 'ZZ_D3MRG_' . $t->run;
 $like = $db->real_escape_string($prefix) . '%';
 $photoDir = $t->root . '/public/uploads/autori';
+// Not there on a clean checkout: created for the run, removed if still empty.
+$t->ensureDir($photoDir);
 /** @var list<string> $files */
 $files = [];
 $t->onCleanup(static function () use ($db, $like, &$files): void {

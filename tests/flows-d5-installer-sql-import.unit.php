@@ -24,7 +24,12 @@ declare(strict_types=1);
  *   D. PDO route, a failing schema statement stops the import instead of
  *      being swallowed.
  *
- * Needs MySQL and the mysql client. Sandbox databases fabiodal_wt3_d5imp_*,
+ * Both routes are compared with a reference that depends on neither: the same
+ * files run by the server through mysqli::multi_query().
+ *
+ * Needs MySQL or MariaDB, over a socket (DB_SOCKET in .env) or TCP. The client
+ * route is exercised when a `mysql` client that can reach the server is on the
+ * PATH, and skipped (loudly) otherwise. Sandbox databases <DB_NAME>_d5imp_*,
  * dropped at the end. Run: php tests/flows-d5-installer-sql-import.unit.php
  */
 
@@ -81,16 +86,42 @@ foreach (file($ROOT . '/.env') ?: [] as $line) {
         $env[$m[1]] = trim($m[2], "\"'");
     }
 }
+// Socket when .env has one, host and port otherwise (CI connects over TCP).
 $socket = (string) ($env['DB_SOCKET'] ?? '');
-if ($socket === '' || !file_exists($socket)) {
-    fwrite(STDERR, "FAIL: this test needs DB_SOCKET in .env pointing at a live MySQL socket\n");
-    exit(1);
+if ($socket !== '' && !file_exists($socket)) {
+    $socket = '';
 }
-$connect = static function (?string $database) use ($env, $socket): mysqli {
-    $db = new mysqli('localhost', $env['DB_USER'] ?? '', $env['DB_PASS'] ?? '', $database, 3306, $socket);
+$dbHost = (string) ($env['DB_HOST'] ?? '127.0.0.1');
+$dbPort = (int) ($env['DB_PORT'] ?? 3306);
+$connect = static function (?string $database) use ($env, $socket, $dbHost, $dbPort): mysqli {
+    $db = $socket !== ''
+        ? new mysqli('localhost', $env['DB_USER'] ?? '', $env['DB_PASS'] ?? '', $database, $dbPort, $socket)
+        : new mysqli($dbHost, $env['DB_USER'] ?? '', $env['DB_PASS'] ?? '', $database, $dbPort);
     $db->set_charset('utf8mb4');
     return $db;
 };
+$sandboxPrefix = (string) (getenv('E2E_DB_NAME') ?: ($env['DB_NAME'] ?? 'pinakes_test')) . '_d5imp_';
+
+// The installer shells out to a client called `mysql`. Whether one is on the
+// PATH and can reach this server depends on the machine (a MariaDB server image
+// ships `mariadb` only; an old client may not speak the server's auth plugin).
+// Probe it the way the installer will use it; without it section A is skipped
+// and the PDO route is still checked against the client-independent reference.
+$clientUsable = static function () use ($env, $socket, $dbHost, $dbPort): bool {
+    if (!function_exists('exec')) {
+        return false;
+    }
+    $target = $socket !== ''
+        ? '--socket=' . escapeshellarg($socket)
+        : '--host=' . escapeshellarg($dbHost) . ' --port=' . $dbPort . ' --protocol=TCP';
+    $cmd = 'MYSQL_PWD=' . escapeshellarg((string) ($env['DB_PASS'] ?? '')) . ' mysql ' . $target
+        . ' --user=' . escapeshellarg((string) ($env['DB_USER'] ?? '')) . ' -e ' . escapeshellarg('SELECT 1') . ' 2>&1';
+    $out = [];
+    $code = 1;
+    exec($cmd, $out, $code);
+    return $code === 0;
+};
+$haveClient = $clientUsable();
 
 // --only=A,C,D runs a subset (B imports the whole schema twice: minutes).
 $only = null;
@@ -120,8 +151,8 @@ $admin = $connect(null);
  * A site directory with its own copy of the installer and a .env that reaches
  * MySQL through the socket only: host and port point at nothing.
  */
-$mkSite = static function (string $suffix, bool $slim = false) use ($tmpRoot, $ROOT, $copyDir, $env, $socket, $quote, $admin, &$databases): array {
-    $database = 'fabiodal_wt3_d5imp_' . $suffix;
+$mkSite = static function (string $suffix, bool $slim = false) use ($tmpRoot, $ROOT, $copyDir, $env, $socket, $dbHost, $dbPort, $quote, $admin, $sandboxPrefix, &$databases): array {
+    $database = $sandboxPrefix . $suffix;
     $admin->query("DROP DATABASE IF EXISTS `{$database}`");
     $admin->query("CREATE DATABASE `{$database}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
     $databases[] = $database;
@@ -154,7 +185,9 @@ $mkSite = static function (string $suffix, bool $slim = false) use ($tmpRoot, $R
     }
     file_put_contents(
         $site . '/.env',
-        "DB_HOST=127.0.0.1\nDB_PORT=1\n"
+        // With a socket: host and port point at nothing, so only a client
+        // that is given the socket can connect. Without: plain TCP.
+        ($socket !== '' ? "DB_HOST=127.0.0.1\nDB_PORT=1\n" : 'DB_HOST=' . $quote($dbHost) . "\nDB_PORT={$dbPort}\n")
         . 'DB_USER=' . $quote((string) ($env['DB_USER'] ?? '')) . "\n"
         . 'DB_PASS=' . $quote((string) ($env['DB_PASS'] ?? '')) . "\n"
         . "DB_NAME={$database}\n"
@@ -195,37 +228,63 @@ $snapshot = static function (string $database) use ($connect): array {
 };
 
 try {
-    // -----------------------------------------------------------------------
-    echo "A. mysql client route with DB_SOCKET set (host/port unusable)\n";
-    // -----------------------------------------------------------------------
-    // The full schema when B will compare against it, the slim one otherwise.
     $full = $runs('B');
-    [$clientSite, $clientDb] = $mkSite('client', !$full);
-    $run = $import($clientSite, 'client');
-    $check($run['ok'] === true, 'schema and seed data import through the mysql client' . ($run['ok'] ? '' : ' — ' . substr((string) $run['error'], 0, 200)));
-    $client = $snapshot($clientDb);
+
+    // The reference both routes are compared with: the same two files fed to
+    // the server through mysqli::multi_query(), i.e. parsed by the server
+    // itself, with no client program and none of the installer's code.
+    $reference = null;
     if ($full) {
-        $check(count($client['tables']) > 50 && ($client['tables']['libri'] ?? null) === 0, 'the client route created the schema (' . count($client['tables']) . ' tables)');
-        $check(($client['tables']['generi'] ?? 0) > 0 && ($client['tables']['email_templates'] ?? 0) > 0, 'and seeded the data (generi, email_templates)');
+        [, $referenceDb] = $mkSite('ref');
+        $refConn = $connect($referenceDb);
+        foreach (['schema.sql', 'data_it_IT.sql'] as $file) {
+            $refConn->multi_query((string) file_get_contents($ROOT . '/installer/database/' . $file));
+            do {
+                $result = $refConn->store_result();
+                if ($result instanceof mysqli_result) {
+                    $result->free();
+                }
+            } while ($refConn->more_results() && $refConn->next_result());
+        }
+        $refConn->close();
+        $reference = $snapshot($referenceDb);
+        $check(count($reference['tables']) > 50 && ($reference['tables']['generi'] ?? 0) > 0, 'reference: the server itself imports schema and data (' . count($reference['tables']) . ' tables)');
+    }
+    $sameAsReference = static function (array $got, string $route) use (&$reference, $check): void {
+        $check(array_keys($got['tables']) === array_keys($reference['tables']), "{$route}: same tables as the reference (" . count($got['tables']) . ')');
+        $diff = array_diff_assoc($got['tables'], $reference['tables']) + array_diff_assoc($reference['tables'], $got['tables']);
+        $check($diff === [], "{$route}: same row count in every table" . ($diff === [] ? '' : ' — differs: ' . implode(', ', array_keys($diff))));
+        $check($got['columns'] === $reference['columns'], "{$route}: same columns, types and defaults (" . count($got['columns']) . ' columns)');
+    };
+
+    // -----------------------------------------------------------------------
+    echo "A. mysql client route" . ($socket !== '' ? " with DB_SOCKET set (host/port unusable)\n" : " over TCP\n");
+    // -----------------------------------------------------------------------
+    if ($haveClient) {
+        [$clientSite, $clientDb] = $mkSite('client', !$full);
+        $run = $import($clientSite, 'client');
+        $check($run['ok'] === true, 'schema and seed data import through the mysql client' . ($run['ok'] ? '' : ' — ' . substr((string) $run['error'], 0, 200)));
+        $client = $snapshot($clientDb);
+        if ($full) {
+            $sameAsReference($client, 'client route');
+        } else {
+            $check(($client['tables']['system_settings'] ?? 0) === 1, 'the client route created the table and seeded its row');
+        }
     } else {
-        $check(($client['tables']['system_settings'] ?? 0) === 1, 'the client route created the table and seeded its row');
+        echo "  SKIP client route — no `mysql` client on this machine that can reach the server\n";
     }
 
     // -----------------------------------------------------------------------
     echo "B. PDO route (exec() disabled) imports the same database\n";
     // -----------------------------------------------------------------------
-    if ($runs('B')) {
-    [$pdoSite, $pdoDb] = $mkSite('pdo');
-    $run = $import($pdoSite, 'pdo');
-    $check($run['exec'] === false, 'the subprocess really runs without exec()');
-    $check($run['ok'] === true, 'schema.sql and data_it_IT.sql import through PDO' . ($run['ok'] ? '' : ' — ' . (string) $run['error']));
-    $pdo = $snapshot($pdoDb);
-    $check(array_keys($pdo['tables']) === array_keys($client['tables']), 'same tables as the client route (' . count($pdo['tables']) . ')');
-    $diff = array_diff_assoc($pdo['tables'], $client['tables']) + array_diff_assoc($client['tables'], $pdo['tables']);
-    $check($diff === [], 'same row count in every table' . ($diff === [] ? '' : ' — differs: ' . implode(', ', array_keys($diff))));
-    $check($pdo['columns'] === $client['columns'], 'same columns, types and defaults (' . count($pdo['columns']) . ' columns)');
+    if ($full) {
+        [$pdoSite, $pdoDb] = $mkSite('pdo');
+        $run = $import($pdoSite, 'pdo');
+        $check($run['exec'] === false, 'the subprocess really runs without exec()');
+        $check($run['ok'] === true, 'schema.sql and data_it_IT.sql import through PDO' . ($run['ok'] ? '' : ' — ' . substr((string) $run['error'], 0, 300)));
+        $sameAsReference($snapshot($pdoDb), 'PDO route');
     } else {
-        echo "  SKIP (--only without B)\n";
+        echo "  (not run: --only without B)\n";
     }
 
     // -----------------------------------------------------------------------

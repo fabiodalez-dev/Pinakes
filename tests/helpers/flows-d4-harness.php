@@ -67,27 +67,127 @@ final class D4
 
     public static function db(): D4Db
     {
+        return self::connect(null);
+    }
+
+    /**
+     * A connection with the credentials of .env (overridable through the
+     * E2E_DB_* variables): the socket when one is configured and exists,
+     * host and port otherwise. $database null means the configured one.
+     */
+    public static function connect(?string $database): D4Db
+    {
         $env = self::$env;
         $socket = getenv('E2E_DB_SOCKET') ?: ($env['DB_SOCKET'] ?? '');
         $host = getenv('E2E_DB_HOST') ?: ($env['DB_HOST'] ?? '127.0.0.1');
         $user = getenv('E2E_DB_USER') ?: ($env['DB_USER'] ?? '');
         $pass = getenv('E2E_DB_PASS') ?: ($env['DB_PASS'] ?? ($env['DB_PASSWORD'] ?? ''));
-        $name = getenv('E2E_DB_NAME') ?: ($env['DB_NAME'] ?? '');
+        $configured = getenv('E2E_DB_NAME') ?: ($env['DB_NAME'] ?? '');
+        $name = $database ?? $configured;
         $port = (int) (getenv('E2E_DB_PORT') ?: ($env['DB_PORT'] ?? '3306'));
-        $db = $socket !== '' && file_exists($socket)
+        $useSocket = $socket !== '' && file_exists($socket);
+        $db = $useSocket
             ? new D4Db(null, $user, $pass, $name, 0, $socket)
             : new D4Db($host, $user, $pass, $name, $port);
         $db->set_charset('utf8mb4');
-        // Middlewares that open a connection of their own read these.
-        putenv('DB_HOST=' . ($socket !== '' && file_exists($socket) ? 'localhost' : $host));
-        putenv('DB_USER=' . $user);
-        putenv('DB_PASS=' . $pass);
-        putenv('DB_NAME=' . $name);
-        putenv('DB_PORT=' . $port);
-        if ($socket !== '' && file_exists($socket)) {
-            putenv('DB_SOCKET=' . $socket);
+        if ($database === null) {
+            // Code that opens a connection of its own (ConfigStore, some
+            // middlewares) reads these, from $_ENV first.
+            $settings = ['DB_HOST' => $useSocket ? 'localhost' : $host, 'DB_USER' => $user, 'DB_PASS' => $pass, 'DB_NAME' => $name, 'DB_PORT' => (string) $port];
+            if ($useSocket) {
+                $settings['DB_SOCKET'] = $socket;
+            }
+            foreach ($settings as $key => $value) {
+                putenv($key . '=' . $value);
+                $_ENV[$key] = $value;
+            }
         }
         return $db;
+    }
+
+    /**
+     * Make sure an encryption key exists for this process. A developer's .env
+     * has one; a bare environment (CI) has none, and SettingsEncryption then
+     * refuses to encrypt. Returns the closure that puts everything back.
+     */
+    public static function ensureEncryptionKey(): \Closure
+    {
+        $before = [];
+        foreach (['PLUGIN_ENCRYPTION_KEY', 'APP_KEY'] as $name) {
+            $before[$name] = [array_key_exists($name, $_ENV) ? $_ENV[$name] : null, getenv($name)];
+            if (!array_key_exists($name, $_ENV) && isset(self::$env[$name]) && self::$env[$name] !== '') {
+                $_ENV[$name] = self::$env[$name];
+            }
+        }
+        $has = static fn (string $name): bool => (string) ($_ENV[$name] ?? '') !== '' || (string) getenv($name) !== '';
+        if (!$has('PLUGIN_ENCRYPTION_KEY') && !$has('APP_KEY')) {
+            $_ENV['PLUGIN_ENCRYPTION_KEY'] = 'flows-d4-test-key-' . bin2hex(random_bytes(16));
+        }
+        \App\Support\SettingsEncryption::resetKeyCache();
+
+        return static function () use ($before): void {
+            foreach ($before as $name => [$envValue, $processValue]) {
+                if ($envValue === null) {
+                    unset($_ENV[$name]);
+                } else {
+                    $_ENV[$name] = $envValue;
+                }
+                putenv($processValue === false ? $name : $name . '=' . $processValue);
+            }
+            \App\Support\SettingsEncryption::resetKeyCache();
+        };
+    }
+
+    /** Remove every encryption key from this process; returns the restore closure. */
+    public static function withoutEncryptionKey(): \Closure
+    {
+        $before = [];
+        foreach (['PLUGIN_ENCRYPTION_KEY', 'APP_KEY'] as $name) {
+            $before[$name] = [array_key_exists($name, $_ENV) ? $_ENV[$name] : null, getenv($name)];
+            unset($_ENV[$name]);
+            putenv($name);
+        }
+        \App\Support\SettingsEncryption::resetKeyCache();
+
+        return static function () use ($before): void {
+            foreach ($before as $name => [$envValue, $processValue]) {
+                if ($envValue !== null) {
+                    $_ENV[$name] = $envValue;
+                }
+                if ($processValue !== false) {
+                    putenv($name . '=' . $processValue);
+                }
+            }
+            \App\Support\SettingsEncryption::resetKeyCache();
+        };
+    }
+
+    /**
+     * Where the web server that serves this checkout answers, or '' when the
+     * environment names none: E2E_BASE_URL, then APP_URL, then the .env.
+     */
+    public static function baseUrl(): string
+    {
+        foreach ([getenv('E2E_BASE_URL'), getenv('APP_URL'), self::$env['APP_URL'] ?? '', self::$env['APP_CANONICAL_URL'] ?? ''] as $candidate) {
+            if (is_string($candidate) && preg_match('#^https?://#i', $candidate) === 1) {
+                return rtrim($candidate, '/');
+            }
+        }
+        return '';
+    }
+
+    /** True when that web server answers at all (any HTTP status). */
+    public static function serverReachable(): bool
+    {
+        if (self::baseUrl() === '') {
+            return false;
+        }
+        $ch = curl_init(self::baseUrl() . '/health');
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_NOBODY => true, CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_TIMEOUT => 60]);
+        curl_exec($ch);
+        $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        curl_close($ch);
+        return $status > 0;
     }
 
     public static function check(bool $ok, string $label, string $detail = ''): void
@@ -192,8 +292,7 @@ final class D4
      */
     public static function http(string $path, array $headers = [], ?array $post = null, ?string $cookieJar = null): array
     {
-        $base = rtrim((string) (getenv('E2E_BASE_URL') ?: 'http://localhost:8193'), '/');
-        $ch = curl_init($base . $path);
+        $ch = curl_init(self::baseUrl() . $path);
         $responseHeaders = [];
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,

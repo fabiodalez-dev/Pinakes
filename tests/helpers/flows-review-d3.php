@@ -47,6 +47,8 @@ return (static function () use ($root): object {
         /** @var list<callable> */
         private array $cleanups = [];
         private bool $cleaned = false;
+        /** @var list<string> directories ensureDir() created, deepest first */
+        private array $createdDirs = [];
 
         public function __construct(public mysqli $db, public string $root)
         {
@@ -81,6 +83,31 @@ return (static function () use ($root): object {
             foreach (array_reverse($this->cleanups) as $fn) {
                 try { $fn(); } catch (Throwable $e) { fwrite(STDERR, 'cleanup: ' . $e->getMessage() . PHP_EOL); }
             }
+            // Last, once the files are gone: the folders this run had to create.
+            foreach ($this->createdDirs as $path) {
+                if (is_dir($path) && count((array) scandir($path)) === 2) {
+                    @rmdir($path);
+                }
+            }
+        }
+
+        /**
+         * Make sure a directory the test writes into exists (a clean checkout
+         * has no untracked folders such as public/uploads/autori). Every level
+         * this call had to create is removed again after the cleanups, deepest
+         * first, and only if it is empty by then.
+         */
+        public function ensureDir(string $dir): void
+        {
+            $created = [];
+            for ($path = $dir; !is_dir($path) && $path !== dirname($path); $path = dirname($path)) {
+                $created[] = $path;
+            }
+            if ($created === []) {
+                return;
+            }
+            mkdir($dir, 0755, true);
+            array_push($this->createdDirs, ...$created);
         }
 
         /** One scalar, null when the query has no row. */

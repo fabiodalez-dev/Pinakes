@@ -20,7 +20,7 @@ declare(strict_types=1);
  * are pointed at an EMPTY sandbox database (DB_NAME in their environment wins
  * over .env), so even a script that ignores the lock cannot touch real data.
  *
- * Needs MySQL (sandbox database fabiodal_wt3_d5cron, dropped at the end).
+ * Needs MySQL (sandbox database <DB_NAME>_d5cron, dropped at the end).
  * Run: php tests/flows-d5-cron-maintenance-lock.unit.php
  */
 
@@ -44,11 +44,15 @@ $connect = static function (?string $database) use ($env, $socket): mysqli {
     return $db;
 };
 
-$sandbox = 'fabiodal_wt3_d5cron';
+$sandbox = (string) (getenv('E2E_DB_NAME') ?: ($env['DB_NAME'] ?? 'pinakes_test')) . '_d5cron';
 $admin = $connect(null);
 $admin->query("DROP DATABASE IF EXISTS `{$sandbox}`");
 $admin->query("CREATE DATABASE `{$sandbox}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
 $holder = $connect($sandbox);
+// The cron scripts create storage/cache for their lock files: on a clean
+// checkout that directory is removed again at the end, if nothing else is in it.
+$cacheDir = $ROOT . '/storage/cache';
+$cacheDirExisted = is_dir($cacheDir);
 
 /** @return array{code: int, out: string} */
 $runCron = static function (string $script) use ($ROOT, $sandbox): array {
@@ -116,6 +120,12 @@ try {
     $holder->close();
     $admin->query("DROP DATABASE IF EXISTS `{$sandbox}`");
     $admin->close();
+    if (!$cacheDirExisted && is_dir($cacheDir)) {
+        foreach (['full-maintenance.lock', 'notifications.lock'] as $lockFile) {
+            @unlink($cacheDir . '/' . $lockFile);
+        }
+        @rmdir($cacheDir); // only succeeds when empty
+    }
 }
 
 echo "\n$passed passed, $failed failed\n";

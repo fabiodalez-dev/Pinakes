@@ -114,8 +114,8 @@ $check($r['url'] === 'https://library.example.org:8443', 'explicit non-default p
 $r = $detect(['HTTP_HOST' => '[::1]:8081', 'SERVER_PORT' => '8081']);
 $check($r['url'] === 'http://[::1]:8081', 'bracketed IPv6 literal with port (got ' . var_export($r['url'], true) . ')');
 
-$r = $detect(['HTTP_HOST' => '127.0.0.1:8193', 'SERVER_PORT' => '8193']);
-$check($r['url'] === 'http://127.0.0.1:8193', 'IPv4 with port (got ' . var_export($r['url'], true) . ')');
+$r = $detect(['HTTP_HOST' => '127.0.0.1:8080', 'SERVER_PORT' => '8080']);
+$check($r['url'] === 'http://127.0.0.1:8080', 'IPv4 with port (got ' . var_export($r['url'], true) . ')');
 
 // ---------------------------------------------------------------------------
 echo "B. A malformed X-Forwarded-Host is skipped, the Host header is used\n";

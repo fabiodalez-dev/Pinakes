@@ -20,7 +20,7 @@ declare(strict_types=1);
  *   C. The REAL installer/steps/step6.php stores email.type next to
  *      email.driver_mode (smtp -> smtp, phpmailer -> mail, mail -> mail).
  *
- * Needs MySQL (sandbox database fabiodal_wt3_d5mail, dropped at the end).
+ * Needs MySQL (sandbox database <DB_NAME>_d5mail, dropped at the end).
  * Section A needs Mailpit on 127.0.0.1:1025/8025 and is skipped (loudly)
  * without it. Run: php tests/flows-d5-email-driver-mode.unit.php
  */
@@ -57,7 +57,7 @@ $connect = static function (?string $database) use ($env): mysqli {
     return $db;
 };
 
-$sandbox = 'fabiodal_wt3_d5mail';
+$sandbox = (string) (getenv('E2E_DB_NAME') ?: ($env['DB_NAME'] ?? 'pinakes_test')) . '_d5mail';
 $admin = $connect(null);
 $admin->query("DROP DATABASE IF EXISTS `{$sandbox}`");
 $admin->query("CREATE DATABASE `{$sandbox}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");

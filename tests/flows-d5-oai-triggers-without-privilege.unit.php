@@ -22,7 +22,7 @@ declare(strict_types=1);
  *   C. onUninstall(): every trigger is attempted even when the first DROP is
  *      refused, and no exception escapes.
  *
- * Needs MySQL (sandbox database fabiodal_wt3_d5oai, dropped at the end).
+ * Needs MySQL (sandbox database <DB_NAME>_d5oai, dropped at the end).
  * Run: php tests/flows-d5-oai-triggers-without-privilege.unit.php
  */
 
@@ -67,7 +67,7 @@ $check = static function (bool $cond, string $label) use (&$failed, &$passed): v
 
 $env = Dotenv\Dotenv::parse((string) file_get_contents($ROOT . '/.env'));
 $socket = (string) ($env['DB_SOCKET'] ?? '');
-$sandbox = 'fabiodal_wt3_d5oai';
+$sandbox = (string) (getenv('E2E_DB_NAME') ?: ($env['DB_NAME'] ?? 'pinakes_test')) . '_d5oai';
 /** @template T of mysqli @param class-string<T> $class @return T */
 $connect = static function (string $class, ?string $database) use ($env, $socket): mysqli {
     $db = new $class($env['DB_HOST'] ?? 'localhost', $env['DB_USER'] ?? '', $env['DB_PASS'] ?? '', $database,

@@ -12,9 +12,12 @@ declare(strict_types=1);
  *      had already left, so (as soon as PHP's output buffer filled) the page
  *      went out without them.
  *        A1 in process: the response body holds the page and nothing is echoed.
- *        A2 over HTTP (the Apache vhost of this checkout, a real login): the
- *           page arrives with the CSP and the security headers, and every
- *           inline <script> carries the nonce the CSP allows — none is blocked.
+ *        A2 in process, as public/index.php wraps a request: every <script>
+ *           of the page is in the response and carries the nonce of the
+ *           policy built for it — none is blocked.
+ *        A3 over HTTP, where a web server serves this checkout (E2E_BASE_URL,
+ *           APP_URL or the .env; skipped otherwise), with a real login: the
+ *           page arrives with the CSP and the security headers.
  *   B. The dashboard read $_SESSION['user']['nome']; the session only ever
  *      holds 'name', so every reader was greeted as "Utente".
  *   C. The dashboard and the loans page set their <title> to a fixed Italian
@@ -107,41 +110,70 @@ try {
     $_SESSION = [];
 
     // -----------------------------------------------------------------------
-    D4::section('A2. Over HTTP the wishlist arrives with the security headers');
+    D4::section('A2. The wishlist is covered by the policy the application sends');
     // -----------------------------------------------------------------------
-    $login = RouteTranslator::route('login');
-    $form = D4::http($login, [], null, $jar);
-    preg_match('#name="csrf_token" value="([^"]+)"#', $form['body'], $m);
-    D4::check($form['status'] === 200 && isset($m[1]), 'the login form is served', 'status ' . $form['status']);
-    $auth = D4::http($login, [], ['csrf_token' => $m[1] ?? '', 'email' => $email, 'password' => $password], $jar);
-    D4::check(in_array($auth['status'], [302, 303], true) && !str_contains($auth['headers']['location'] ?? '', 'error'), 'the test reader signs in', 'status ' . $auth['status'] . ' → ' . ($auth['headers']['location'] ?? ''));
-
-    $control = D4::http($dashboard, [], null, $jar);
-    $page = D4::http($wishlist, [], null, $jar);
-    D4::check($page['status'] === 200 && str_contains($page['body'], '</html>'), "GET {$wishlist} answers 200 with the page", 'status ' . $page['status']);
-    $csp = $page['headers']['content-security-policy'] ?? '';
-    D4::check($csp !== '', 'the wishlist response carries a Content-Security-Policy', 'no CSP header');
-    foreach (['x-frame-options', 'x-content-type-options', 'referrer-policy'] as $header) {
-        if (isset($control['headers'][$header])) {
-            D4::check(isset($page['headers'][$header]), "the wishlist response carries {$header}, as the dashboard does");
+    // Exactly what the global middleware of public/index.php does around a
+    // request: open the nonce, handle, build the policy for that nonce. The
+    // policy only protects a page that is IN the response it is attached to.
+    $scriptsOutsidePolicy = static function (string $body, string $nonce): array {
+        preg_match_all('#<script\b([^>]*)>#i', $body, $scripts);
+        $blocked = [];
+        foreach ($scripts[1] as $attributes) {
+            // Data blocks (JSON-LD, templates) are not executed and need no nonce.
+            if (preg_match('#type="(application/ld\+json|application/json|text/template)"#i', $attributes)) {
+                continue;
+            }
+            if ($nonce === '' || !str_contains($attributes, 'nonce="' . $nonce . '"')) {
+                $blocked[] = trim($attributes);
+            }
         }
-    }
+        return [count($scripts[1]), $blocked];
+    };
+    $signIn();
+    $requestNonce = \App\Support\ContentSecurityPolicy::beginRequest();
+    ob_start();
+    $page = D4::get($db, $wishlist);
+    $leaked = (string) ob_get_clean();
+    $csp = \App\Support\ContentSecurityPolicy::header($requestNonce, false);
     preg_match("#'nonce-([^']+)'#", $csp, $n);
     $nonce = $n[1] ?? '';
-    D4::check($nonce !== '', 'the policy names a nonce');
-    preg_match_all('#<script\b([^>]*)>#i', $page['body'], $scripts);
-    $blocked = [];
-    foreach ($scripts[1] as $attributes) {
-        // Data blocks (JSON-LD, templates) are not executed and need no nonce.
-        if (preg_match('#type="(application/ld\+json|application/json|text/template)"#i', $attributes)) {
-            continue;
+    D4::check($nonce !== '' && $nonce === $requestNonce, 'the policy names the nonce of this request');
+    [$total, $blocked] = $scriptsOutsidePolicy($page['body'], $nonce);
+    D4::check($leaked === '' && $total > 0, 'the scripts of the page are in the response the policy is attached to', strlen($leaked) . ' bytes echoed, ' . $total . ' scripts in the body');
+    D4::check($total > 0 && $blocked === [], 'every <script> carries that nonce: none is blocked', count($blocked) . ' without nonce: ' . substr(implode(' | ', $blocked), 0, 200));
+    D4::check($page['body'] !== '' && preg_match('#\son(click|change|submit|load|error)\s*=#i', $page['body']) === 0, 'the page has no inline event handler for the policy to block');
+    $_SESSION = [];
+
+    // -----------------------------------------------------------------------
+    D4::section('A3. Over HTTP the wishlist arrives with the security headers');
+    // -----------------------------------------------------------------------
+    // The headers themselves are put on by public/index.php: only a real web
+    // server shows them. Skipped where none serves this checkout.
+    if (!D4::serverReachable()) {
+        echo '  SKIP A3 over HTTP — ' . (D4::baseUrl() !== '' ? D4::baseUrl() : 'no base URL configured') . " unreachable\n";
+    } else {
+        $login = RouteTranslator::route('login');
+        $form = D4::http($login, [], null, $jar);
+        preg_match('#name="csrf_token" value="([^"]+)"#', $form['body'], $m);
+        D4::check($form['status'] === 200 && isset($m[1]), 'the login form is served', 'status ' . $form['status']);
+        $auth = D4::http($login, [], ['csrf_token' => $m[1] ?? '', 'email' => $email, 'password' => $password], $jar);
+        D4::check(in_array($auth['status'], [302, 303], true) && !str_contains($auth['headers']['location'] ?? '', 'error'), 'the test reader signs in', 'status ' . $auth['status'] . ' → ' . ($auth['headers']['location'] ?? ''));
+
+        $control = D4::http($dashboard, [], null, $jar);
+        $page = D4::http($wishlist, [], null, $jar);
+        D4::check($page['status'] === 200 && str_contains($page['body'], '</html>'), "GET {$wishlist} answers 200 with the page", 'status ' . $page['status']);
+        $csp = $page['headers']['content-security-policy'] ?? '';
+        D4::check($csp !== '', 'the wishlist response carries a Content-Security-Policy', 'no CSP header');
+        foreach (['x-frame-options', 'x-content-type-options', 'referrer-policy'] as $header) {
+            if (isset($control['headers'][$header])) {
+                D4::check(isset($page['headers'][$header]), "the wishlist response carries {$header}, as the dashboard does");
+            }
         }
-        if ($nonce === '' || !str_contains($attributes, 'nonce="' . $nonce . '"')) {
-            $blocked[] = trim($attributes);
-        }
+        preg_match("#'nonce-([^']+)'#", $csp, $n);
+        [$total, $blocked] = $scriptsOutsidePolicy($page['body'], $n[1] ?? '');
+        D4::check($total > 0 && $blocked === [], 'every <script> of the page carries the nonce: none is blocked', count($blocked) . ' without nonce: ' . substr(implode(' | ', $blocked), 0, 200));
+        D4::check(preg_match('#\son(click|change|submit|load|error)\s*=#i', $page['body']) === 0, 'the page has no inline event handler for the policy to block');
     }
-    D4::check(count($scripts[1]) > 0 && $blocked === [], 'every <script> of the page carries the nonce: none is blocked', count($blocked) . ' without nonce: ' . substr(implode(' | ', $blocked), 0, 200));
-    D4::check(preg_match('#\son(click|change|submit|load|error)\s*=#i', $page['body']) === 0, 'the page has no inline event handler for the policy to block');
 } finally {
     $_SESSION = [];
     I18n::setLocale($installLocale);
