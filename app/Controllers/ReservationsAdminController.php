@@ -357,7 +357,13 @@ class ReservationsAdminController
             // occupies. Reject a change that would push the period over capacity,
             // excluding this reservation itself (and the user) from the count.
             if ($stato === 'attiva') {
-                $capacity = new \App\Services\CapacityService($db, lockingReads: true);
+                // Other readers' state (account, card, debt, limits) is read without
+                // locks (lockPatronRows: false), as reserve() reads it: this
+                // transaction holds its own reader's row, and locking the rows of the
+                // readers queued on the title made two such requests wait on each
+                // other's reader until one failed (tests/flows-review-recalc-patron-lock).
+                // The title's reservations and loans are still locked and current.
+                $capacity = new \App\Services\CapacityService($db, lockingReads: true, lockPatronRows: false);
                 // Riattivazione (non-attiva -> attiva): stesso gate di store() —
                 // senza righe in `copie` la promozione non può mai convertire la
                 // coda (seleziona solo copie fisiche), quindi la prenotazione
@@ -706,7 +712,13 @@ class ReservationsAdminController
             // capacity unit for its promised period, so reject it when the book is
             // already at capacity for that window (counting other commitments).
             // A place in the queue does not promise that an overdue copy is back.
-            $capacity = new \App\Services\CapacityService($db, lockingReads: true);
+            // Other readers' state (account, card, debt, limits) is read without
+            // locks (lockPatronRows: false), as reserve() reads it: this
+            // transaction holds its own reader's row, and locking the rows of the
+            // readers queued on the title made two such requests wait on each
+            // other's reader until one failed (tests/flows-review-recalc-patron-lock).
+            // The title's reservations and loans are still locked and current.
+            $capacity = new \App\Services\CapacityService($db, lockingReads: true, lockPatronRows: false);
             // Senza righe in `copie` la promozione non può mai convertire la
             // coda (seleziona solo copie fisiche): rifiuta a monte.
             if (!$capacity->hasPhysicalCopies($libroId)) {

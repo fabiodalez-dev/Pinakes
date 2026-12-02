@@ -9473,5 +9473,6 @@
   "Uno o più campi superano la lunghezza massima consentita.": "One or more fields exceed the maximum length allowed.",
   "Utente importato, ma l'invito potrebbe essere già stato inviato: se non è arrivato, l'utente può impostare la password da «Password dimenticata» nella pagina di accesso.": "User imported, but the invitation may already have been sent: if it did not arrive, the user can set the password from “Forgot password” on the sign-in page.",
   "Questi cookie ci aiutano a capire come i visitatori interagiscono con il sito web.": "These cookies help us understand how visitors interact with the website.",
-  "Questi cookie vengono utilizzati per fornire annunci personalizzati.": "These cookies are used to deliver personalised advertising."
+  "Questi cookie vengono utilizzati per fornire annunci personalizzati.": "These cookies are used to deliver personalised advertising.",
+  "Impostazioni non salvate, nessuna modifica è stata applicata. Verifica che PLUGIN_ENCRYPTION_KEY o APP_KEY sia impostata nel file .env.": "Settings not saved, no changes were applied. Check that PLUGIN_ENCRYPTION_KEY or APP_KEY is set in the .env file."
 }

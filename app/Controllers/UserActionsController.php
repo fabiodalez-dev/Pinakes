@@ -644,7 +644,13 @@ class UserActionsController
             $activityBefore = \App\Support\ActivityLog::loadReservationSnapshot($db, $rid);
 
             // Canonical peak-capacity check, excluding the row being moved.
-            $capacity = new \App\Services\CapacityService($db, lockingReads: true);
+            // Other readers' state (account, card, debt, limits) is read without
+            // locks (lockPatronRows: false), as reserve() reads it: this
+            // transaction holds its own reader's row, and locking the rows of the
+            // readers queued on the title made two such requests wait on each
+            // other's reader until one failed (tests/flows-review-recalc-patron-lock).
+            // The title's reservations and loans are still locked and current.
+            $capacity = new \App\Services\CapacityService($db, lockingReads: true, lockPatronRows: false);
             if (!$capacity->hasFreeCapacity($libroId, $startDate, $endDate, excludeReservationId: $rid, excludeUserId: $uid, forQueue: true)) {
                 // Say how long a loan from the new date could be (LoanWindow),
                 // as every other capacity refusal does. excludeUserId leaves

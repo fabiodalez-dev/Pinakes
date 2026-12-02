@@ -1280,11 +1280,12 @@ unset($workspaceHeader);
                 body: formData
             });
 
-            if (!response.ok) {
+            // A refused save answers 500 with the reason in `message`: show it
+            // rather than a bare "HTTP 500".
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok && !result.message) {
                 throw new Error(`HTTP ${response.status}`);
             }
-
-            const result = await response.json();
 
             if (result.success) {
                 await Swal.fire({
@@ -1682,11 +1683,12 @@ unset($workspaceHeader);
                 body: formData
             });
 
-            if (!response.ok) {
+            // A refused save answers 500 with the reason in `message`: let the
+            // else branch below show it instead of the generic catch text.
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok && !data.message) {
                 throw new Error(`HTTP ${response.status}`);
             }
-
-            const data = await response.json();
 
             if (data.success) {
                 await Swal.fire({

@@ -28,12 +28,10 @@ declare(strict_types=1);
  * (the harness sets innodb_lock_wait_timeout to its minimum); what differs
  * is whether that failure takes the request's own write down with it.
  *
- * NOT covered here, and still open: DataIntegrity::recalculateBookAvailability()
- * runs inside these transactions and, through CapacityService's locking
- * reads, also locks the rows of the readers whose reservations cover today.
- * A second session holding such a row BEFORE the request starts still makes
- * the request fail in the recount, on every write path that recounts a
- * title under a patron lock; that was so before the promotion was added.
+ * NOT covered here: DataIntegrity::recalculateBookAvailability() and the
+ * capacity gates of these paths, which run inside the same transactions and
+ * used to lock the rows of the other readers queued on the title too; see
+ * tests/flows-review-recalc-patron-lock.unit.php.
  *
  *   1 reader reserves                 UserActionsController::reserve()
  *   2 reader moves a reservation      UserActionsController::changeReservationDate()

@@ -2154,6 +2154,39 @@ class PluginManager
     }
 
     /**
+     * Write several settings of one plugin as a single unit: either every
+     * value is stored or none is.
+     *
+     * setSetting() reports a refused write (no encryption key, a database
+     * error) by returning false; a form that saves several keys one by one
+     * would otherwise leave the plugin half-updated when a later key fails.
+     *
+     * @param array<string, mixed> $values setting_key => value
+     * @return bool false when any write failed (nothing was kept)
+     */
+    public function setSettingsAtomic(int $pluginId, array $values, bool $autoload = true): bool
+    {
+        try {
+            DbAtomic::run($this->db, function () use ($pluginId, $values, $autoload): void {
+                foreach ($values as $key => $value) {
+                    if (!$this->setSetting($pluginId, (string) $key, $value, $autoload)) {
+                        // setSetting() already logged the cause; throwing makes
+                        // DbAtomic roll back the keys written before this one.
+                        throw new \RuntimeException('Plugin setting not saved: ' . $key);
+                    }
+                }
+            }, 'PluginManager::setSettingsAtomic');
+        } catch (\Throwable $e) {
+            SecureLogger::error('[PluginManager] setSettingsAtomic rolled back', [
+                'plugin_id' => $pluginId,
+                'error' => $e->getMessage(),
+            ]);
+            return false;
+        }
+        return true;
+    }
+
+    /**
      * Encrypt sensitive plugin setting values before persisting them
      */
     private function encryptPluginSettingValue(string $value): string
