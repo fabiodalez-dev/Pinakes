@@ -7,7 +7,10 @@ $stats = $stats ?? ['libri' => 0, 'prestiti_in_corso' => 0, 'preferiti' => 0, 's
 $ultimiArrivi = $ultimiArrivi ?? [];
 $prestitiAttivi = $prestitiAttivi ?? [];
 
-$userName = HtmlHelper::e($_SESSION['user']['nome'] ?? __('Utente'));
+// The session holds the reader's full name under 'name' (AuthController,
+// RememberMeMiddleware); 'nome' was never set, so everyone was "Utente".
+$sessionUserName = trim((string) ($_SESSION['user']['name'] ?? $_SESSION['user']['nome'] ?? ''));
+$userName = HtmlHelper::e($sessionUserName !== '' ? $sessionUserName : __('Utente'));
 $catalogRoute = route_path('catalog');
 $wishlistRoute = route_path('wishlist');
 $reservationsRoute = route_path('reservations');

@@ -8,6 +8,9 @@ use Psr\Http\Message\ServerRequestInterface as Request;
 
 class CoverController
 {
+    /** Largest cover accepted, enforced while the body is still arriving. */
+    private const MAX_COVER_BYTES = 5 * 1024 * 1024;
+
     /**
      * Get the uploads directory path for covers
      * Consistent with LibriController::getCoversUploadPath()
@@ -344,32 +347,8 @@ class CoverController
                 throw new \RuntimeException('Host non risolvibile a un IP pubblico');
             }
 
-            $ch = curl_init($currentUrl);
-            curl_setopt_array($ch, [
-                CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_HEADER => true,
-                CURLOPT_FOLLOWLOCATION => false,
-                // assertUrlAllowed() guarantees https on port 443 for this hop.
-                CURLOPT_RESOLVE => ["$pinHost:443:$pinIp"],
-                CURLOPT_TIMEOUT => 20,
-                CURLOPT_CONNECTTIMEOUT => 10,
-                CURLOPT_SSL_VERIFYPEER => true,
-                CURLOPT_SSL_VERIFYHOST => 2,
-                CURLOPT_USERAGENT => 'BibliotecaCoverBot/1.0',
-            ]);
-
-            $rawResponse = curl_exec($ch);
-            if ($rawResponse === false) {
-                $err = curl_error($ch) ?: 'Errore sconosciuto';
-                /* curl_close(): no-op since PHP 8.0, deprecated 8.5 */
-                throw new \RuntimeException('Errore download immagine: ' . $err);
-            }
-
-            $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-            $headerSize = (int) curl_getinfo($ch, CURLINFO_HEADER_SIZE);
-            $headers = substr($rawResponse, 0, $headerSize);
-            $body = substr($rawResponse, $headerSize);
-            /* curl_close(): no-op since PHP 8.0, deprecated 8.5 */
+            // assertUrlAllowed() guarantees https on port 443 for this hop.
+            [$status, $headers, $body] = $this->fetchHop($currentUrl, ["$pinHost:443:$pinIp"], self::MAX_COVER_BYTES);
 
             if ($status >= 300 && $status < 400) {
                 if ($redirects === 3) {
@@ -391,6 +370,54 @@ class CoverController
         }
 
         throw new \RuntimeException('Troppe redirezioni durante il download');
+    }
+
+    /**
+     * One HTTP exchange, no redirect following.
+     *
+     * @param list<string> $resolve CURLOPT_RESOLVE pins ("host:port:ip") for this hop
+     * @return array{0:int,1:string,2:string} status, raw response headers, body
+     */
+    private function fetchHop(string $url, array $resolve, int $maxBytes): array
+    {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HEADER => true,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_RESOLVE => $resolve,
+            CURLOPT_TIMEOUT => 20,
+            CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_USERAGENT => 'BibliotecaCoverBot/1.0',
+            // The limit holds while the body is arriving, not only once it is
+            // all in memory: MAXFILESIZE refuses an announced Content-Length
+            // above it, the progress callback stops a body that grows past it
+            // without announcing its size (chunked, or a lying header).
+            CURLOPT_MAXFILESIZE => $maxBytes,
+            CURLOPT_NOPROGRESS => false,
+            CURLOPT_PROGRESSFUNCTION => static function ($handle, $dlTotal, $dlNow, $ulTotal, $ulNow) use ($maxBytes): int {
+                unset($handle, $ulTotal, $ulNow);
+                return ($dlNow > $maxBytes || $dlTotal > $maxBytes) ? 1 : 0;
+            },
+        ]);
+
+        $rawResponse = curl_exec($ch);
+        if (!is_string($rawResponse)) {
+            if (in_array(curl_errno($ch), [CURLE_FILESIZE_EXCEEDED, CURLE_ABORTED_BY_CALLBACK], true)) {
+                throw new \RuntimeException(__('File troppo grande. Dimensione massima 5MB.'));
+            }
+            $err = curl_error($ch) ?: 'Errore sconosciuto';
+            /* curl_close(): no-op since PHP 8.0, deprecated 8.5 */
+            throw new \RuntimeException('Errore download immagine: ' . $err);
+        }
+
+        $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $headerSize = (int) curl_getinfo($ch, CURLINFO_HEADER_SIZE);
+        /* curl_close(): no-op since PHP 8.0, deprecated 8.5 */
+
+        return [$status, substr($rawResponse, 0, $headerSize), substr($rawResponse, $headerSize)];
     }
 
     private function extractRedirectLocation(string $headers): ?string

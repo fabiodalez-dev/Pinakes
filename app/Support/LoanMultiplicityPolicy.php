@@ -33,14 +33,23 @@ final class LoanMultiplicityPolicy
 
     private SettingsRepository $settings;
 
+    private ?bool $enabled = null;
+
     public function __construct(private mysqli $db, ?SettingsRepository $settings = null)
     {
         $this->settings = $settings ?? new SettingsRepository($db);
     }
 
+    /**
+     * Read once per instance. The setting is a plain read: a writer that asks
+     * before begin_transaction() and reuses the instance inside it keeps that
+     * read from creating the transaction's snapshot ahead of the patron's row
+     * lock (the per-patron limits counted under that lock would otherwise not
+     * see what a competitor committed while this writer waited for it).
+     */
     public function isEnabled(): bool
     {
-        return $this->settings->allowsMultipleLoansSameBook();
+        return $this->enabled ??= $this->settings->allowsMultipleLoansSameBook();
     }
 
     /**

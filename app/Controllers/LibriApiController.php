@@ -405,12 +405,9 @@ class LibriApiController
                          WHERE la.libro_id = l.id AND la.ruolo IN ('principale','co-autore')
                        ) AS autori
                 FROM libri l
-                INNER JOIN libri_autori la ON l.id = la.libro_id
-                INNER JOIN autori a ON la.autore_id = a.id
                 WHERE (l.editore_id = ?{$exists})
                       AND l.deleted_at IS NULL
                       AND " . $this->readerBrowsePredicate($db) . "
-                GROUP BY l.id, l.titolo, l.isbn10, l.isbn13, l.data_acquisizione, l.stato
                 ORDER BY l.titolo ASC";
         $stmt = $db->prepare($sql);
         if ($hasJunction) {
@@ -456,7 +453,8 @@ class LibriApiController
     public function byGenre(Request $request, Response $response, mysqli $db): Response
     {
         $genreId = (int) ($request->getQueryParams()['genre_id'] ?? 0);
-        $limit = min(20, (int) ($request->getQueryParams()['limit'] ?? 15));
+        // At least one: a negative LIMIT is a SQL error, not an empty page.
+        $limit = max(1, min(20, (int) ($request->getQueryParams()['limit'] ?? 15)));
 
         if ($genreId <= 0) {
             $response->getBody()->write(json_encode([
@@ -594,7 +592,7 @@ class LibriApiController
                 // Soft-delete: set deleted_at and nullify unique-indexed columns
                 // to avoid unique constraint violations on future inserts.
                 // Related records are kept for history/integrity (same as single delete).
-                $stmt = $db->prepare('UPDATE libri SET deleted_at = NOW(), isbn10 = NULL, isbn13 = NULL, ean = NULL, scaffale_id = NULL, mensola_id = NULL, posizione_progressiva = NULL, collocazione = NULL WHERE id IN (' . implode(',', $liveIds) . ') AND deleted_at IS NULL');
+                $stmt = $db->prepare('UPDATE libri SET deleted_at = NOW(), isbn10 = NULL, isbn13 = NULL, ean = NULL, scaffale_id = NULL, mensola_id = NULL, posizione_id = NULL, posizione_progressiva = NULL, collocazione = NULL WHERE id IN (' . implode(',', $liveIds) . ') AND deleted_at IS NULL');
                 $stmt->execute();
                 $affected = $stmt->affected_rows;
                 $stmt->close();

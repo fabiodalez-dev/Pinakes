@@ -849,7 +849,10 @@ class SettingsController
             'google_maps_embed' => $repository->get('contacts', 'google_maps_embed', $config['google_maps_embed'] ?? ''),
             'privacy_text' => $repository->get('contacts', 'privacy_text', $config['privacy_text'] ?? 'Accetto il trattamento dei dati personali secondo la privacy policy'),
             'recaptcha_site_key' => $repository->get('contacts', 'recaptcha_site_key', $config['recaptcha_site_key'] ?? ''),
-            'recaptcha_secret_key' => $repository->get('contacts', 'recaptcha_secret_key', $config['recaptcha_secret_key'] ?? ''),
+            // The secret itself never travels to the view, encrypted or not:
+            // the page only needs to know whether one is stored.
+            'recaptcha_secret_key' => '',
+            'recaptcha_secret_set' => trim((string) $repository->get('contacts', 'recaptcha_secret_key', '')) !== '',
             'notification_email' => $repository->get('contacts', 'notification_email', $config['notification_email'] ?? ''),
         ];
     }
@@ -871,9 +874,30 @@ class SettingsController
             'google_maps_embed' => trim((string) ($data['google_maps_embed'] ?? '')),
             'privacy_text' => trim(strip_tags((string) ($data['privacy_text'] ?? ''))),
             'recaptcha_site_key' => trim(strip_tags((string) ($data['recaptcha_site_key'] ?? ''))),
-            'recaptcha_secret_key' => trim(strip_tags((string) ($data['recaptcha_secret_key'] ?? ''))),
             'notification_email' => trim(strip_tags((string) ($data['notification_email'] ?? ''))),
         ];
+
+        // The reCAPTCHA secret is write-only, like the SMTP password: the page
+        // never prints it, so an empty field means "leave it as it is" and
+        // removing it takes the explicit checkbox. A new value is stored
+        // encrypted (ENC:v2:, bound to contacts/recaptcha_secret_key).
+        // Admin only (see F11 below): a staff save never changes the secret.
+        if (($_SESSION['user']['tipo_utente'] ?? '') === 'admin') {
+            $newRecaptchaSecret = trim(strip_tags((string) ($data['recaptcha_secret_key'] ?? '')));
+            if (!empty($data['recaptcha_secret_key_clear'])) {
+                $settings['recaptcha_secret_key'] = '';
+            } elseif ($newRecaptchaSecret !== '') {
+                try {
+                    $settings['recaptcha_secret_key'] = SettingsEncryption::encrypt($newRecaptchaSecret, 'contacts', 'recaptcha_secret_key');
+                } catch (\Throwable $e) {
+                    // No encryption key: refuse, as the SMTP password save does,
+                    // rather than fall back to storing the secret in clear text.
+                    SecureLogger::error('SettingsController::updateContactSettings encryption failed: ' . $e->getMessage());
+                    $_SESSION['error_message'] = __('Impossibile salvare la chiave segreta reCAPTCHA.');
+                    return $this->redirect($response, '/admin/settings?tab=contacts');
+                }
+            }
+        }
 
         // F11 follow-up: the reCAPTCHA secret is admin-only. Its input is
         // rendered disabled for staff (so it isn't submitted), which means a

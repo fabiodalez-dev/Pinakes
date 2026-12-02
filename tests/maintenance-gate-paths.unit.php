@@ -1,0 +1,60 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Maintenance gate — only the update UI, the login and static files get through.
+ *
+ * public/index.php matched its allow-list by prefix, so anything beginning with
+ * /login reached the application during an update: `/login/x/42` is answered by
+ * the catalogue's `/{authorSlug}/{bookSlug}/{id}` route, against a database the
+ * update may have left half-migrated.
+ *
+ *   A. Catalogue-shaped and look-alike paths are held at the maintenance page.
+ *   B. The update UI, login/logout (localised too) and assets stay reachable.
+ *   C. public/index.php asks this gate, not an inline prefix loop.
+ *
+ * No database needed. Run: php tests/maintenance-gate-paths.unit.php
+ */
+
+require __DIR__ . '/../vendor/autoload.php';
+
+use App\Support\MaintenanceGate;
+
+$passed = 0;
+$failed = 0;
+$check = static function (bool $condition, string $label) use (&$passed, &$failed): void {
+    if ($condition) { $passed++; echo "  OK   {$label}\n"; return; }
+    $failed++;
+    echo "  FAIL {$label}\n";
+};
+$auth = ['/accedi', '/esci'];
+
+echo "A. Held at the maintenance page\n";
+foreach ([
+    '/', '/catalogo', '/login/x/42', '/logout/x/42', '/accedi/x/42', '/esci/some-book/42',
+    '/assets/x/42', '/login/anything', '/loginx', '/logout-everything', '/favicon.ico/x/42',
+    '/admin/updatesx', '/admin/books', '/api/books/1/availability', '/login/x/42?next=/admin',
+] as $uri) {
+    $check(!MaintenanceGate::allows($uri, $auth), "{$uri} is held");
+}
+
+echo "B. Still reachable\n";
+foreach ([
+    '/admin/updates', '/admin/updates/status', '/admin/updates/maintenance/clear',
+    '/admin/updates/backup/restore-upload', '/admin/updates?tab=backups',
+    '/assets/main.css', '/assets/tinymce/tinymce.min.js', '/assets/main.css?v=0.9.7',
+    '/favicon.ico', '/login', '/logout', '/login?error=private_mode', '/login/',
+    '/accedi', '/esci', '/accedi?return=%2Fadmin%2Fupdates',
+] as $uri) {
+    $check(MaintenanceGate::allows($uri, $auth), "{$uri} passes");
+}
+$check(MaintenanceGate::allows('/login', []), '/login passes with no localised routes');
+$check(!MaintenanceGate::allows('/accedi', []), 'a route that is not this install\'s login is held');
+
+echo "C. public/index.php uses the gate\n";
+$index = (string) file_get_contents(__DIR__ . '/../public/index.php');
+$check(str_contains($index, 'MaintenanceGate::allows('), 'index.php calls MaintenanceGate::allows()');
+$check(!str_contains($index, 'strpos($requestUri, $path) === 0'), 'the inline prefix match is gone');
+
+echo "\n{$passed} passed, {$failed} failed\n";
+exit($failed === 0 ? 0 : 1);

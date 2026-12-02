@@ -325,10 +325,31 @@ class ReservationsAdminController
                 $userLockStmt->bind_param('i', $utenteId);
                 $userLockStmt->execute();
                 $userLockStmt->close();
-                $eligibilityError = \App\Support\LoanEligibility::checkUser($db, $utenteId);
+                // Locking read: the audit snapshot above already created this
+                // transaction's read view.
+                $eligibilityError = \App\Support\LoanEligibility::checkUser($db, $utenteId, true);
                 if ($eligibilityError !== null) {
                     $db->rollback();
                     return $response->withHeader('Location', url('/admin/reservations/edit/' . $id) . '?error=' . rawurlencode($eligibilityError))->withStatus(302);
+                }
+
+                // Reactivation (cancelled/completed -> active) puts a new
+                // reservation in the queue: the circulation rules of the
+                // patron type apply as in store(), under the same user lock.
+                // Consultation-only material is never queued; the reservation
+                // limits can be overridden by the staff with the same explicit
+                // flag. An edit of a reservation that is already active adds
+                // nothing to the reader's count and is not re-judged.
+                if ($oldStato !== 'attiva') {
+                    $circulation = new \App\Services\CirculationPolicy($db);
+                    $reservationPolicy = $circulation->forLoan($utenteId, $libroId);
+                    $policyError = !$reservationPolicy->loanable
+                        ? 'not_loanable'
+                        : (($data['force_limits'] ?? '') === '1' ? null : $circulation->reservationLimitError($reservationPolicy->user, $utenteId, queue: true));
+                    if ($policyError !== null) {
+                        $db->rollback();
+                        return $response->withHeader('Location', url('/admin/reservations/edit/' . $id) . '?error=' . $policyError)->withStatus(302);
+                    }
                 }
             }
 
@@ -672,7 +693,7 @@ class ReservationsAdminController
                 $db->rollback();
                 return $response->withHeader('Location', url('/admin/reservations/create') . '?error=' . \App\Support\SelfDealingGuard::ERROR)->withStatus(302);
             }
-            $eligibilityError = \App\Support\LoanEligibility::checkUser($db, $utenteId);
+            $eligibilityError = \App\Support\LoanEligibility::checkUser($db, $utenteId, true);
             if ($eligibilityError !== null) {
                 $db->rollback();
                 return $response->withHeader('Location', url('/admin/reservations/create') . '?error=' . rawurlencode($eligibilityError))->withStatus(302);

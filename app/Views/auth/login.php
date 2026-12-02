@@ -69,6 +69,18 @@ $forgotPasswordRoute = route_path('forgot_password');
           </div>
         <?php endif; ?>
 
+        <?php if (isset($_GET['reset']) && $_GET['reset'] === '1'): ?>
+          <div class="auth-alert auth-alert--success" role="alert">
+            <div class="auth-alert-body">
+              <i class="fas fa-check-circle" aria-hidden="true"></i>
+              <div>
+                <?= __('Password resettata con successo!') ?>
+                <?= __('Ora puoi accedere con la tua nuova password.') ?>
+              </div>
+            </div>
+          </div>
+        <?php endif; ?>
+
         <?php if (isset($_GET['error'])): ?>
           <div class="auth-alert auth-alert--error" role="alert">
             <div class="auth-alert-body">
@@ -81,15 +93,19 @@ $forgotPasswordRoute = route_path('forgot_password');
                 <?php elseif ($_GET['error'] === 'csrf'): ?>
                   <?= __('Errore di sicurezza. Aggiorna la pagina e riprova') ?>
                 <?php elseif ($_GET['error'] === 'account_suspended'): ?>
-                  <?= __('Il tuo account è stato sospeso. Contatta l\'amministratore per maggiori informazioni') ?>
+                  <?= __('Il tuo account è sospeso oppure è ancora in attesa di approvazione. Contatta la biblioteca per maggiori informazioni.') ?>
                 <?php elseif ($_GET['error'] === 'account_pending'): ?>
                   <?= __('Il tuo account è in attesa di approvazione. Riceverai un\'email quando sarà attivato') ?>
+                <?php elseif ($_GET['error'] === 'account_expired'): ?>
+                  <?= __('Il tuo account è scaduto. Contatta la biblioteca per rinnovarlo.') ?>
+                <?php elseif ($_GET['error'] === 'rate_limit'): ?>
+                  <?= __('Troppi tentativi di accesso. Riprova tra qualche minuto.') ?>
                 <?php elseif ($_GET['error'] === 'email_not_verified'): ?>
                   <?= __('Email non verificata. Controlla la tua casella di posta e clicca sul link di verifica') ?>
                 <?php elseif ($_GET['error'] === 'missing_fields'): ?>
                   <?= __('Compila tutti i campi richiesti') ?>
                 <?php elseif ($_GET['error'] === 'token_expired'): ?>
-                  <?= __('Il link di verifica email è scaduto o non valido. Registrati nuovamente per ricevere un nuovo link.') ?>
+                  <?= __('Il link di verifica email è scaduto o non valido. Ripeti la registrazione con lo stesso indirizzo: riceverai un nuovo link di verifica.') ?>
                 <?php elseif ($_GET['error'] === 'invalid_token'): ?>
                   <?= __('Il link di verifica non è valido. Assicurati di aver copiato l\'intero link dall\'email.') ?>
                 <?php elseif ($_GET['error'] === 'auth_required'): ?>

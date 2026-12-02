@@ -132,4 +132,34 @@ class MapEmbed
             htmlspecialchars($provider, ENT_QUOTES, 'UTF-8')
         );
     }
+
+    /**
+     * What the contacts page prints instead of the stored iframe: an empty
+     * slot carrying the map URL in a data attribute.
+     *
+     * An `<iframe src>` in the markup is a request the browser may make before
+     * the visitor has agreed to anything — hiding it with CSS does not take it
+     * back. The page script creates the frame from this slot once the consent
+     * manager reports the category as accepted.
+     *
+     * Deliberately wider than provider(): this reads what installations
+     * ALREADY hold, saved by every earlier release — a snippet pasted whole, a
+     * bare URL, a host (maps.google.com) the current allow-list no longer
+     * takes on save. Those maps were shown until now and must keep showing, so
+     * any https URL without credentials is carried over; what a NEW save may
+     * store is still decided by provider() in the settings controller.
+     */
+    public static function buildDeferredPlaceholder(string $embedCode): string
+    {
+        $url = self::extractUrl($embedCode);
+        if (!self::isSafeHttpsUrl($url)) {
+            return '';
+        }
+
+        return sprintf(
+            '<div class="map-embed-slot" data-map-src="%s" data-map-provider="%s"></div>',
+            htmlspecialchars($url, ENT_QUOTES, 'UTF-8'),
+            htmlspecialchars(self::provider($url), ENT_QUOTES, 'UTF-8')
+        );
+    }
 }

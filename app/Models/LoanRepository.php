@@ -17,7 +17,7 @@ class LoanRepository
     {
         $rows = [];
         $sql = "SELECT p.id, l.titolo AS libro_titolo, CONCAT(u.nome,' ',u.cognome) AS utente_nome,
-                       u.email as utente_email, p.copia_id, p.data_prestito, p.data_scadenza, p.data_restituzione, p.stato, p.attivo
+                       " . self::scopedBorrowerEmailSql('u') . " as utente_email, p.copia_id, p.data_prestito, p.data_scadenza, p.data_restituzione, p.stato, p.attivo
                 FROM prestiti p
                 LEFT JOIN libri l ON p.libro_id = l.id AND l.deleted_at IS NULL
                 LEFT JOIN utenti u ON p.utente_id = u.id
@@ -31,6 +31,22 @@ class LoanRepository
             $rows[] = $row + \App\Support\LibraryCalendar::loanDates($this->db, $row);
         }
         return $rows;
+    }
+
+    /**
+     * SQL expression for the borrower's email in a loan LIST (utenti aliased
+     * $alias): the email itself for administrators and Staff, blank for an
+     * account outside the operator's borrower scope otherwise. A custom role
+     * that works the loan desk still sees an administrator's or a Staff
+     * account's loan (the copy has to come back), never that account's
+     * address: the same rule PrestitiController::redactOutOfScopeContact()
+     * applies to a single loan, here for the lists and the export.
+     * No placeholders: Permissions::accountScopeSql() is literal SQL.
+     */
+    public static function scopedBorrowerEmailSql(string $alias = 'u'): string
+    {
+        $scope = \App\Support\Permissions::accountScopeSql($alias, \App\Support\Permissions::SCOPE_BORROWER);
+        return $scope === '' ? "{$alias}.email" : "IF(1 = 1{$scope}, {$alias}.email, '')";
     }
 
     public function getById(int $id, bool $scopeToBorrower = false): ?array
@@ -157,7 +173,7 @@ class LoanRepository
      * @return bool false se il prestito non esiste, non è chiudibile o non
      *              corrisponde più all'identità attesa.
      */
-    public function close(int $id, ?int $expectedBookId = null, ?int $expectedUserId = null, string $source = 'manual'): bool
+    public function close(int $id, ?int $expectedBookId = null, ?int $expectedUserId = null, string $source = 'manual', ?int $staffId = null): bool
     {
         // ORDINE DI LOCK CANONICO (P3): determina il libro del prestito con una
         // lettura NON bloccante PRIMA di begin_transaction() (lock-first, MVCC),
@@ -256,7 +272,9 @@ class LoanRepository
 
             // Late fine into the patron ledger, atomic with the close (plan §7).
             // Idempotent (late:<id>) and 0 while fines are disabled.
-            $lateFineCents = \App\Services\PatronLedger::forDb($this->db)->chargeLateReturn($id, null);
+            // $staffId: the operator who closed the loan, as every other
+            // return path records it on the fine (null for an automatic close).
+            $lateFineCents = \App\Services\PatronLedger::forDb($this->db)->chargeLateReturn($id, $staffId);
 
             // Recalculate availability and process reservations INSIDE the transaction
             // This ensures FOR UPDATE locks in processBookAvailability are effective

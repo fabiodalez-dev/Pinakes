@@ -300,6 +300,9 @@ if ($forceRequested && $installer->isInstalled()) {
 
         // Regenerate CSRF token after each POST attempt
         $_SESSION['installer_csrf_token'] = bin2hex(random_bytes(32));
+        // This POST was the login form, checked against its own token above:
+        // the step router below must not read it as a step submission.
+        $forceLoginPostHandled = true;
     }
 
     // A refused reinstall that this session owns ends here: its binding and
@@ -526,6 +529,31 @@ if (isset($_GET['action']) && $_GET['action'] === 'detect_socket') {
     exit;
 }
 
+// CSRF: every POST that reaches a step must carry this session's token
+// (Installer::csrfField() in each form, installer.js for the AJAX call). One
+// check here, before any step file runs, so no step can forget it. A POST that
+// fails it is not handled at all: the AJAX call gets a JSON refusal, a form
+// submission falls back to showing the step again with the reason.
+$installerCsrfError = null;
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!empty($forceLoginPostHandled)) {
+        $_POST = [];
+        $_FILES = [];
+        $_SERVER['REQUEST_METHOD'] = 'GET';
+    } elseif (!Installer::csrfTokenIsValid($_POST['csrf_token'] ?? null)) {
+        $installerCsrfError = __('Token CSRF non valido. Riprova.');
+        if (($_POST['action'] ?? '') === 'test_connection') {
+            http_response_code(403);
+            header('Content-Type: application/json');
+            echo json_encode(['success' => false, 'error' => $installerCsrfError]);
+            exit;
+        }
+        $_POST = [];
+        $_FILES = [];
+        $_SERVER['REQUEST_METHOD'] = 'GET';
+    }
+}
+
 // Get current step (start from 0 for language selection)
 $step = isset($_GET['step']) ? (int)$_GET['step'] : 0;
 
@@ -635,6 +663,9 @@ function renderHeader($currentStep, $stepTitle) {
             </script>
 
             <div class="installer-body">
+            <?php if (!empty($GLOBALS['installerCsrfError'])): ?>
+                <div class="alert alert-error"><?= htmlspecialchars((string) $GLOBALS['installerCsrfError'], ENT_QUOTES, 'UTF-8') ?></div>
+            <?php endif; ?>
     <?php
 }
 

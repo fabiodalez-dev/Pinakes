@@ -39,7 +39,8 @@ unset($workspaceHeader);
               'past_dates' => __('Il periodo scelto è già trascorso: una prenotazione attiva deve finire oggi o in un giorno successivo.'),
               'invalid_date' => __('Data non valida: modifica non salvata.'),
               'promoted_loan_active' => __('Questa prenotazione è già stata convertita in un prestito ancora aperto: gestisci il prestito dalla pagina Prestiti invece di modificare la prenotazione.'),
-              'user_not_found', 'user_suspended', 'card_expired', 'debt_block' => \App\Support\LoanEligibility::errorMessage($errorKey),
+              'user_not_found', 'user_suspended', 'card_expired', 'debt_block',
+              'not_loanable', 'reservations_disabled', 'reservation_limit_reached' => \App\Support\LoanEligibility::errorMessage($errorKey),
               \App\Support\SelfDealingGuard::ERROR => \App\Support\SelfDealingGuard::message(),
               default => __('Impossibile completare l\'operazione. Riprova più tardi.')
           };
@@ -72,6 +73,12 @@ unset($workspaceHeader);
             <option value="annullata" <?php echo $st==='annullata'?'selected':''; ?>><?= __("Annullata") ?></option>
           </select>
         </div>
+        <?php if ($st !== 'attiva' && \App\Support\Features::enabled('circulation_rules')): // reactivating queues a new reservation: same override as the creation form ?>
+        <label class="flex items-center gap-3 text-sm text-gray-700">
+          <input type="checkbox" name="force_limits" value="1" id="force_limits" class="rounded border-gray-300">
+          <?= __("Ignora i limiti di prenotazione della tipologia del lettore") ?>
+        </label>
+        <?php endif; ?>
         <div class="flex justify-end gap-2">
           <a href="<?= htmlspecialchars(url('/admin/reservations'), ENT_QUOTES, 'UTF-8') ?>" class="btn-secondary"><i class="fas fa-arrow-left mr-1"></i><?= __("Indietro") ?></a>
           <button class="btn-primary"><i class="fas fa-save mr-2"></i><?= __("Salva") ?></button>

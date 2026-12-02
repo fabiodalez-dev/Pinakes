@@ -37,6 +37,7 @@ class LoanApprovalController
         // Get all loans ready for pickup (da_ritirare)
         // "Oggi" nel timezone applicativo (M9), non in quello del processo PHP.
         $today = DateHelper::today();
+        // CI-SOFT-DELETE-EXEMPT: a loan approved before its title was archived still holds a copy; confirmPickup()/cancelPickup() act on it, so the desk must list it.
         $pickupStmt = $db->prepare("
             SELECT p.*, l.titolo, l.copertina_url,
                    CONCAT(u.nome, ' ', u.cognome) as utente_nome, u.email,
@@ -45,7 +46,7 @@ class LoanApprovalController
                    p.pickup_deadline,
                    COALESCE(p.origine, 'richiesta') as origine
             FROM prestiti p
-            JOIN libri l ON p.libro_id = l.id AND l.deleted_at IS NULL
+            JOIN libri l ON p.libro_id = l.id
             JOIN utenti u ON p.utente_id = u.id
             WHERE p.attivo = 1
               AND (p.stato = 'da_ritirare'
@@ -58,6 +59,19 @@ class LoanApprovalController
         $pickupResult = $pickupStmt->get_result();
         $pickupLoans = $pickupResult->fetch_all(MYSQLI_ASSOC);
         $pickupStmt->close();
+        // The last day to collect, as confirmPickup() judges it: a deadline
+        // on a day the library was closed runs to the reopening even before
+        // maintenance has stored the new date. The page read the stored date
+        // and offered only "cancel" for a pickup the desk could still confirm.
+        \App\Support\LibraryCalendar::primeCopyBranches($db, array_map(static fn (array $r): int => (int) ($r['copia_id'] ?? 0), $pickupLoans));
+        foreach ($pickupLoans as $index => $pickupLoan) {
+            $pickupLoans[$index]['effective_pickup_deadline'] = \App\Support\LibraryCalendar::effectivePickupDeadline(
+                $db,
+                $pickupLoan['pickup_deadline'] !== null ? (string) $pickupLoan['pickup_deadline'] : null,
+                $pickupLoan['data_scadenza'] !== null ? (string) $pickupLoan['data_scadenza'] : null,
+                $pickupLoan['copia_id'] !== null ? (int) $pickupLoan['copia_id'] : null
+            );
+        }
 
         // Get scheduled loans (prenotato with data_prestito > today - future loans)
         $scheduledStmt = $db->prepare("
@@ -78,6 +92,7 @@ class LoanApprovalController
         $scheduledStmt->close();
 
         // Get the loans that are out, split below by is_overdue
+        // CI-SOFT-DELETE-EXEMPT: a copy that is out has to come back whatever happened to its title; hiding the loan left the desk without its return button.
         $activeStmt = $db->prepare("
             SELECT p.*, l.titolo, l.copertina_url,
                    CONCAT(u.nome, ' ', u.cognome) as utente_nome, u.email,
@@ -85,7 +100,7 @@ class LoanApprovalController
                    p.data_scadenza as data_richiesta_fine,
                    c.numero_inventario as copia_inventario
             FROM prestiti p
-            JOIN libri l ON p.libro_id = l.id AND l.deleted_at IS NULL
+            JOIN libri l ON p.libro_id = l.id
             JOIN utenti u ON p.utente_id = u.id
             LEFT JOIN copie c ON p.copia_id = c.id
             WHERE p.stato IN ('in_corso', 'in_ritardo') AND p.attivo = 1
@@ -311,6 +326,20 @@ class LoanApprovalController
             $loan = $result->fetch_assoc();
             $stmt->close();
 
+            // The borrower's row is locked HERE, before the first plain read of
+            // this transaction (the audit snapshot, the calendar, the settings
+            // below). Under REPEATABLE READ that first plain read creates the
+            // snapshot: taken before this lock, the active-loan count further
+            // down would not see a loan approved for the same reader on another
+            // title while this approval waited for the lock, and both would pass
+            // the limit. It also serializes the eligibility check (M7).
+            $utenteId = (int) $loan['utente_id'];
+            $userLockStmt = $db->prepare("SELECT id FROM utenti WHERE id = ? FOR UPDATE");
+            $userLockStmt->bind_param('i', $utenteId);
+            $userLockStmt->execute();
+            $userLockStmt->get_result();
+            $userLockStmt->close();
+
             // The owner may have changed since the scope check above: ask again about the locked row.
             if (!$automaticApproval && ($scopeDenied = $this->lockedRowOutOfScope($db, $response, $loan, 'prestiti'))) {
                 return $scopeDenied;
@@ -361,20 +390,11 @@ class LoanApprovalController
                 return $response->withHeader('Content-Type', 'application/json')->withStatus(400);
             }
 
-            $utenteId = (int) $loan['utente_id'];
-
             // M7 — gate di idoneità anche in APPROVAZIONE: l'utente può essere
             // stato sospeso (o la tessera può essere scaduta) tra la richiesta e
-            // l'approvazione admin. Stesso gate usato da store()/createReservation.
-            // Lock della riga utente PRIMA del check (come store()): senza,
-            // una sospensione concorrente può committare tra il check e l'UPDATE.
-            $userLockStmt = $db->prepare("SELECT id FROM utenti WHERE id = ? FOR UPDATE");
-            $userLockStmt->bind_param('i', $utenteId);
-            $userLockStmt->execute();
-            $userLockStmt->get_result();
-            $userLockStmt->close();
-
-            $eligibilityError = \App\Support\LoanEligibility::checkUser($db, $utenteId);
+            // l'approvazione admin. Stesso gate usato da store()/createReservation,
+            // sotto il lock della riga utente preso sopra (subito dopo il prestito).
+            $eligibilityError = \App\Support\LoanEligibility::checkUser($db, $utenteId, true);
             if ($eligibilityError !== null) {
                 $db->rollback();
                 $response->getBody()->write(json_encode([
@@ -425,15 +445,11 @@ class LoanApprovalController
             $circulation = new \App\Services\CirculationPolicy($db);
             $approvalPolicy = $circulation->forExistingLoan($loanId);
             if (!$approvalPolicy->loanable || $approvalPolicy->hasQuantityLimits()) {
-                // Serialize concurrent approvals for the SAME user on DIFFERENT books:
-                // the libri lock above only serializes this loan's book, so two
-                // parallel approvals could both read activeCount below the cap and
-                // both flip to active. Locking the user row prevents exceeding it.
-                $userLockStmt = $db->prepare("SELECT id FROM utenti WHERE id = ? FOR UPDATE");
-                $userLockStmt->bind_param('i', $utenteId);
-                $userLockStmt->execute();
-                $userLockStmt->close();
-
+                // Concurrent approvals for the SAME user on DIFFERENT books are
+                // serialized by the borrower's row lock taken right after the
+                // loan row: the libri lock only serializes this loan's book, so
+                // two parallel approvals could otherwise both read activeCount
+                // below the cap and both flip to active.
                 $limitError = $circulation->loanLimitError($approvalPolicy, $utenteId, $loanId);
                 if ($limitError !== null) {
                     $db->rollback();
@@ -1144,7 +1160,10 @@ class LoanApprovalController
             $userLockStmt->bind_param('i', $utenteId);
             $userLockStmt->execute();
             $userLockStmt->close();
-            $eligibilityError = \App\Support\LoanEligibility::checkUser($db, $utenteId);
+            // Locking read: the audit snapshot above was this transaction's first
+            // plain read, so a plain one here would not see a suspension that
+            // committed while the lock was awaited.
+            $eligibilityError = \App\Support\LoanEligibility::checkUser($db, $utenteId, true);
             if ($eligibilityError !== null) {
                 $db->rollback();
                 $response->getBody()->write(json_encode([

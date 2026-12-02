@@ -53,6 +53,25 @@ class LanguageController
         // locales above, so the value is always a safe xx_XX code. HTTPS
         // detection mirrors AuthController::loginForm() (honours
         // X-Forwarded-Proto/-Ssl behind TLS-terminating proxies).
+        $cookie = self::localeCookie($locale);
+
+        // Determine safe redirect target
+        $queryParams = $request->getQueryParams();
+        $redirect = $this->sanitizeRedirect($queryParams['redirect'] ?? '/');
+
+        return $response
+            ->withAddedHeader('Set-Cookie', $cookie)
+            ->withHeader('Location', $redirect)
+            ->withStatus(302);
+    }
+
+    /**
+     * The Set-Cookie value that stores $locale (already validated) in the
+     * pinakes_locale cookie. Shared with the profile form, which changes the
+     * same preference and must leave the cookie saying the same thing.
+     */
+    public static function localeCookie(string $locale): string
+    {
         $forwardedProto = strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? ''));
         $forwardedSsl = strtolower((string) ($_SERVER['HTTP_X_FORWARDED_SSL'] ?? ''));
         $secure = (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off')
@@ -65,18 +84,9 @@ class LanguageController
         // "/subfolder" matches "/subfolder", "/subfolder/" and "/subfolder/*"
         // without leaking to a sibling like "/subfolderX".
         $cookiePath = $basePath === '' ? '/' : $basePath;
-        $cookie = 'pinakes_locale=' . rawurlencode($locale)
+        return 'pinakes_locale=' . rawurlencode($locale)
             . '; Path=' . $cookiePath
             . '; Max-Age=31536000; SameSite=Lax; HttpOnly' . ($secure ? '; Secure' : '');
-
-        // Determine safe redirect target
-        $queryParams = $request->getQueryParams();
-        $redirect = $this->sanitizeRedirect($queryParams['redirect'] ?? '/');
-
-        return $response
-            ->withAddedHeader('Set-Cookie', $cookie)
-            ->withHeader('Location', $redirect)
-            ->withStatus(302);
     }
 
     /**

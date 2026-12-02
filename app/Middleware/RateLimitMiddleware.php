@@ -49,13 +49,36 @@ class RateLimitMiddleware implements MiddlewareInterface
         $identifier = RateLimiter::clientKey($ip) . ':' . $endpoint;
 
         if (RateLimiter::isLimited($identifier, $this->maxAttempts, $this->window)) {
+            return self::limitedResponse($request, $this->window);
+        }
+
+        return $handler->handle($request);
+    }
+
+    /**
+     * The answer to a caller over a limit, in the shape that caller reads.
+     * Public and static so a limit enforced elsewhere (the per-account login
+     * limit in AuthController) answers exactly like this middleware.
+     */
+    public static function limitedResponse(Request $request, int $window): Response
+    {
+        $formRedirect = self::formRedirectTarget($request);
+        if ($formRedirect !== null) {
+            // A browser submitting a form would be shown the raw JSON below as
+            // a page. Send it back to the form, which words the error itself.
+            return (new \Slim\Psr7\Response(303))
+                ->withHeader('Location', $formRedirect)
+                ->withHeader('Retry-After', (string) $window);
+        }
+
+        {
             $response = new \Slim\Psr7\Response();
             $body = fopen('php://temp', 'r+');
             if ($body === false) {
                 // Fallback: return response without body if stream creation fails
                 return $response
                     ->withStatus(429)
-                    ->withHeader('Retry-After', (string)$this->window);
+                    ->withHeader('Retry-After', (string) $window);
             }
 
             $jsonData = json_encode([
@@ -73,17 +96,61 @@ class RateLimitMiddleware implements MiddlewareInterface
             return $response
                 ->withStatus(429)
                 ->withHeader('Content-Type', 'application/json')
-                ->withHeader('Retry-After', (string)$this->window)
+                ->withHeader('Retry-After', (string) $window)
                 ->withBody(new \Slim\Psr7\Stream($body));
         }
+    }
 
-        return $handler->handle($request);
+    /**
+     * Where to send a browser whose FORM went over the limit, or null when the
+     * caller is not one: only a POST whose Accept names text/html and that is
+     * neither XHR nor asking for JSON. A fetch() sends Accept: *\/* and keeps
+     * the JSON 429; a GET is never redirected (to itself: a loop).
+     *
+     * The target is the page the form was posted to, with error=rate_limit. If
+     * the Referer is that same page its query string is kept, so the reset
+     * form comes back with the token it needs; any other Referer is ignored.
+     */
+    private static function formRedirectTarget(Request $request): ?string
+    {
+        $accept = $request->getHeaderLine('Accept');
+        if (strtoupper($request->getMethod()) !== 'POST'
+            || !str_contains($accept, 'text/html')
+            || str_contains($accept, 'application/json')
+            || strtolower($request->getHeaderLine('X-Requested-With')) === 'xmlhttprequest') {
+            return null;
+        }
+
+        $path = $request->getUri()->getPath();
+        if ($path === '' || $path[0] !== '/' || str_starts_with($path, '//') || preg_match('/[\x00-\x1F\x7F\\\\]/', $path) === 1) {
+            return null;
+        }
+
+        $query = [];
+        $referer = parse_url($request->getHeaderLine('Referer'));
+        if (is_array($referer) && ($referer['path'] ?? '') === $path && isset($referer['query'])) {
+            parse_str((string) $referer['query'], $query);
+        }
+        unset($query['error'], $query['success'], $query['sent']);
+        $query['error'] = 'rate_limit';
+
+        return $path . '?' . http_build_query($query);
     }
 
     /**
      * Get the real client IP considering proxies
      */
     private function getClientIP(Request $request): string
+    {
+        return self::clientIp($request);
+    }
+
+    /**
+     * The client address every limiter keys on: the direct peer, or the
+     * address a TRUSTED proxy forwards (ClientIpResolver). Public so a limit
+     * enforced outside this middleware counts the same client the same way.
+     */
+    public static function clientIp(Request $request): string
     {
         $serverParams = $request->getServerParams();
         $headers = [];

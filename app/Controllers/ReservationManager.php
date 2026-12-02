@@ -278,9 +278,13 @@ class ReservationManager
                 $userLock->bind_param('i', $promotedUserId);
                 $userLock->execute();
                 $userLock->close();
+                // Locking read under the row lock just taken: this transaction
+                // (or the caller's) already has its snapshot, and a plain read
+                // would not see a suspension committed since.
                 $eligibilityError = \App\Support\LoanEligibility::checkUser(
                     $this->db,
-                    $promotedUserId
+                    $promotedUserId,
+                    true
                 );
                 if ($eligibilityError !== null) {
                     \App\Support\SecureLogger::info('Promozione prenotazione saltata: utente non idoneo', [
@@ -1222,7 +1226,7 @@ class ReservationManager
         if (!\App\Support\LibraryCalendar::forDb($this->db)->isOpen(\App\Support\DateHelper::today())) {
             return 0;
         }
-        $ownTransaction = $this->beginTransactionIfNeeded();
+        $ownTransaction = false;
         $expiryNotifications = [];
 
         try {
@@ -1247,6 +1251,13 @@ class ReservationManager
             // Resolve affected books first, then lock them in deterministic order
             // BEFORE locking reservation rows. The previous reservations->libri
             // order crossed every create/cancel path (libri->prenotazioni).
+            // This lookup is a plain read and runs BEFORE the transaction opens
+            // (lock-first, as the desk's write paths resolve their book): inside
+            // it, it would create the REPEATABLE READ snapshot ahead of the book
+            // locks, and the queue renumbering and the availability recount
+            // below would not see a reservation or a loan a competitor committed
+            // while this sweep waited for a book. The rows to expire are read
+            // again under the locks, so a stale candidate list costs nothing.
             $booksStmt = $this->db->prepare("
                 SELECT DISTINCT libro_id
                 FROM prenotazioni
@@ -1264,9 +1275,10 @@ class ReservationManager
             $booksStmt->close();
 
             if ($affectedBooks === []) {
-                $this->commitIfOwned($ownTransaction);
                 return 0;
             }
+
+            $ownTransaction = $this->beginTransactionIfNeeded();
 
             // CI-SOFT-DELETE-EXEMPT: expiry cleanup must release queues belonging to deleted books too.
             $bookLock = $this->db->prepare('SELECT id FROM libri WHERE id = ? FOR UPDATE');

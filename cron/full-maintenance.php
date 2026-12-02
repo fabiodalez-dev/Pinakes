@@ -154,6 +154,16 @@ try {
     logMessage("Running all maintenance tasks...");
     $results = $maintenance->runAll();
 
+    // Another sweep (admin button, login hook, the other cron) holds the
+    // maintenance lock: runAll() did nothing and returned only the skip
+    // marker, none of the counters read below. Not a failure: the work is
+    // being done by the run that holds the lock.
+    if (!empty($results['skipped'])) {
+        logMessage("Maintenance skipped: another maintenance run is in progress (" . $results['reason'] . ")");
+        $db->close();
+        exit(0);
+    }
+
     // Log detailed results (runAll() returns a fully-populated typed array, so
     // every key is guaranteed present — no null-coalescing needed)
     logMessage("Maintenance completed:");

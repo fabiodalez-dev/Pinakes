@@ -24,7 +24,9 @@ $mobileDocs = (string) file_get_contents($root . '/storage/plugins/mobile-api/sr
 $migration = (string) file_get_contents($root . '/installer/database/migrations/migrate_0.7.46.sql');
 
 $check(
-    substr_count($authors, 'JOIN libri l ON l.id = la.libro_id AND l.deleted_at IS NULL') === 2,
+    // At least the list and the export; the bulk-delete guard (flows review
+    // 0.9.7) counts live books with the same join.
+    substr_count($authors, 'JOIN libri l ON l.id = la.libro_id AND l.deleted_at IS NULL') >= 2,
     'author list and bulk export count only non-deleted books'
 );
 $check(

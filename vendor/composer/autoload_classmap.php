@@ -126,7 +126,6 @@ return array(
     'App\\Support\\ActivityLog' => $baseDir . '/app/Support/ActivityLog.php',
     'App\\Support\\AuthorName' => $baseDir . '/app/Support/AuthorName.php',
     'App\\Support\\AuthorNormalizer' => $baseDir . '/app/Support/AuthorNormalizer.php',
-    'App\\Support\\AuthorizationHelper' => $baseDir . '/app/Support/AuthorizationHelper.php',
     'App\\Support\\BackupManager' => $baseDir . '/app/Support/BackupManager.php',
     'App\\Support\\BookChangeStamp' => $baseDir . '/app/Support/BookChangeStamp.php',
     'App\\Support\\BookCitation' => $baseDir . '/app/Support/BookCitation.php',

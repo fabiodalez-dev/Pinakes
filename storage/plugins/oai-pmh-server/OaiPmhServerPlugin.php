@@ -197,10 +197,15 @@ class OaiPmhServerPlugin
     public function onUninstall(): void
     {
         foreach (['trg_libri_soft_delete', 'trg_archival_soft_delete', 'trg_emeroteca_hard_delete'] as $trg) {
-            if ($this->db->query("DROP TRIGGER IF EXISTS `{$trg}`") === false) {
+            // One at a time: mysqli runs in STRICT mode, so a refused DROP
+            // throws, and the first failure must not leave the other triggers
+            // installed.
+            try {
+                $this->db->query("DROP TRIGGER IF EXISTS `{$trg}`");
+            } catch (\Throwable $e) {
                 SecureLogger::warning(
                     '[OaiPmhServer] onUninstall: DROP TRIGGER failed for ' . $trg
-                    . ': ' . $this->db->error
+                    . ': ' . $e->getMessage()
                 );
             }
         }
@@ -521,8 +526,10 @@ class OaiPmhServerPlugin
             // Dropping there could remove the trigger a concurrent request has
             // just created, leaving deletions unrecorded until this request's CREATE lands.
             if ($only === null) {
-                if ($this->db->query("DROP TRIGGER IF EXISTS `{$name}`") === false) {
-                    SecureLogger::warning('[OaiPmhServer] DROP TRIGGER failed for ' . $name . ': ' . $this->db->error);
+                try {
+                    $this->db->query("DROP TRIGGER IF EXISTS `{$name}`");
+                } catch (\mysqli_sql_exception $e) {
+                    SecureLogger::warning('[OaiPmhServer] DROP TRIGGER failed for ' . $name . ': ' . $e->getMessage());
                 }
             }
             $timing = $def['timing'] === 'AFTER DELETE' ? 'AFTER DELETE' : 'BEFORE UPDATE';
@@ -537,7 +544,18 @@ class OaiPmhServerPlugin
                 if ($only !== null && $e->getCode() === self::ER_TRG_ALREADY_EXISTS) {
                     continue;
                 }
-                throw $e;
+                // The soft fallback described above. mysqli runs in STRICT
+                // mode, so a refused CREATE TRIGGER (no TRIGGER privilege, or
+                // binary logging without SUPER: common on shared hosting)
+                // arrives here as an exception, never as a false return.
+                // Rethrowing it made ensureSchema() fail, and with it the
+                // activation of the whole plugin, on exactly the hosts this
+                // fallback exists for.
+                SecureLogger::error(
+                    '[OaiPmhServer] CREATE TRIGGER ' . $name . ' failed: ' . $e->getMessage()
+                    . ' — deleted record tracking inactive; Identify will advertise deletedRecord=no'
+                );
+                continue;
             }
             if ($created === false) {
                 if ($only !== null && $this->db->errno === self::ER_TRG_ALREADY_EXISTS) {

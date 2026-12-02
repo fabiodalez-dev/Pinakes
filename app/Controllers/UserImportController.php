@@ -1141,7 +1141,7 @@ class UserImportController
             // may have gone out, and a new token would void the link already
             // sent. Whether it did cannot be known, so the operator is told.
             // Without a token the step never got that far: it runs below.
-            self::report($state, ['line' => $line, 'title' => $label, 'message' => __('Utente importato, ma l\'invito potrebbe essere già stato inviato: se non è arrivato, invialo di nuovo dalla scheda dell\'utente.'), 'type' => 'email']);
+            self::report($state, ['line' => $line, 'title' => $label, 'message' => __('Utente importato, ma l\'invito potrebbe essere già stato inviato: se non è arrivato, l\'utente può impostare la password da «Password dimenticata» nella pagina di accesso.'), 'type' => 'email']);
         } elseif ($notifier !== null) {
             if (is_array($state['pending'] ?? null)) {
                 // The flag joins the state only once its checkpoint is stored:

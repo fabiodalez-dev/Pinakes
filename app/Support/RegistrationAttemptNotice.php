@@ -10,7 +10,11 @@ namespace App\Support;
  * email"), so an anonymous visitor cannot tell members from non-members. The
  * account holder gets this notice instead: someone tried to register with
  * your address; sign in or reset your password; ignore it if it was not you.
- * No token is minted: an anonymous caller must not be able to trigger resets.
+ * No reset token is minted: an anonymous caller must not be able to trigger
+ * resets. The one exception is an account whose address was never verified:
+ * its holder cannot sign in, and "register again" is what the expired-link
+ * message used to suggest, so that account gets a fresh verification link
+ * instead of the notice (same budget, same deferred send, same answer).
  *
  * Shared by the web form (RegistrationController) and the app API
  * (mobile-api AuthController), so the text and the limit are the same: at
@@ -89,6 +93,11 @@ final class RegistrationAttemptNotice
                 return false;
             }
 
+            $unverifiedId = self::unverifiedAccountId($db, $email);
+            if ($unverifiedId !== null) {
+                return self::resendVerification($db, $unverifiedId);
+            }
+
             // Written in the holder's language, not the caller's.
             $locale   = (new NotificationService($db))->resolveRecipientLocale($email);
             $previous = I18n::getLocale();
@@ -104,6 +113,45 @@ final class RegistrationAttemptNotice
             SecureLogger::error('[' . $logTag . '] registration notice to an existing account failed (errno ' . (int) $e->getCode() . ')');
             return false;
         }
+    }
+
+    /** Lifetime of a verification link, as at registration (RegistrationController). */
+    private const VERIFY_TOKEN_SECONDS = 86400;
+
+    /** The id of the account on $email when its address was never verified, else null. */
+    private static function unverifiedAccountId(\mysqli $db, string $email): ?int
+    {
+        $stmt = $db->prepare('SELECT id FROM utenti WHERE email = ? AND email_verificata = 0 LIMIT 1');
+        $stmt->bind_param('s', $email);
+        $stmt->execute();
+        $row = $stmt->get_result()->fetch_row();
+        $stmt->close();
+        return is_array($row) ? (int) $row[0] : null;
+    }
+
+    /**
+     * Replace the verification token of an unverified account and mail the
+     * holder the registration email again, which carries the new link (the
+     * same email, in the holder's language, a new signup receives). The
+     * account's state is not touched: verifying still leads to approval where
+     * the library requires it.
+     */
+    private static function resendVerification(\mysqli $db, int $userId): bool
+    {
+        $token = bin2hex(random_bytes(24));
+        // Stored in UTC and compared with NOW() under time_zone '+00:00', as
+        // RegistrationController::verifyEmail() does.
+        $expires = gmdate('Y-m-d H:i:s', time() + self::VERIFY_TOKEN_SECONDS);
+        $stmt = $db->prepare('UPDATE utenti SET token_verifica_email = ?, data_token_verifica = ? WHERE id = ? AND email_verificata = 0');
+        $stmt->bind_param('ssi', $token, $expires, $userId);
+        $stmt->execute();
+        $changed = $stmt->affected_rows === 1;
+        $stmt->close();
+        if (!$changed) {
+            return false;
+        }
+
+        return (new NotificationService($db))->sendUserRegistrationPending($userId);
     }
 
     /**

@@ -19,6 +19,9 @@ function testDatabaseConnection() {
 
     const formData = new FormData();
     formData.append('action', 'test_connection');
+    // The wizard requires its CSRF token on every POST: take it from the form.
+    const csrfInput = document.querySelector('form input[name="csrf_token"]');
+    formData.append('csrf_token', csrfInput ? csrfInput.value : '');
     formData.append('host', document.getElementById('db_host').value);
     formData.append('username', document.getElementById('db_username').value);
     formData.append('password', document.getElementById('db_password').value);

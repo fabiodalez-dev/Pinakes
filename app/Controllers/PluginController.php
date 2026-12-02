@@ -143,7 +143,8 @@ class PluginController
             $uploadedFile = $uploadedFiles['plugin_file'];
 
             // Validate file type
-            $filename = $uploadedFile->getClientFilename();
+            // PSR-7 allows a missing client filename (null).
+            $filename = (string) ($uploadedFile->getClientFilename() ?? '');
             $extension = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
 
             if ($extension !== 'zip') {
@@ -455,6 +456,10 @@ class PluginController
             // Save with correct key name and value format matching Z39ServerPlugin::DEFAULT_SETTINGS
             // IMPORTANT: endpoint.php checks for 'true'/'false' strings, not '1'/'0'
             $this->pluginManager->setSetting($pluginId, 'server_enabled', $enableServer ? 'true' : 'false', true);
+            // The endpoint is up while EITHER of the two historical keys is
+            // truthy (installs before 0.9.7 hold enable_server='1' from the
+            // installer): write both, or unchecking the box changes nothing.
+            $this->pluginManager->setSetting($pluginId, 'enable_server', $enableServer ? '1' : '0', true);
             $this->pluginManager->setSetting($pluginId, 'enable_client', $enableClient ? '1' : '0', true);
             $this->pluginManager->setSetting($pluginId, 'servers', $servers, true);
 

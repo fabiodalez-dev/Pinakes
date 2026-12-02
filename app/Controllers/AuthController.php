@@ -6,6 +6,7 @@ namespace App\Controllers;
 use mysqli;
 use App\Support\Csrf;
 use App\Support\Log;
+use App\Support\RateLimiter;
 use App\Support\RememberMeService;
 use App\Support\RouteTranslator;
 use Psr\Http\Message\ResponseInterface as Response;
@@ -74,6 +75,18 @@ class AuthController
 
         // CSRF validated by CsrfMiddleware
 
+        // Per account + address limit (see the constants). Checked before the
+        // account is even looked up, and keyed on the submitted address, so an
+        // email that has no account is answered exactly like one that has.
+        $clientIp = \App\Middleware\RateLimitMiddleware::clientIp($request);
+        $accountKey = RateLimiter::accountKey((string) $email);
+        $pairKey = 'login_pair:' . $accountKey . ':' . RateLimiter::clientKey($clientIp);
+        if ($email !== '' && RateLimiter::isLimited($pairKey, self::PAIR_MAX_FAILURES, self::PAIR_WINDOW_SECONDS, false)) {
+            Log::security('login.pair_rate_limited', ['ip' => $clientIp]);
+            return \App\Middleware\RateLimitMiddleware::limitedResponse($request, self::PAIR_WINDOW_SECONDS);
+        }
+
+        $row = null;
         if ($email !== '' && $password !== '') {
             $stmt = $db->prepare("SELECT id, email, password, tipo_utente, email_verificata, stato, nome, cognome, locale FROM utenti WHERE LOWER(email) = LOWER(?) LIMIT 1");
             if ($stmt === false) {
@@ -127,13 +140,17 @@ class AuthController
                     return $response->withHeader('Location', RouteTranslator::route('login') . '?error=account_suspended')->withStatus(302);
                 }
                 if (($row['stato'] ?? '') !== 'attivo') {
+                    // The only state left is 'scaduto' (expired card). It used
+                    // to be answered "waiting for approval", which it is not.
+                    // The log tag is the historical one: the security log page
+                    // filters and labels entries by it.
                     Log::security('login.account_pending', [
                         'email' => $email,
                         'user_id' => $row['id'] ?? null,
                         'stato' => $row['stato'] ?? 'unknown',
                         'ip' => $_SERVER['REMOTE_ADDR'] ?? 'unknown'
                     ]);
-                    return $response->withHeader('Location', RouteTranslator::route('login') . '?error=account_pending')->withStatus(302);
+                    return $response->withHeader('Location', RouteTranslator::route('login') . '?error=account_expired')->withStatus(302);
                 }
                 // Regenerate session ID to prevent session fixation attacks
                 session_regenerate_id(true);
@@ -193,6 +210,9 @@ class AuthController
                 // has nothing to revoke for this browser: pin it to the password
                 // instead (see RememberMeService::UNBOUND_CREDENTIAL_KEY).
                 RememberMeService::pinIfUnbound((string) ($row['password'] ?? ''));
+                RememberMeService::recordAccess($db, (int) $row['id']);
+                // The right password from this address: its failures are forgiven.
+                RateLimiter::reset($pairKey);
 
                 // Log successful login
                 Log::security('login.success', [
@@ -240,6 +260,10 @@ class AuthController
         // Plugin hook: After failed login
         \App\Support\Hooks::do('login.failed', [$email, $request]);
 
+        if ($email !== '' && $password !== '') {
+            $this->countFailure($db, $pairKey, $accountKey, $clientIp, is_array($row) ? $row : null);
+        }
+
         return $response->withHeader('Location', RouteTranslator::route('login') . '?error=invalid_credentials')->withStatus(302);
     }
 
@@ -259,6 +283,63 @@ class AuthController
         }
         session_destroy();
         return $response->withHeader('Location', RouteTranslator::route('login'))->withStatus(302);
+    }
+
+    /**
+     * Failed sign-ins allowed to one account from one client address (IPv6: one
+     * /64) before that pair is refused for the rest of the window. Only the
+     * pair is refused: the same account stays reachable from any other
+     * address, so nobody can lock an owner out by guessing. Starting value.
+     */
+    private const PAIR_MAX_FAILURES = 5;
+    /** Window of the pair counter, in seconds (15 minutes). Starting value. */
+    private const PAIR_WINDOW_SECONDS = 900;
+    /**
+     * Distinct client addresses failing on one existing account within the
+     * alert window before its holder is mailed and the security log gets a
+     * line. An alarm, never a lock. Starting value.
+     */
+    private const ALERT_DISTINCT_ADDRESSES = 5;
+    /** Window of the alert, in seconds (1 hour): also at most one alert per window. Starting value. */
+    private const ALERT_WINDOW_SECONDS = 3600;
+
+    /**
+     * Count one failed sign-in: on the account + address pair, and, the first
+     * time this address fails on this account in the alert window, on the
+     * account's distinct-address counter. The same counters move whether the
+     * account exists or not; only the alert itself needs a real account, and
+     * it is sent after the answer has gone out.
+     *
+     * @param array<string, mixed>|null $account the row of the account, null when the email has none
+     */
+    private function countFailure(mysqli $db, string $pairKey, string $accountKey, string $clientIp, ?array $account): void
+    {
+        RateLimiter::isLimited($pairKey, self::PAIR_MAX_FAILURES, self::PAIR_WINDOW_SECONDS);
+
+        $addressKey = 'login_alert_ip:' . $accountKey . ':' . RateLimiter::clientKey($clientIp);
+        if (RateLimiter::isLimited($addressKey, 1, self::ALERT_WINDOW_SECONDS)) {
+            return; // this address was already counted in the window
+        }
+        if (!RateLimiter::isLimited('login_alert:' . $accountKey, self::ALERT_DISTINCT_ADDRESSES - 1, self::ALERT_WINDOW_SECONDS)) {
+            return; // not enough distinct addresses yet
+        }
+        if (RateLimiter::isLimited('login_alert_sent:' . $accountKey, 1, self::ALERT_WINDOW_SECONDS)) {
+            return; // one alert per window
+        }
+        if ($account === null) {
+            return;
+        }
+
+        $accountId = (int) ($account['id'] ?? 0);
+        $address = (string) ($account['email'] ?? '');
+        \App\Support\AfterResponse::defer(static function () use ($db, $accountId, $address): void {
+            \App\Support\SecureLogger::warning('[Auth] failed login attempts from several addresses on one account; the holder was notified, the account is not locked', [
+                'account_id' => $accountId,
+                'distinct_addresses' => self::ALERT_DISTINCT_ADDRESSES,
+                'window_seconds' => self::ALERT_WINDOW_SECONDS,
+            ]);
+            \App\Support\LoginAlertNotice::send($db, $address);
+        });
     }
 
     private function sanitizeReturnUrl(?string $url): ?string

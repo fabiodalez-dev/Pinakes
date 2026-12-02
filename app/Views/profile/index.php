@@ -317,6 +317,11 @@
         <i class="fas fa-check-circle"></i>
         <span><?= __("Password aggiornata con successo.") ?></span>
       </div>
+    <?php elseif ($_GET['success'] === 'password_devices'): ?>
+      <div class="alert alert-success">
+        <i class="fas fa-check-circle"></i>
+        <span><?= __("Password aggiornata. Gli altri dispositivi collegati sono stati disconnessi.") ?></span>
+      </div>
     <?php else: ?>
       <div class="alert alert-success">
         <i class="fas fa-check-circle"></i>
@@ -334,6 +339,8 @@
             'csrf' => __('Errore di sicurezza. Riprova.'),
             'required' => __('Nome e cognome sono obbligatori.'),
             'required_fields' => __('Compila tutti i campi obbligatori.'),
+            'name_too_long' => __('Nome o cognome troppo lungo (massimo 100 caratteri)'),
+            'invalid_field' => __('Controlla i dati inseriti: un valore non è valido o è troppo lungo.'),
             'custom_field_invalid' => __('Controlla i campi personalizzati: un valore inserito non è valido.'),
             'password_mismatch' => __('Le password non coincidono.'),
             'password_too_short' => __('La password deve essere lunga almeno 8 caratteri.'),

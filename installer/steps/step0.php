@@ -53,6 +53,7 @@ renderHeader(0, 'Selezione Lingua');
     </p>
 
     <form method="POST" action="index.php?step=0" style="max-width: 500px; margin: 0 auto;">
+        <?= Installer::csrfField() ?>
         <div style="display: grid; gap: 20px; margin-bottom: 40px;">
             <!-- Italian Option -->
             <label class="language-option <?= ($currentLanguage === 'it' || $currentLanguage === 'it_IT') ? 'selected' : '' ?>">

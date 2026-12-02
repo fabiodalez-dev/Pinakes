@@ -80,8 +80,11 @@ class CopyController
         }
 
         // `copie` has no deleted_at — filter the soft-delete on the joined book.
+        // `lendable`: a copy kept for in-house consultation is on the shelf
+        // but is never lent (CirculationPolicy::lendableCopySql()).
+        $lendableSql = (new \App\Services\CirculationPolicy($db))->lendableCopySql('c');
         $stmt = $db->prepare("
-            SELECT c.id AS copy_id, c.libro_id, c.stato, l.titolo, l.sottotitolo
+            SELECT c.id AS copy_id, c.libro_id, c.stato, l.titolo, l.sottotitolo, ({$lendableSql}) AS lendable
             FROM copie c
             JOIN libri l ON l.id = c.libro_id
             WHERE c.numero_inventario = ? AND l.deleted_at IS NULL
@@ -99,7 +102,9 @@ class CopyController
 
         $copyId = (int) $row['copy_id'];
         $available = false;
-        if ($row['stato'] === 'disponibile') {
+        // The loan form refuses a consultation copy (not_loanable): answering
+        // "available" here made the scanner show it as ready to lend.
+        if ($row['stato'] === 'disponibile' && (int) $row['lendable'] === 1) {
             $available = !$this->isCopyHeld($db, $copyId);
         }
 
@@ -417,8 +422,18 @@ class CopyController
             $update->close();
 
             $reservationManager = null;
+            $reassignmentService = null;
             if ($consultation === 0) {
-                // One more lendable copy: promote every reservation it can serve.
+                // One more lendable copy. Layer 1 first, as every path that
+                // puts a copy back on the shelf (updateCopy(), a return, a new
+                // copy): an approved hold left without a copy takes it before
+                // the waiting list is promoted, or the queue would be served
+                // ahead of a loan the library already approved. The service
+                // itself refuses a copy that is not on the shelf.
+                $reassignmentService = new \App\Services\ReservationReassignmentService($db);
+                $reassignmentService->setExternalTransaction(true);
+                $reassignmentService->reassignOnReturn($copyId);
+                // Then promote every reservation it can serve.
                 $reservationManager = new \App\Controllers\ReservationManager($db);
                 $reservationManager->setExternalTransaction(true);
                 for ($guard = 0; $guard < 1000 && $reservationManager->processBookAvailability($libroId); $guard++) {
@@ -432,6 +447,7 @@ class CopyController
             $db->commit();
             if ($reservationManager !== null) {
                 try {
+                    $reassignmentService->flushDeferredNotifications();
                     $reservationManager->flushDeferredNotifications();
                 } catch (\Throwable $e) {
                     SecureLogger::warning(__('Invio notifica cambio stato copia fallito'), ['error' => $e->getMessage()]);

@@ -638,16 +638,18 @@ class CsvImportController
             $_SESSION['success'] = $message;
 
             if (!empty($importData['errors'])) {
+                // Plain text: the page escapes it when it prints it. Escaping
+                // here as well showed  O&#039;Brien &amp; Sons  to the operator.
                 $_SESSION['import_errors'] = array_map(function ($err) {
                     if (is_array($err)) {
                         return sprintf(
                             'Riga %d (%s): %s',
                             $err['line'] ?? 0,
-                            htmlspecialchars($err['title'] ?? 'CSV', ENT_QUOTES, 'UTF-8'),
-                            htmlspecialchars($err['message'] ?? '', ENT_QUOTES, 'UTF-8')
+                            (string) ($err['title'] ?? 'CSV'),
+                            (string) ($err['message'] ?? '')
                         );
                     }
-                    return htmlspecialchars((string)$err, ENT_QUOTES, 'UTF-8');
+                    return (string) $err;
                 }, $importData['errors']);
             }
 
@@ -657,16 +659,17 @@ class CsvImportController
         // Build error_details for frontend display (limit to 50 to keep payload small)
         $maxErrorDetails = 50;
         $errorsForUi = array_slice($importData['errors'], 0, $maxErrorDetails);
+        // Plain text too: the page script runs every entry through escapeHtml().
         $errorDetails = array_map(function ($err) {
             if (is_array($err)) {
                 return sprintf(
                     'Riga %d (%s): %s',
                     $err['line'] ?? 0,
-                    htmlspecialchars($err['title'] ?? 'CSV', ENT_QUOTES, 'UTF-8'),
-                    htmlspecialchars($err['message'] ?? '', ENT_QUOTES, 'UTF-8')
+                    (string) ($err['title'] ?? 'CSV'),
+                    (string) ($err['message'] ?? '')
                 );
             }
-            return htmlspecialchars((string)$err, ENT_QUOTES, 'UTF-8');
+            return (string) $err;
         }, $errorsForUi);
 
         $response->getBody()->write(json_encode([
@@ -2376,6 +2379,17 @@ class CsvImportController
     }
 
     /**
+     * Download a scraped cover and return the local path to store ('' when the
+     * download produced no file). On its own so the enrichment rules can be
+     * exercised without a network.
+     */
+    protected function downloadScrapedCover(string $imageUrl): string
+    {
+        $coverData = (new \App\Controllers\CoverController())->downloadFromUrl($imageUrl);
+        return $coverData['file_url'];
+    }
+
+    /**
      * Enrich book with scraped data
      *
      * #380: scraping only ever FILLS what the CSV left empty, but on an
@@ -2397,13 +2411,23 @@ class CsvImportController
         $types = '';
 
         // Copertina — download locally, never store remote URLs
-        if (empty($csvData['copertina_url']) && !empty($scrapedData['image'])) {
+        // The CSV cell being empty is not enough on an existing book: it may
+        // already have a cover (uploaded by hand, or from an earlier import),
+        // and scraping only ever fills what is missing.
+        $hasCover = false;
+        if ($action !== 'created') {
+            $coverStmt = $db->prepare("SELECT 1 FROM libri WHERE id = ? AND deleted_at IS NULL AND copertina_url IS NOT NULL AND copertina_url <> '' LIMIT 1");
+            $coverStmt->bind_param('i', $bookId);
+            $coverStmt->execute();
+            $hasCover = $coverStmt->get_result()->fetch_row() !== null;
+            $coverStmt->close();
+        }
+        if (!$hasCover && empty($csvData['copertina_url']) && !empty($scrapedData['image'])) {
             try {
-                $coverController = new \App\Controllers\CoverController();
-                $coverData = $coverController->downloadFromUrl($scrapedData['image']);
-                if (!empty($coverData['file_url'])) {
+                $coverUrl = $this->downloadScrapedCover((string) $scrapedData['image']);
+                if ($coverUrl !== '') {
                     $updates[] = 'copertina_url = ?';
-                    $params[] = $coverData['file_url'];
+                    $params[] = $coverUrl;
                     $types .= 's';
                 }
             } catch (\Throwable $e) {
