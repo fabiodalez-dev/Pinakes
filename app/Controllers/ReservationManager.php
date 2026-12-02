@@ -134,6 +134,41 @@ class ReservationManager
     }
 
     /**
+     * Promote the queue of $bookId AFTER the caller has committed, each
+     * promotion in a transaction of its own.
+     *
+     * For the request paths that lock the row of the reader they act for (the
+     * eligibility gate) before they write: promotion locks the row of every
+     * reader it considers, so run inside such a transaction it took a second
+     * patron row while holding the first. Two requests whose titles' queues
+     * are headed by each other's reader then locked the two rows in opposite
+     * order, and InnoDB aborted one of them together with what its reader had
+     * just asked for. Here no patron lock is held when promotion starts.
+     *
+     * Never throws: what the caller stored is already durable, and a
+     * promotion that cannot be done now (a row busy elsewhere, a failed
+     * write) is done by the next release path or maintenance run.
+     *
+     * @return int reservations turned into loan requests
+     */
+    public static function promoteAfterCommit(mysqli $db, int $bookId): int
+    {
+        $promoted = 0;
+        try {
+            $manager = new self($db);
+            while ($promoted < 1000 && $manager->processBookAvailability($bookId)) {
+                $promoted++;
+            }
+        } catch (\Throwable $e) {
+            \App\Support\SecureLogger::warning('Queue promotion after commit failed', [
+                'libro_id' => $bookId,
+                'error' => $e->getMessage(),
+            ]);
+        }
+        return $promoted;
+    }
+
+    /**
      * Commit transaction only if we started it
      *
      * @param bool $ownTransaction Whether we started the transaction

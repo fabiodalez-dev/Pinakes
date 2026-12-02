@@ -21,6 +21,9 @@ declare(strict_types=1);
  *      every message carried the proxy's address.
  *   H. The mobile API posts through the same controller: the new "too long"
  *      outcome must reach the app as a 422 it can show, not as a 500.
+ *   I. A browser form over the limit is redirected: the target must be a page
+ *      that exists (the contacts page, which words the error), not the
+ *      POST-only submit path; an XHR caller keeps its JSON 429.
  *   G. With reCAPTCHA configured, the submit handler disabled the button and
  *      then called grecaptcha with no guard: if api.js is blocked, or the
  *      token request fails, the button stays disabled for good. The inline
@@ -430,8 +433,58 @@ JS);
     $payload = json_decode((string) $mapped->getBody(), true);
     D4::check($mapped->getStatusCode() === 422, 'error=length is a 422, not a 500', 'status ' . $mapped->getStatusCode());
     D4::check(str_contains((string) json_encode($payload), 'field_too_long'), 'with its own error code', (string) json_encode($payload));
+
+    // -----------------------------------------------------------------------
+    D4::section('I. Over the limit, a browser form lands on the contacts page');
+    // -----------------------------------------------------------------------
+    // The middleware sends an HTML form back to the path it was posted to.
+    // The submit routes are POST-only: that path is a 404/405 for the GET the
+    // browser makes next. They must name the contacts page instead.
+    $variants = array_values(array_unique(array_merge(
+        array_map(static fn (string $l): string => RouteTranslator::getRouteForLocale('contact_submit', $l), ['it_IT', 'en_US', 'de_DE', 'fr_FR', 'da_DK']),
+        ['/contatti/submit', '/contact/invia']
+    )));
+    $rateMessage = __('Troppi tentativi. Attendi qualche minuto prima di riprovare');
+    foreach ($variants as $n => $path) {
+        $ip = '203.0.113.' . (150 + $n);
+        $limiterKeys[RateLimiter::clientKey($ip) . ':contact_submit'] = true;
+        $limited = null;
+        for ($i = 0; $i < 14 && $limited === null; $i++) {
+            $_SESSION['csrf_token'] = 'flows-d4-contact';
+            $_SESSION['csrf_token_time'] = time();
+            try {
+                $r = D4::request($db, 'POST', $path, [], ['nome' => 'x', 'csrf_token' => 'flows-d4-contact'],
+                    ['Accept' => 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'], ['REMOTE_ADDR' => $ip]);
+            } catch (\Slim\Exception\HttpNotFoundException) {
+                break;
+            }
+            if ($r->hasHeader('Retry-After')) {
+                $limited = $r;
+            }
+        }
+        if ($limited === null) {
+            D4::check(false, "[{$path}] the route exists and gets limited");
+            continue;
+        }
+        $location = $limited->getHeaderLine('Location');
+        D4::check(in_array($limited->getStatusCode(), [302, 303], true) && $location !== '', "[{$path}] a form over the limit is redirected", 'status ' . $limited->getStatusCode());
+        $target = (string) parse_url($location, PHP_URL_PATH);
+        parse_str((string) parse_url($location, PHP_URL_QUERY), $targetQuery);
+        $_GET = $targetQuery;
+        $landing = D4::get($db, $target, $targetQuery);
+        $_GET = [];
+        D4::check($landing['status'] === 200, "[{$path}] the Location ({$location}) answers 200 to a GET", 'status ' . $landing['status'] . ' ' . $landing['error']);
+        D4::check(str_contains(html_entity_decode($landing['body'], ENT_QUOTES | ENT_HTML5, 'UTF-8'), $rateMessage), "[{$path}] and the page says there were too many attempts");
+
+        $_SESSION['csrf_token'] = 'flows-d4-contact';
+        $_SESSION['csrf_token_time'] = time();
+        $xhr = D4::request($db, 'POST', $path, [], ['nome' => 'x', 'csrf_token' => 'flows-d4-contact'],
+            ['Accept' => 'application/json', 'X-Requested-With' => 'XMLHttpRequest'], ['REMOTE_ADDR' => $ip]);
+        D4::check($xhr->getStatusCode() === 429 && is_array(json_decode((string) $xhr->getBody(), true)), "[{$path}] an XHR/JSON caller still gets a JSON 429", 'status ' . $xhr->getStatusCode());
+    }
 } finally {
     $_SESSION = [];
+    $_GET = [];
     if ($trustedBefore === null) {
         unset($_ENV['TRUSTED_PROXIES']);
     } else {

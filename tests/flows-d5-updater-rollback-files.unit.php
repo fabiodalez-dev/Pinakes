@@ -25,6 +25,14 @@ declare(strict_types=1);
  *   C. A rollback copy written by the PREVIOUS version (six directories and
  *      version.json, nothing else) is still restored without error; what it
  *      does not contain is left as it is.
+ *   D. A directory that cannot be renamed (a mount point: storage/plugins
+ *      in Docker) is restored in place: its content ends up equal to the
+ *      backup, and nothing else is affected.
+ *   E. A directory whose restore really fails does not stop the rollback:
+ *      the following directories, both front controllers and version.json
+ *      are still restored, and ONE exception at the end names what failed.
+ *   F. A file with ".." inside its NAME (a..b.json) is backed up and
+ *      restored; only a ".." path SEGMENT is a traversal.
  *
  * No database needed. Run: php tests/flows-d5-updater-rollback-files.unit.php
  */
@@ -39,6 +47,23 @@ namespace App\Support {
             return false;
         }
         return \copy($from, $to);
+    }
+
+    /**
+     * A directory that cannot be renamed: what rename() answers for a mount
+     * point or a Docker volume (EBUSY / EXDEV), while writing INSIDE it works.
+     * Deterministic and independent of the host filesystem; the paths to
+     * refuse are listed by suffix in $GLOBALS['pkFailRenameOf'].
+     */
+    function rename(string $from, string $to, $context = null): bool
+    {
+        foreach ((array) ($GLOBALS['pkFailRenameOf'] ?? []) as $suffix) {
+            if (str_ends_with(str_replace('\\', '/', $from), $suffix) || str_ends_with(str_replace('\\', '/', $to), $suffix)) {
+                @trigger_error('rename(): Device or resource busy', E_USER_WARNING);
+                return false;
+            }
+        }
+        return \rename($from, $to);
     }
 }
 
@@ -252,7 +277,129 @@ namespace {
         $check($untouched, 'paths the old copy does not contain (front controllers, cron/, scripts/, plugins) are left as they are');
         $leftovers = array_filter(array_keys($after), static fn (string $p): bool => str_contains($p, '.rollback-') || str_contains($p, '.replaced-'));
         $check($leftovers === [], 'no staging directory is left behind');
+
+        // -------------------------------------------------------------------
+        echo "D. A directory that cannot be renamed is restored in place\n";
+        // -------------------------------------------------------------------
+        $root = $mkRoot('d');
+        $before = $tree($root);
+        $updater = $mkUpdater($root);
+        $backup = (string) $call($updater, 'backupAppFiles');
+        $applyUpdate($root);
+        $inode = fileinode($root . '/storage/plugins');
+        $GLOBALS['pkFailRenameOf'] = ['/storage/plugins'];
+        $thrown = null;
+        try {
+            $call($updater, 'restoreAppFiles', [$backup]);
+        } catch (\Throwable $e) {
+            $thrown = $e;
+        } finally {
+            $GLOBALS['pkFailRenameOf'] = [];
+        }
+        $after = $tree($root);
+        $check($thrown === null, 'the rollback completes without error' . ($thrown === null ? '' : ' — ' . $thrown->getMessage()));
+        $check(fileinode($root . '/storage/plugins') === $inode, 'storage/plugins is the same directory (never renamed away or recreated)');
+        $check(($after['storage/plugins/z39-server/plugin.json'] ?? null) === 'old bundled plugin'
+            && ($after['storage/plugins/z39-server/src/S.php'] ?? null) === 'old bundled plugin class', 'its files are the ones of the backup');
+        $check(!isset($after['storage/plugins/brand-new/plugin.json']), 'a plugin the update added is removed from it');
+        $check(($after['storage/plugins/my-own/plugin.json'] ?? null) === 'user plugin', 'the user plugin is still there');
+        $check($after === $before, 'the whole tree is byte-identical to the one before the update');
+        $leftovers = array_filter(array_keys($after), static fn (string $p): bool => str_contains($p, '.rollback-') || str_contains($p, '.replaced-'));
+        $check($leftovers === [], 'no staging directory is left behind');
+
+        // -------------------------------------------------------------------
+        echo "E. One directory that really fails does not stop the rollback\n";
+        // -------------------------------------------------------------------
+        $root = $mkRoot('e');
+        $updater = $mkUpdater($root);
+        $backup = (string) $call($updater, 'backupAppFiles');
+        $applyUpdate($root);
+        // app/ is the FIRST directory of the list: everything else comes after it.
+        $GLOBALS['pkFailCopyOf'] = '/app/Support/B.php';
+        $thrown = null;
+        try {
+            $call($updater, 'restoreAppFiles', [$backup]);
+        } catch (\Throwable $e) {
+            $thrown = $e;
+        } finally {
+            $GLOBALS['pkFailCopyOf'] = null;
+        }
+        $after = $tree($root);
+        $check($thrown !== null && str_contains($thrown->getMessage(), 'app'), 'one exception at the end names the directory that failed' . ($thrown === null ? '' : ' (' . substr($thrown->getMessage(), 0, 90) . ')'));
+        foreach ([
+            'config/settings.php'                    => 'config/ (the next directory)',
+            'vendor/autoload.php'                    => 'vendor/',
+            'cron/full-maintenance.php'              => 'cron/',
+            'scripts/manual-upgrade.php'             => 'scripts/',
+            'storage/plugins/z39-server/plugin.json' => 'storage/plugins',
+            'public/index.php'                       => 'public/index.php',
+            'index.php'                              => 'the root index.php',
+            'version.json'                           => 'version.json',
+        ] as $relative => $label) {
+            $check(($after[$relative] ?? null) === $oldFiles[$relative], "{$label} is still restored");
+        }
+        $check(($after['app/Support/A.php'] ?? null) === 'NEW A' && isset($after['app/Support/NewInThisRelease.php']), 'the directory that failed is left whole, as it was');
+
+        // Two failures: both are reported, in one exception.
+        $root = $mkRoot('e2');
+        $updater = $mkUpdater($root);
+        $backup = (string) $call($updater, 'backupAppFiles');
+        $applyUpdate($root);
+        $GLOBALS['pkFailCopyOf'] = '/Support/B.php';
+        $GLOBALS['pkFailRenameOf'] = ['/public/index.php'];
+        $thrown = null;
+        try {
+            $call($updater, 'restoreAppFiles', [$backup]);
+        } catch (\Throwable $e) {
+            $thrown = $e;
+        } finally {
+            $GLOBALS['pkFailCopyOf'] = null;
+            $GLOBALS['pkFailRenameOf'] = [];
+        }
+        $after = $tree($root);
+        $check($thrown !== null && str_contains($thrown->getMessage(), 'app') && str_contains($thrown->getMessage(), 'public/index.php'), 'two failures are listed in the same exception');
+        $check(($after['index.php'] ?? null) === 'old root index' && ($after['version.json'] ?? null) === $oldFiles['version.json'], 'and what follows them is restored all the same');
+
+        // -------------------------------------------------------------------
+        echo "F. \"..\" inside a file name is not a path traversal\n";
+        // -------------------------------------------------------------------
+        $root = $mkRoot('f');
+        $write($root, [
+            'storage/plugins/x/data/a..b.json' => 'old plugin data',
+            'scripts/notes..old.txt'           => 'old note',
+        ]);
+        $before = $tree($root);
+        $updater = $mkUpdater($root);
+        $thrown = null;
+        $backup = '';
+        try {
+            $backup = (string) $call($updater, 'backupAppFiles');
+        } catch (\Throwable $e) {
+            $thrown = $e;
+        }
+        $check($thrown === null && is_file($backup . '/storage/plugins/x/data/a..b.json'), 'the backup accepts a..b.json' . ($thrown === null ? '' : ' — ' . $thrown->getMessage()));
+        if ($thrown === null) {
+            $applyUpdate($root);
+            $write($root, ['storage/plugins/x/data/a..b.json' => 'NEW plugin data']);
+            $thrown = null;
+            try {
+                $call($updater, 'restoreAppFiles', [$backup]);
+            } catch (\Throwable $e) {
+                $thrown = $e;
+            }
+            $after = $tree($root);
+            $check($thrown === null && ($after['storage/plugins/x/data/a..b.json'] ?? null) === 'old plugin data', 'and the rollback brings it back');
+            $check($after === $before, 'the whole tree is byte-identical to the one before the update');
+        }
+        // A directory walk never yields a ".." segment, so the predicate the
+        // copy and ZIP checks share is asked directly (declared: no other way).
+        $isTraversal = $ref->hasMethod('hasTraversalSegment') ? $ref->getMethod('hasTraversalSegment') : null;
+        $ask = static fn (string $path): ?bool => $isTraversal === null ? null : (bool) $isTraversal->invoke(null, $path);
+        $check($ask('../public/index.php') === true && $ask('app/../../etc/passwd') === true && $ask('app\\..\\x.php') === true && $ask('..') === true, 'a real ".." segment is still refused (also with backslashes)');
+        $check($ask('data/a..b.json') === false && $ask('notes..old.txt') === false && $ask('v1...final/x') === false, 'names that merely contain dots are accepted');
     } finally {
+        $GLOBALS['pkFailCopyOf'] = null;
+        $GLOBALS['pkFailRenameOf'] = [];
         if (is_dir($tmpRoot)) {
             $rm($tmpRoot);
         }

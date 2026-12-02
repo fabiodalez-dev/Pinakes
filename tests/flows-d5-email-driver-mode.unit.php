@@ -142,6 +142,10 @@ try {
 
     $seed(['driver_mode' => 'mail', 'type' => 'smtp', 'smtp_host' => '127.0.0.1']);
     $check($mailerOf(new EmailService($db))->Mailer === 'mail', 'driver_mode=mail wins over a stale type=smtp');
+    // The pair the migration leaves alone: the stored type says mail, the
+    // driver chosen in the installer says SMTP. driver_mode decides.
+    $seed(['driver_mode' => 'smtp', 'type' => 'mail', 'smtp_host' => '127.0.0.1', 'smtp_port' => '1025']);
+    $check($mailerOf(new EmailService($db))->Mailer === 'smtp', 'driver_mode=smtp wins over a stored type=mail');
     $seed(['driver_mode' => 'phpmailer', 'smtp_host' => '127.0.0.1']);
     $check($mailerOf(new EmailService($db))->Mailer === 'mail', 'driver_mode=phpmailer sends with mail()');
     $seed(['type' => 'smtp', 'smtp_host' => '127.0.0.1', 'smtp_port' => '1025']);

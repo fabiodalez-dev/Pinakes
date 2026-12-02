@@ -122,7 +122,8 @@ class AuthController
             $customValidation = \App\Support\Hooks::apply('login.validate', true, [$email, $request, 'web']);
 
             if (password_verify($password, $hashToCheck) && $row && $customValidation) {
-                // Allow login only if email verified and stato attivo
+                // Allow login only if email verified and stato attivo. Keep
+                // self::canSignIn() / CAN_SIGN_IN_SQL in step with these checks.
                 if (((int) ($row['email_verificata'] ?? 0)) !== 1) {
                     Log::security('login.email_not_verified', [
                         'email' => $email,
@@ -340,6 +341,27 @@ class AuthController
             ]);
             \App\Support\LoginAlertNotice::send($db, $address);
         });
+    }
+
+    /**
+     * The condition an account row must meet to be signed in, as SQL on the
+     * utenti columns (no alias). The one definition shared by everything that
+     * needs to know "can this account sign in" without going through login():
+     * today the last-administrator guard of UsersController. login() spells the
+     * same conditions out one by one because each has its own message; the
+     * three are held together by a test (flows-d1-sessions-credentials, A5.18),
+     * so a condition added to the form and not here turns that test red.
+     */
+    public const CAN_SIGN_IN_SQL = "stato = 'attivo' AND email_verificata = 1";
+
+    /**
+     * The same condition on a fetched row (see CAN_SIGN_IN_SQL).
+     *
+     * @param array<string, mixed> $account
+     */
+    public static function canSignIn(array $account): bool
+    {
+        return ($account['stato'] ?? '') === 'attivo' && (int) ($account['email_verificata'] ?? 0) === 1;
     }
 
     private function sanitizeReturnUrl(?string $url): ?string

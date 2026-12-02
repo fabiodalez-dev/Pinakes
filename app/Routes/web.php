@@ -3387,8 +3387,11 @@ return function (App $app): void {
             $controller = new \App\Controllers\ContactController();
             return $controller->submitForm($request, $response, $db);
         // One bucket for every spelling of the route: the form is anonymous
-        // and each accepted post stores a row and notifies the staff.
-        }, [new CsrfMiddleware(), new \App\Middleware\RateLimitMiddleware(10, 600, 'contact_submit')]);
+        // and each accepted post stores a row and notifies the staff. The
+        // submit routes are POST-only, so a browser over the limit is sent to
+        // the contacts page — the one ContactController redirects to for every
+        // other outcome — and not back to a path that has no GET.
+        }, [new CsrfMiddleware(), new \App\Middleware\RateLimitMiddleware(10, 600, 'contact_submit', RouteTranslator::route('contact'))]);
 
         // Handle hybrid URLs for contact submit (Italian base + English action and vice versa)
         // This occurs when users switch languages mid-session: their browser may have
@@ -3400,13 +3403,13 @@ return function (App $app): void {
                 $db = $app->getContainer()->get('db');
                 $controller = new \App\Controllers\ContactController();
                 return $controller->submitForm($request, $response, $db);
-            }, [new CsrfMiddleware(), new \App\Middleware\RateLimitMiddleware(10, 600, 'contact_submit')]);
+            }, [new CsrfMiddleware(), new \App\Middleware\RateLimitMiddleware(10, 600, 'contact_submit', RouteTranslator::route('contact'))]);
         } elseif ($locale === 'en_US') {
             $registerRouteIfUnique('POST', '/contact/invia', function ($request, $response) use ($app) {
                 $db = $app->getContainer()->get('db');
                 $controller = new \App\Controllers\ContactController();
                 return $controller->submitForm($request, $response, $db);
-            }, [new CsrfMiddleware(), new \App\Middleware\RateLimitMiddleware(10, 600, 'contact_submit')]);
+            }, [new CsrfMiddleware(), new \App\Middleware\RateLimitMiddleware(10, 600, 'contact_submit', RouteTranslator::route('contact'))]);
         }
     }
 

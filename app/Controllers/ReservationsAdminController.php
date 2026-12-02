@@ -415,14 +415,11 @@ class ReservationsAdminController
             // riattivazione (annullata/completata -> attiva): la prenotazione
             // rientra in coda e, se c'è capacità libera, deve poter convertire
             // subito come una appena creata — non aspettare lo sweep periodico.
-            $reservationManager = null;
-            if ($oldStato === 'attiva' || $reactivating) {
-                $reservationManager = new \App\Controllers\ReservationManager($db);
-                $reservationManager->setExternalTransaction(true); // already inside a transaction
-                for ($promoGuard = 0; $promoGuard < 1000 && $reservationManager->processBookAvailability($libroId); $promoGuard++) {
-                    // promote until the freed capacity is exhausted
-                }
-            }
+            // The promotion itself runs AFTER the commit below: with stato
+            // 'attiva' this transaction holds the reader's row lock, and
+            // promotion locks other readers' rows
+            // (ReservationManager::promoteAfterCommit()).
+
 
             if ($oldStato === 'attiva' && $stato === 'annullata') {
                 // The update path already rejects archived titles up front (the
@@ -455,18 +452,11 @@ class ReservationsAdminController
             );
             $db->commit();
 
-            // Post-commit: un flush fallito non deve trasformare un update già
-            // durevole in error=update_failed né sopprimere l'email di
-            // annullamento qui sotto — le email promo restano nell'outbox.
-            if ($reservationManager !== null) {
-                try {
-                    $reservationManager->flushDeferredNotifications();
-                } catch (\Throwable $flushError) {
-                    \App\Support\SecureLogger::warning(
-                        "ReservationsAdminController: deferred promotion notifications failed after update of reservation {$id}",
-                        ['error' => $flushError->getMessage()]
-                    );
-                }
+            // Post-commit: una promozione fallita non deve trasformare un update
+            // già durevole in error=update_failed né sopprimere l'email di
+            // annullamento qui sotto (promoteAfterCommit() non lancia mai).
+            if ($oldStato === 'attiva' || $reactivating) {
+                ReservationManager::promoteAfterCommit($db, $libroId);
             }
             if ($cancelNotification !== null && !empty($cancelNotification['email'])) {
                 try {
@@ -761,24 +751,14 @@ class ReservationsAdminController
                 source: 'admin'
             );
 
+            $db->commit();
             // A reservation that can be served now (a copy on the shelf, the
             // window starting today) turns into a loan request at once, as a
             // reader's own request does, instead of waiting in the queue for
-            // the next maintenance sweep.
-            $reservationManager = new \App\Controllers\ReservationManager($db);
-            $reservationManager->setExternalTransaction(true);
-            for ($promoGuard = 0; $promoGuard < 1000 && $reservationManager->processBookAvailability($libroId); $promoGuard++) {
-                // promote while capacity is free
-            }
-            $db->commit();
-            try {
-                $reservationManager->flushDeferredNotifications();
-            } catch (\Throwable $flushError) {
-                \App\Support\SecureLogger::warning(
-                    "ReservationsAdminController: deferred promotion notifications failed after creating reservation {$reservationId}",
-                    ['error' => $flushError->getMessage()]
-                );
-            }
+            // the next maintenance sweep. AFTER the commit: the transaction
+            // holds the reader's row lock, and promotion locks other readers'
+            // rows (ReservationManager::promoteAfterCommit()).
+            ReservationManager::promoteAfterCommit($db, $libroId);
             return $response->withHeader('Location', url('/admin/reservations') . '?created=1')->withStatus(302);
 
         } catch (\Throwable $e) {

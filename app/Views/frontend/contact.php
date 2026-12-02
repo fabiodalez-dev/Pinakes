@@ -381,6 +381,7 @@ include __DIR__ . '/partials/catalog-hero.php';
                         'recaptcha' => __('Verifica reCAPTCHA fallita. Riprova.'),
                         'required' => __('Compila tutti i campi obbligatori.'),
                         'length' => __('Uno o più campi superano la lunghezza massima consentita.'),
+                        'rate_limit' => __('Troppi tentativi. Attendi qualche minuto prima di riprovare'),
                         'email' => __('Inserisci un\'email valida.'),
                         'privacy' => __('Devi accettare l\'informativa sulla privacy.'),
                         'db' => __('Errore di salvataggio. Riprova più tardi.'),

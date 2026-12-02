@@ -604,7 +604,11 @@ class UsersController
         // The installation must keep an administrator who can sign in: checked
         // under lock, in the transaction below, when this edit takes an active
         // administrator out of that set (demotion, suspension, expiry).
-        $leavesAdmins = ($original['tipo_utente'] ?? '') === 'admin' && ($original['stato'] ?? '') === 'attivo'
+        // "Can sign in" is the login form's own rule (AuthController::canSignIn):
+        // an administrator who cannot sign in today is not part of that set,
+        // so changing it is never held back. (Saved as 'attivo', the account
+        // is also marked verified, a few lines above.)
+        $leavesAdmins = ($original['tipo_utente'] ?? '') === 'admin' && AuthController::canSignIn($original)
             && ($role !== 'admin' || $stato !== 'attivo');
 
         $types = str_repeat('s', 15) . 'i' . str_repeat('s', 2) . 'iii';
@@ -832,7 +836,7 @@ class UsersController
             // Either outcome below (erased, or suspended for its history) takes
             // an active administrator out of the set that can sign in: at least
             // one other must remain. Checked under lock, in this transaction.
-            if (($userToDelete['tipo_utente'] ?? '') === 'admin' && ($userToDelete['stato'] ?? '') === 'attivo'
+            if (($userToDelete['tipo_utente'] ?? '') === 'admin' && AuthController::canSignIn($userToDelete)
                 && !self::anotherActiveAdminExists($db, $id)) {
                 $db->rollback();
                 return $answer(409, [
@@ -1664,7 +1668,7 @@ class UsersController
     private const LAST_ADMIN = 'last_admin';
 
     /**
-     * Whether an active administrator other than $exceptId exists. Call it
+     * Whether an administrator other than $exceptId exists who can sign in. Call it
      * inside the transaction that removes, suspends or demotes $exceptId: the
      * locking read holds the other administrators' rows until commit, so two
      * administrators removing each other at the same moment cannot both pass
@@ -1672,7 +1676,10 @@ class UsersController
      */
     private static function anotherActiveAdminExists(mysqli $db, int $exceptId): bool
     {
-        $stmt = $db->prepare("SELECT id FROM utenti WHERE tipo_utente = 'admin' AND stato = 'attivo' AND id <> ? ORDER BY id FOR UPDATE");
+        // Counted with the login form's own condition: an administrator that is
+        // 'attivo' but whose address was never verified (imported, legacy)
+        // cannot sign in, and is not somebody the installation can be left to.
+        $stmt = $db->prepare("SELECT id FROM utenti WHERE tipo_utente = 'admin' AND " . AuthController::CAN_SIGN_IN_SQL . " AND id <> ? ORDER BY id FOR UPDATE");
         $stmt->bind_param('i', $exceptId);
         $stmt->execute();
         $found = $stmt->get_result()->num_rows > 0;

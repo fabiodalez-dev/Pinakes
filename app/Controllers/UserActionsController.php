@@ -678,15 +678,6 @@ class UserActionsController
             $stmt->execute();
             $stmt->close();
 
-            // Lo spostamento/restringimento della finestra può liberare capacità
-            // nel periodo lasciato scoperto: promuovi subito la coda come ogni
-            // altro percorso di rilascio, invece di aspettare la manutenzione.
-            $reservationManager = new \App\Controllers\ReservationManager($db);
-            $reservationManager->setExternalTransaction(true);
-            for ($promoGuard = 0; $promoGuard < 1000 && $reservationManager->processBookAvailability($libroId); $promoGuard++) {
-                // promuovi finché la capacità liberata converte la prossima prenotazione
-            }
-
             // Recalculate book availability
             $integrity = new \App\Support\DataIntegrity($db);
             if (!$integrity->recalculateBookAvailability($libroId, insideTransaction: true)) {
@@ -703,12 +694,13 @@ class UserActionsController
             );
             $db->commit();
 
-            // Notifiche differite dalla promozione (P2): dopo il commit.
-            try {
-                $reservationManager->flushDeferredNotifications();
-            } catch (\Throwable $e) {
-                SecureLogger::warning('Failed to flush reservation notifications after reservation date change', ['error' => $e->getMessage()]);
-            }
+            // Lo spostamento/restringimento della finestra può liberare capacità
+            // nel periodo lasciato scoperto: promuovi subito la coda come ogni
+            // altro percorso di rilascio, invece di aspettare la manutenzione.
+            // AFTER the commit, not inside the transaction: this request holds
+            // its reader's row lock, and promotion locks other readers' rows
+            // (ReservationManager::promoteAfterCommit()).
+            ReservationManager::promoteAfterCommit($db, $libroId);
 
             return $response->withHeader('Location', RouteTranslator::route('reservations') . '?updated=1')->withStatus(302);
 
@@ -1210,27 +1202,20 @@ class UserActionsController
                     operatorId: $utenteId
                 );
 
+                $db->commit();
+
                 // A reservation that can be served now (a copy on the shelf, the
                 // window starting today) turns into a loan request at once, as
                 // one created at the desk does (ReservationsAdminController::
                 // store()), instead of waiting in the queue for the next
-                // maintenance sweep. Same transaction: a failure rolls the
-                // reservation back with it.
-                $reservationManager = new ReservationManager($db);
-                $reservationManager->setExternalTransaction(true);
-                for ($promoGuard = 0; $promoGuard < 1000 && $reservationManager->processBookAvailability($libroId); $promoGuard++) {
-                    // promote while capacity is free
-                }
-
-                $db->commit();
-                try {
-                    $reservationManager->flushDeferredNotifications();
-                } catch (\Throwable $flushError) {
-                    SecureLogger::warning('Deferred promotion notifications failed after a reader reservation', [
-                        'reservation_id' => $reservationId,
-                        'error' => $flushError->getMessage(),
-                    ]);
-                }
+                // maintenance sweep. AFTER the commit, not inside the
+                // transaction: this request holds its reader's row lock, and
+                // promotion locks the row of every reader it considers, so two
+                // readers each reserving the title the other heads the queue of
+                // took the two rows in opposite order and one lost the
+                // reservation to the deadlock. The reservation is durable
+                // whatever the promotion does.
+                ReservationManager::promoteAfterCommit($db, $libroId);
                 $params = ['reserve_success' => 1];
                 if ($desired !== '') {
                     // The stored start: a closed desired day moved to the next open one.

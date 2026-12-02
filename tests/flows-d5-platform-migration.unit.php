@@ -7,8 +7,9 @@ declare(strict_types=1);
  *
  *   email.type   An installation whose Email tab was never saved from the
  *                admin has email.driver_mode (written by the installer) and no
- *                email.type. The migration writes type from driver_mode and
- *                leaves a pair saved from the admin as it is.
+ *                email.type. The migration creates type from driver_mode
+ *                where the row is missing, and never touches a type that
+ *                exists (whatever its value).
  *   German texts German installations were seeded with the Italian default
  *                texts. The migration replaces a text only where the install
  *                language is German and the stored value is still exactly the
@@ -137,7 +138,11 @@ try {
         'installer chose PHP mail()'                   => [[['email', 'driver_mode', 'mail']], ['email.driver_mode' => 'mail', 'email.type' => 'mail']],
         'pair saved from the admin (SMTP)'             => [[['email', 'driver_mode', 'smtp'], ['email', 'type', 'smtp']], ['email.driver_mode' => 'smtp', 'email.type' => 'smtp']],
         'pair saved from the admin (PHPMailer)'        => [[['email', 'driver_mode', 'phpmailer'], ['email', 'type', 'mail']], ['email.driver_mode' => 'phpmailer', 'email.type' => 'mail']],
-        'SMTP in the installer over a stale type row'  => [[['email', 'driver_mode', 'smtp'], ['email', 'type', 'mail']], ['email.driver_mode' => 'smtp', 'email.type' => 'smtp']],
+        // An existing type is never rewritten, not even when it disagrees
+        // with driver_mode: EmailService resolves that pair at run time.
+        'existing pair that disagrees (smtp / mail)'   => [[['email', 'driver_mode', 'smtp'], ['email', 'type', 'mail']], ['email.driver_mode' => 'smtp', 'email.type' => 'mail']],
+        'existing pair that disagrees (mail / smtp)'   => [[['email', 'driver_mode', 'mail'], ['email', 'type', 'smtp']], ['email.driver_mode' => 'mail', 'email.type' => 'smtp']],
+        'existing empty type'                          => [[['email', 'driver_mode', 'smtp'], ['email', 'type', '']], ['email.driver_mode' => 'smtp', 'email.type' => '']],
         'legacy install with type only'                => [[['email', 'type', 'smtp']], ['email.type' => 'smtp']],
         'empty driver_mode'                            => [[['email', 'driver_mode', ''], ['email', 'type', 'smtp']], ['email.driver_mode' => '', 'email.type' => 'smtp']],
         'no email driver rows at all'                  => [[], []],

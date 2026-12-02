@@ -1356,7 +1356,7 @@ class Updater
             for ($i = 0; $i < $zip->numFiles; $i++) {
                 $entry = $zip->getNameIndex($i);
                 if ($entry === false
-                    || str_contains($entry, '..')
+                    || self::hasTraversalSegment($entry)
                     || str_starts_with($entry, '/')
                     || str_starts_with($entry, '\\')
                     || preg_match('/^[A-Za-z]:[\\\\\\/]/', $entry)
@@ -2090,7 +2090,7 @@ class Updater
             for ($i = 0; $i < $zip->numFiles; $i++) {
                 $entry = $zip->getNameIndex($i);
                 if ($entry === false ||
-                    str_contains($entry, '..') ||
+                    self::hasTraversalSegment($entry) ||
                     str_starts_with($entry, '/') ||
                     str_starts_with($entry, '\\') ||
                     preg_match('/^[A-Za-z]:[\\\\\\/]/', $entry)) {
@@ -3192,47 +3192,31 @@ class Updater
      * meant that a copy failing halfway (the full disk that usually caused the
      * rollback in the first place) left the installation with no app/ at all.
      * Now a failed copy leaves the destination exactly as it was.
+     *
+     * A destination that cannot be renamed (a mount point or a Docker volume:
+     * storage/plugins is the usual one) is restored in place instead, see
+     * restoreDirectoryInPlace().
+     *
+     * One failure does not stop the rollback: stopping at the first directory
+     * left everything after it (the remaining directories, both front
+     * controllers, version.json) at the NEW version next to an old app/. Every
+     * item is attempted, and a single exception at the end lists what failed.
      */
     private function restoreAppFiles(string $backupPath): void
     {
+        /** @var list<string> $failures */
+        $failures = [];
+
         foreach (self::APP_BACKUP_DIRS as $dir) {
             $sourcePath = $backupPath . '/' . $dir;
-            $destPath = $this->rootPath . '/' . $dir;
-
             if (!is_dir($sourcePath)) {
                 continue;
             }
-
-            // Siblings of the destination: same filesystem, so rename() works.
-            $suffix = bin2hex(random_bytes(4));
-            $sibling = dirname($destPath) . '/.' . basename($destPath);
-            $stagingPath = $sibling . '.rollback-' . $suffix;
-            $replacedPath = $sibling . '.replaced-' . $suffix;
-
             try {
-                $this->copyDirectoryRecursive($sourcePath, $stagingPath);
+                $this->restoreDirectory($sourcePath, $this->rootPath . '/' . $dir);
             } catch (\Throwable $e) {
-                $this->deleteDirectory($stagingPath);
-                throw $e;
-            }
-
-            $hadDest = is_dir($destPath);
-            if ($hadDest && !@rename($destPath, $replacedPath)) {
-                $cause = $this->describeWriteFailure($destPath);
-                $this->deleteDirectory($stagingPath);
-                throw new Exception(sprintf(__('Impossibile creare directory: %s — %s'), $dir, $cause));
-            }
-            if (!@rename($stagingPath, $destPath)) {
-                $cause = $this->describeWriteFailure($destPath);
-                // Put the directory back where it was before giving up.
-                if ($hadDest) {
-                    @rename($replacedPath, $destPath);
-                }
-                $this->deleteDirectory($stagingPath);
-                throw new Exception(sprintf(__('Impossibile creare directory: %s — %s'), $dir, $cause));
-            }
-            if ($hadDest) {
-                $this->deleteDirectory($replacedPath);
+                $failures[] = $dir . ': ' . $e->getMessage();
+                $this->debugLog('ERROR', 'Rollback: directory non ripristinata', ['dir' => $dir, 'error' => $e->getMessage()]);
             }
         }
 
@@ -3248,7 +3232,8 @@ class Updater
             if (!@copy($sourceFile, $stagingFile) || !@rename($stagingFile, $destFile)) {
                 $cause = $this->describeWriteFailure($destFile);
                 @unlink($stagingFile);
-                throw new Exception(sprintf(__('Errore nella copia del file: %s — %s'), $file, $cause));
+                $failures[] = $file . ': ' . $cause;
+                $this->debugLog('ERROR', 'Rollback: file non ripristinato', ['file' => $file, 'error' => $cause]);
             }
         }
 
@@ -3259,11 +3244,112 @@ class Updater
                 // version.json but old code — surface the error instead of
                 // silently leaving an inconsistent state.
                 $err = error_get_last();
+                $failures[] = 'version.json: ' . ($err['message'] ?? 'unknown');
                 $this->debugLog('ERROR', 'Rollback: impossibile ripristinare version.json', [
                     'error' => $err['message'] ?? 'unknown',
                 ]);
             }
         }
+
+        if ($failures !== []) {
+            throw new Exception(implode(' | ', $failures));
+        }
+    }
+
+    /**
+     * Put one directory back from its rollback copy: staged next to the
+     * destination and swapped in with rename(), or written in place when the
+     * destination cannot be renamed. Throws when neither works; a failure of
+     * the staging copy leaves the destination untouched.
+     */
+    private function restoreDirectory(string $sourcePath, string $destPath): void
+    {
+        // Siblings of the destination: same filesystem, so rename() works.
+        $suffix = bin2hex(random_bytes(4));
+        $sibling = dirname($destPath) . '/.' . basename($destPath);
+        $stagingPath = $sibling . '.rollback-' . $suffix;
+        $replacedPath = $sibling . '.replaced-' . $suffix;
+
+        try {
+            $this->copyDirectoryRecursive($sourcePath, $stagingPath);
+        } catch (\Throwable $e) {
+            $this->deleteDirectory($stagingPath);
+            throw $e;
+        }
+
+        $hadDest = is_dir($destPath);
+        $swapped = false;
+        if (!$hadDest) {
+            $swapped = @rename($stagingPath, $destPath);
+        } elseif (@rename($destPath, $replacedPath)) {
+            if (@rename($stagingPath, $destPath)) {
+                $swapped = true;
+                $this->deleteDirectory($replacedPath);
+            } else {
+                // Put the directory back where it was before trying in place.
+                @rename($replacedPath, $destPath);
+            }
+        }
+
+        if (!$swapped) {
+            // rename() refused: a mount point or a volume cannot be moved, but
+            // it can be written into.
+            $this->debugLog('WARNING', 'Rollback: rename non riuscito, ripristino sul posto', ['dest' => $destPath]);
+            try {
+                $this->restoreDirectoryInPlace($sourcePath, $destPath);
+            } finally {
+                $this->deleteDirectory($stagingPath);
+            }
+        }
+    }
+
+    /**
+     * Make $destPath equal to $sourcePath without renaming or removing the
+     * directory itself: overwrite every file from the rollback copy, then
+     * remove what the copy does not contain (files the failed update added).
+     * Symbolic links in the destination are left alone: the rollback copy
+     * never contains links, so their absence from it says nothing.
+     */
+    private function restoreDirectoryInPlace(string $sourcePath, string $destPath): void
+    {
+        $this->copyDirectoryRecursive($sourcePath, $destPath);
+
+        $sourcePath = rtrim(str_replace('\\', '/', $sourcePath), '/');
+        $destPath = rtrim(str_replace('\\', '/', $destPath), '/');
+        $iterator = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($destPath, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::CHILD_FIRST
+        );
+        foreach ($iterator as $item) {
+            if ($item->isLink()) {
+                continue;
+            }
+            $path = str_replace('\\', '/', $item->getPathname());
+            $counterpart = $sourcePath . substr($path, strlen($destPath));
+            if (file_exists($counterpart)) {
+                continue;
+            }
+            // nosemgrep: php.lang.security.unlink-use.unlink-use -- internal updater-controlled path under the installation root, not user input
+            $removed = $item->isDir() ? @rmdir($path) : @unlink($path);
+            if (!$removed && !$item->isDir()) {
+                throw new Exception(sprintf(
+                    __('Errore nella copia del file: %s — %s'),
+                    substr($path, strlen($destPath) + 1),
+                    $this->describeWriteFailure($path)
+                ));
+            }
+        }
+    }
+
+    /**
+     * True when a relative path has a ".." SEGMENT (a path traversal). Two
+     * dots inside a name ("a..b.json", "notes..old.txt") are an ordinary file
+     * name: refusing those made a single such file in a plugin's data stop the
+     * rollback copy, and with it the whole update, before it began.
+     */
+    private static function hasTraversalSegment(string $relativePath): bool
+    {
+        return in_array('..', explode('/', str_replace('\\', '/', $relativePath)), true);
     }
 
     /**
@@ -3301,7 +3387,7 @@ class Updater
             $relativePath = str_replace($source . '/', '', str_replace('\\', '/', $item->getPathname()));
 
             // Security: reject path traversal and null bytes
-            if (str_contains($relativePath, '..') || str_contains($relativePath, "\0")) {
+            if (self::hasTraversalSegment($relativePath) || str_contains($relativePath, "\0")) {
                 throw new Exception(sprintf(__('Percorso non valido nel pacchetto: %s'), $relativePath));
             }
 
@@ -3786,7 +3872,7 @@ class Updater
         foreach ($iterator as $item) {
             $relativePath = str_replace($source . '/', '', str_replace('\\', '/', $item->getPathname()));
 
-            if (str_contains($relativePath, '..') || str_contains($relativePath, "\0")) {
+            if (self::hasTraversalSegment($relativePath) || str_contains($relativePath, "\0")) {
                 continue; // copyDirectory will reject it; not a permission issue
             }
             if ($item->isLink()) {
@@ -3910,7 +3996,7 @@ class Updater
         foreach ($iterator as $item) {
             $relativePath = str_replace($source . '/', '', str_replace('\\', '/', $item->getPathname()));
 
-            if (str_contains($relativePath, '..') || str_contains($relativePath, "\0")) {
+            if (self::hasTraversalSegment($relativePath) || str_contains($relativePath, "\0")) {
                 throw new Exception(sprintf(__('Percorso non valido nel pacchetto: %s'), $relativePath));
             }
 

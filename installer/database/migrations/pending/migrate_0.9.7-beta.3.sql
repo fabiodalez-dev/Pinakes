@@ -76,16 +76,17 @@ DEALLOCATE PREPARE stmt;
 -- D5-A1. The mail transport chosen in the installer is the one in use.
 -- The installer (step 6) and ConfigStore store the driver as email.driver_mode,
 -- while the admin Email tab has always stored it twice, as driver_mode and as
--- type, with the same meaning. An installation whose Email tab was never saved
--- has driver_mode alone, and code reading email.type saw "mail" whatever the
--- installer was told. This writes email.type from driver_mode (smtp stays smtp,
--- every other driver sends through PHP mail). A pair saved from the admin is
--- already coherent and is left as it is, so nothing chosen there is replaced.
--- Idempotent: a second run finds every pair coherent.
+-- type. An installation whose Email tab was never saved has driver_mode alone.
+-- This creates the missing email.type from driver_mode (smtp stays smtp, every
+-- other driver sends through PHP mail) and does nothing else: where a type row
+-- already exists it is never rewritten, whatever its value, even when it does
+-- not agree with driver_mode. That pair is resolved at run time by
+-- EmailService, which reads driver_mode first.
+-- Idempotent: after the first run the type row exists and is not matched again.
 INSERT INTO system_settings (category, setting_key, setting_value)
 SELECT 'email', 'type', IF(LOWER(TRIM(d.setting_value)) = 'smtp', 'smtp', 'mail')
   FROM (SELECT setting_value FROM system_settings WHERE category = 'email' AND setting_key = 'driver_mode' AND TRIM(COALESCE(setting_value, '')) <> '') d
-ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value);
+ WHERE NOT EXISTS (SELECT 1 FROM (SELECT id FROM system_settings WHERE category = 'email' AND setting_key = 'type') t);
 
 -- D5-B3. German installations were seeded with the Italian default texts
 -- (footer, contact page, privacy page, cookie banner), because there was no

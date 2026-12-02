@@ -48,6 +48,8 @@ final class Review25Db extends mysqli
     public ?Closure $beforeEligibilityRead = null;
     /** Runs once, just before the open-loan check of one borrower on one title takes its locks. */
     public ?Closure $beforeBorrowerTitleLock = null;
+    /** Runs once, just before a queue promotion reads its next candidate. */
+    public ?Closure $beforePromotionScan = null;
     /** @var list<string> statements containing one of these fail as a refused grant would */
     public array $refuse = [];
 
@@ -71,6 +73,7 @@ final class Review25Db extends mysqli
             'beforeEligibilityRead' => str_starts_with($query, 'SELECT stato, tipo_utente, data_scadenza_tessera FROM utenti WHERE id = ?'),
             'beforeBorrowerTitleLock' => str_contains($query, 'FROM prestiti') && str_contains($query, 'WHERE libro_id = ? AND utente_id = ?')
                 && str_contains($query, 'FOR UPDATE'),
+            'beforePromotionScan' => str_contains($query, 'SELECT r.*, u.email, u.nome, u.cognome'),
         ] as $property => $matches) {
             if ($matches && $this->$property !== null) {
                 $work = $this->$property;
@@ -168,7 +171,7 @@ final class SettingsReview25
 
     public function reset(): void
     {
-        $this->db->beforeBookLock = $this->db->beforeCalendarLock = $this->db->beforeUserLock = $this->db->beforeEligibilityRead = $this->db->beforeBorrowerTitleLock = null;
+        $this->db->beforeBookLock = $this->db->beforeCalendarLock = $this->db->beforeUserLock = $this->db->beforeEligibilityRead = $this->db->beforeBorrowerTitleLock = $this->db->beforePromotionScan = null;
         $this->db->refuse = [];
         foreach ([$this->db, $this->other] as $connection) {
             $connection->rollback();

@@ -196,6 +196,73 @@ try {
     flowsCheck((flowsUserRow($db, $target)['stato'] ?? '') === 'attivo', 'A5.8 … nor suspended');
 
     // ─────────────────────────────────────────────────────────────────────
+    flowsSection('A5 (review). "Active" is not enough: the administrator left must be able to sign in');
+    // ─────────────────────────────────────────────────────────────────────
+    // The login form also requires a verified address. An imported or legacy
+    // administrator that is 'attivo' but never verified cannot sign in, so it
+    // must not count as "another administrator".
+    $db->query("UPDATE utenti SET stato = 'sospeso' WHERE tipo_utente = 'admin'");
+    $verified = flowsUser($db, 'a5r-verified', 'admin');
+    $unverified = flowsUser($db, 'a5r-unverified', 'admin', ['email_verificata' => '0']);
+    $asAdmin($verified);
+    $update($verified, ['stato' => 'sospeso']);
+    flowsCheck((flowsUserRow($db, $verified)['stato'] ?? '') === 'attivo', 'A5.9 the only administrator who can sign in is not suspended, though an unverified one is active');
+    $update($verified, ['tipo_utente' => 'staff']);
+    flowsCheck((flowsUserRow($db, $verified)['tipo_utente'] ?? '') === 'admin', 'A5.10 … nor demoted');
+    $asAdmin($unverified); // a session that claims to be the other administrator
+    $answer = $delete($verified);
+    flowsCheck(flowsUserRow($db, $verified) !== null && ($answer['body']['success'] ?? null) !== true, 'A5.11 … nor deleted', json_encode($answer));
+
+    $verified2 = flowsUser($db, 'a5r-verified2', 'admin');
+    $asAdmin($verified2);
+    $update($verified, ['tipo_utente' => 'staff']);
+    flowsCheck((flowsUserRow($db, $verified)['tipo_utente'] ?? '') === 'staff', 'A5.12 with a second administrator who can sign in, the first can be demoted');
+    $verified3 = flowsUser($db, 'a5r-verified3', 'admin');
+    $update($verified3, ['stato' => 'sospeso']);
+    flowsCheck((flowsUserRow($db, $verified3)['stato'] ?? '') === 'sospeso', 'A5.13 … or suspended');
+    $verified4 = flowsUser($db, 'a5r-verified4', 'admin');
+    $answer = $delete($verified4);
+    flowsCheck(flowsUserRow($db, $verified4) === null, 'A5.14 … or deleted', json_encode($answer));
+
+    // The other side: an administrator who cannot sign in is not "the last
+    // one" of anything, so removing it is never what the guard is for.
+    $answer = $delete($unverified);
+    flowsCheck(flowsUserRow($db, $unverified) === null, 'A5.15 an unverified administrator is deleted while one verified administrator remains', json_encode($answer));
+    $unverified2 = flowsUser($db, 'a5r-unverified2', 'admin', ['email_verificata' => '0']);
+    $db->query("UPDATE utenti SET stato = 'sospeso' WHERE id = {$verified2}");
+    $answer = $delete($unverified2);
+    flowsCheck(flowsUserRow($db, $unverified2) === null, 'A5.16 … and even when no administrator can sign in at that moment: it never could', json_encode($answer));
+    $unverified3 = flowsUser($db, 'a5r-unverified3', 'admin', ['email_verificata' => '0']);
+    $update($unverified3, ['tipo_utente' => 'staff']);
+    flowsCheck((flowsUserRow($db, $unverified3)['tipo_utente'] ?? '') === 'staff', 'A5.17 … and it can be demoted just the same');
+
+    // One definition: what the login form accepts, the PHP predicate and the
+    // SQL condition the guard counts with must agree on every combination.
+    $probePassword = 'Passw0rd-probe';
+    $probeHash = password_hash($probePassword, PASSWORD_BCRYPT, ['cost' => 4]);
+    $agree = true;
+    $detail = '';
+    foreach (['attivo', 'sospeso', 'scaduto'] as $state) {
+        foreach (['1', '0'] as $isVerified) {
+            $probe = flowsUser($db, "a5r-probe-{$state}-{$isVerified}", 'admin', ['stato' => $state, 'email_verificata' => $isVerified, 'password' => $probeHash]);
+            $row = flowsUserRow($db, $probe) ?? [];
+            foreach (array_keys($_SESSION) as $key) {
+                unset($_SESSION[$key]);
+            }
+            $_SERVER['REMOTE_ADDR'] = '203.0.113.' . (10 + $probe % 200);
+            (new AuthController())->login(flowsRequest('POST', '/login', ['email' => (string) $row['email'], 'password' => $probePassword]), new SlimResponse(), $db);
+            $signedIn = (int) ($_SESSION['user']['id'] ?? 0) === $probe;
+            $predicate = AuthController::canSignIn($row);
+            $sql = (int) $db->query('SELECT COUNT(*) FROM utenti WHERE id = ' . $probe . ' AND ' . AuthController::CAN_SIGN_IN_SQL)->fetch_row()[0] === 1;
+            if ($signedIn !== $predicate || $predicate !== $sql) {
+                $agree = false;
+                $detail .= " {$state}/{$isVerified}: login=" . var_export($signedIn, true) . ' php=' . var_export($predicate, true) . ' sql=' . var_export($sql, true);
+            }
+        }
+    }
+    flowsCheck($agree, 'A5.18 the login form, AuthController::canSignIn() and CAN_SIGN_IN_SQL agree on every state', trim($detail));
+
+    // ─────────────────────────────────────────────────────────────────────
     flowsSection('B1. The last access date is recorded');
     // ─────────────────────────────────────────────────────────────────────
     foreach (array_keys($_SESSION) as $key) {
