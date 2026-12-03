@@ -279,6 +279,20 @@ $t->check($result['updated'] === 0 && $result['imported'] === 1 && $countMine() 
 $result = $import([$row(['Book Id' => $crossId, 'Title' => $crossTitle, 'Primary Author' => $author, 'ISBNs' => '[' . $same10 . ']'])]);
 $t->check($result['updated'] === 1 && $result['imported'] === 0, 'the ISBN-10 of the same book still updates it', json_encode($result));
 
+// ── 4f. a barcode that is not an ISBN is not reduced to its digits ────────────
+// The ean column is free text (an inventory barcode such as "INV-A1"). Keeping
+// only its digits made "INV-A1" and "INV-B1" the same identity "1", so two
+// editions with different ISBN-13 looked like one and the Book Id + title
+// fallback could overwrite the local book.
+$t->section('4f. non-ISBN barcodes stay distinct');
+$conflict = (new ReflectionClass(\App\Controllers\LibraryThingImportController::class))->getMethod('conflictingIdentifiers');
+[$dune13] = $pair('9' . substr($digits, 0, 8));
+[$other13, $other10b] = $pair('7' . substr($digits, 0, 8));
+$t->check($conflict->invoke(null, ['isbn13' => $dune13, 'ean' => 'INV-A1'], ['isbn13' => $other13, 'ean' => 'INV-B1']) === true, 'two different inventory barcodes do not make two editions one', 'INV-A1 vs INV-B1');
+$t->check($conflict->invoke(null, ['isbn13' => $dune13, 'ean' => 'INV-A1'], ['isbn13' => $other13, 'ean' => 'inv-a1 ']) === false, 'the same barcode, case and spacing aside, is still shared');
+$t->check($conflict->invoke(null, ['isbn13' => $other13], ['isbn10' => $other10b]) === false, 'an ISBN-10 and its ISBN-13 are still the same book');
+$t->check($conflict->invoke(null, ['isbn13' => $other13], ['ean' => substr($other13, 0, 3) . '-' . substr($other13, 3)]) === false, 'a hyphenated EAN-13 equals the same ISBN-13');
+
 // ── 4c. a refused row creates nothing and counts nothing ─────────────────────
 // The row names a publisher (and an author) the catalogue does not have yet,
 // then upsertBook() refuses it (same Book Id, another title). The publisher
