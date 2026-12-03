@@ -74,15 +74,23 @@ foreach (['HOST', 'USER', 'PASS', 'NAME', 'PORT', 'SOCKET'] as $part) {
 $socket = $env['DB_SOCKET'];
 $dbHost = $env['DB_HOST'] !== '' ? $env['DB_HOST'] : 'localhost';
 $dbPort = (int) ($env['DB_PORT'] !== '' ? $env['DB_PORT'] : 3306);
-$connect = static function (?string $database) use ($env, $socket, $dbHost, $dbPort): mysqli {
-    $db = new mysqli($dbHost, $env['DB_USER'], $env['DB_PASS'], $database, $dbPort, $socket !== '' ? $socket : null);
+// One transport for mysqli AND PDO. mysqli uses the socket only when the host
+// is "localhost" (with E2E_DB_HOST=127.0.0.1 it goes over TCP and ignores
+// DB_SOCKET); the PDO DSN below makes the same choice, so both reach the
+// same server.
+$useSocket = $socket !== '' && strtolower($dbHost) === 'localhost';
+$connect = static function (?string $database) use ($env, $socket, $dbHost, $dbPort, $useSocket): mysqli {
+    $db = $useSocket
+        ? new mysqli('localhost', $env['DB_USER'], $env['DB_PASS'], $database, $dbPort, $socket)
+        : new mysqli($dbHost, $env['DB_USER'], $env['DB_PASS'], $database, $dbPort);
     $db->set_charset('utf8mb4');
     return $db;
 };
 
 $sandbox = ($env['DB_NAME'] !== '' ? $env['DB_NAME'] : 'pinakes_test') . '_d5z39';
-// Never the configured database: the sandbox is dropped and recreated.
-$realNames = array_map('strtolower', array_filter([$env['DB_NAME'], (string) ($dotenv['DB_NAME'] ?? '')]));
+// Never a configured database (E2E_DB_NAME, the .env DB_NAME, a DB_NAME the
+// process environment carries): the sandbox is dropped and recreated.
+$realNames = array_map('strtolower', array_filter([$env['DB_NAME'], (string) ($dotenv['DB_NAME'] ?? ''), (string) (getenv('DB_NAME') ?: '')], static fn (string $n): bool => $n !== ''));
 if (preg_match('/^[A-Za-z0-9_]{1,64}$/', $sandbox) !== 1 || in_array(strtolower($sandbox), $realNames, true)) {
     fwrite(STDERR, "refusing sandbox database name '{$sandbox}'\n");
     exit(1);
@@ -110,8 +118,8 @@ try {
     );
     $pluginId = (int) $db->insert_id;
 
-    // Same server as $connect(): the socket, or host AND port over TCP.
-    $dsn = ($socket !== '' ? "mysql:unix_socket={$socket};" : "mysql:host={$dbHost};port={$dbPort};")
+    // Same server as $connect(): the same transport choice ($useSocket).
+    $dsn = ($useSocket ? "mysql:unix_socket={$socket};" : "mysql:host={$dbHost};port={$dbPort};")
         . "dbname={$sandbox};charset=utf8mb4";
     $pdo = new PDO($dsn, $env['DB_USER'], $env['DB_PASS'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 

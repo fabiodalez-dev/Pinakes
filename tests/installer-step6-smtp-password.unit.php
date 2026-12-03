@@ -207,8 +207,15 @@ $appReads = static function (string $siteDir, string $value, array $processEnv) 
     $code = 'require ' . var_export($ROOT . '/vendor/autoload.php', true) . ';'
         . 'Dotenv\\Dotenv::createImmutable(' . var_export($siteDir, true) . ')->safeLoad();'
         . 'echo json_encode(App\\Support\\SettingsEncryption::decrypt(' . var_export($value, true) . ', "email", "smtp_password"));';
-    $env = array_merge(array_filter(getenv(), static fn ($k): bool => !in_array($k, ['PLUGIN_ENCRYPTION_KEY', 'APP_KEY'], true), ARRAY_FILTER_USE_KEY), $processEnv);
-    $proc = proc_open([PHP_BINARY, '-r', $code], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
+    $env = array_filter(getenv(), static fn ($k): bool => !in_array($k, ['PLUGIN_ENCRYPTION_KEY', 'APP_KEY'], true), ARRAY_FILTER_USE_KEY);
+    // Through env(1): proc_open() drops a variable whose value is empty, and
+    // an exported-but-empty key is exactly what section D needs to pass.
+    $cmd = ['/usr/bin/env'];
+    foreach ($processEnv as $name => $value) {
+        $cmd[] = $name . '=' . $value;
+    }
+    $cmd = array_merge($cmd, [PHP_BINARY, '-r', $code]);
+    $proc = proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
     $out = stream_get_contents($pipes[1]);
     stream_get_contents($pipes[2]);
     proc_close($proc);
@@ -220,6 +227,49 @@ $check($stored !== null && $appReads($site, $stored, ['PLUGIN_ENCRYPTION_KEY' =>
 $site = $mkSite("APP_ENV=production\nPLUGIN_ENCRYPTION_KEY={$envKey}\n");
 $stored = $valueOf($runStep6($site, $password)['rows'], 'smtp_password');
 $check($stored !== null && $appReads($site, $stored, []) === json_encode($password), 'key only in .env: the application decrypts it too');
+
+// ---------------------------------------------------------------------------
+echo "D. PLUGIN_ENCRYPTION_KEY exported EMPTY by the process environment\n";
+// ---------------------------------------------------------------------------
+// The immutable Dotenv keeps a variable the environment already defines, even
+// empty: the .env value never reaches the application, which then falls back
+// to APP_KEY. Step 6 must encrypt with that same key, not with the .env one.
+$appKey = bin2hex(random_bytes(32));
+$site = $mkSite("APP_ENV=production\nPLUGIN_ENCRYPTION_KEY={$envKey}\n");
+$processEnv = ['PLUGIN_ENCRYPTION_KEY' => '', 'APP_KEY' => $appKey];
+try {
+    $run = $runStep6($site, $password, $processEnv);
+} finally {
+    putenv('PLUGIN_ENCRYPTION_KEY');
+    putenv('APP_KEY');
+}
+$stored = $valueOf($run['rows'], 'smtp_password');
+$check($stored !== null && str_starts_with($stored, 'ENC:v2:'), 'D1 the password is stored encrypted');
+$check($stored !== null && $appReads($site, $stored, $processEnv) === json_encode($password),
+    'D2 empty PLUGIN_ENCRYPTION_KEY + APP_KEY in the environment: the application (APP_KEY) decrypts it');
+// Empty in the environment, APP_KEY only in .env: the application uses the
+// .env APP_KEY (Dotenv fills in the variable the environment lacks).
+$site = $mkSite("APP_ENV=production\nPLUGIN_ENCRYPTION_KEY={$envKey}\nAPP_KEY={$appKey}\n");
+$processEnv = ['PLUGIN_ENCRYPTION_KEY' => ''];
+try {
+    $run = $runStep6($site, $password, $processEnv);
+} finally {
+    putenv('PLUGIN_ENCRYPTION_KEY');
+}
+$stored = $valueOf($run['rows'], 'smtp_password');
+$check($stored !== null && $appReads($site, $stored, $processEnv) === json_encode($password),
+    'D3 empty PLUGIN_ENCRYPTION_KEY, APP_KEY only in .env: the application decrypts it');
+// Both exported empty: the application has no key at all, so step 6 must
+// fail closed instead of encrypting with a .env key nobody will read.
+$site = $mkSite("APP_ENV=production\nPLUGIN_ENCRYPTION_KEY={$envKey}\nAPP_KEY={$appKey}\n");
+try {
+    $run = $runStep6($site, $password, ['PLUGIN_ENCRYPTION_KEY' => '', 'APP_KEY' => '']);
+} finally {
+    putenv('PLUGIN_ENCRYPTION_KEY');
+    putenv('APP_KEY');
+}
+$check(str_contains($run['html'], 'Chiave di cifratura non disponibile') && $valueOf($run['rows'], 'smtp_password') === null,
+    'D4 both exported empty: step 6 reports the missing key and stores nothing');
 
 // Cleanup
 $rm = static function (string $dir) use (&$rm): void {

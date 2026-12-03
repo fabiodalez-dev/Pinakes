@@ -107,9 +107,20 @@ $connect = static function (?string $database) use ($env, $socket, $dbHost, $dbP
     $db->set_charset('utf8mb4');
     return $db;
 };
-$sandboxPrefix = (string) ($env['DB_NAME'] ?? 'pinakes_test') . '_d5imp_';
+// Sandbox names: <DB_NAME>_d5imp_<suffix>. The prefix keeps the start of the
+// configured name (a developer account is granted on its own prefix, e.g.
+// fabiodal_biblioteca_wt%), but a long name must leave room for the suffixes
+// within MySQL's 64 characters: it is then cut and a short hash of the whole
+// name keeps two long names apart.
+$sandboxBase = (string) preg_replace('/[^A-Za-z0-9_]/', '', (string) ($env['DB_NAME'] ?? 'pinakes_test'));
+$sandboxSuffixRoom = 8; // the longest suffix below is "client"
+$sandboxPrefix = $sandboxBase . '_d5imp_';
+if (strlen($sandboxPrefix) + $sandboxSuffixRoom > 64) {
+    $hash = '_' . substr(sha1($sandboxBase), 0, 6);
+    $sandboxPrefix = substr($sandboxBase, 0, 64 - $sandboxSuffixRoom - strlen('_d5imp_') - strlen($hash)) . $hash . '_d5imp_';
+}
 // Every sandbox is dropped and recreated: never one named like the configured database.
-$realNames = array_map('strtolower', array_filter([(string) ($env['DB_NAME'] ?? ''), (string) ($dotenv['DB_NAME'] ?? '')]));
+$realNames = array_map('strtolower', array_filter([(string) ($env['DB_NAME'] ?? ''), (string) ($dotenv['DB_NAME'] ?? ''), (string) (getenv('DB_NAME') ?: '')], static fn (string $n): bool => $n !== ''));
 
 // The installer shells out to a client called `mysql`. Whether one is on the
 // PATH and can reach this server depends on the machine (a MariaDB server image

@@ -52,11 +52,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 // in what is missing. On a fresh install the .env the wizard
                 // wrote is the only source: its keys are in the installer's
                 // config, not in $_ENV (index.php exports them for a reinstall
-                // only).
+                // only). A variable the environment defines EMPTY is kept
+                // empty too (Dotenv never overwrites a defined variable): the
+                // application then moves on to APP_KEY, and so does this.
                 $encKeyRaw = '';
                 foreach (['PLUGIN_ENCRYPTION_KEY', 'APP_KEY'] as $encKeyName) {
-                    $encKeyRaw = (string) ($_ENV[$encKeyName] ?? (getenv($encKeyName) ?: ''));
-                    if ($encKeyRaw === '') {
+                    if (array_key_exists($encKeyName, $_ENV)) {
+                        $encKeyRaw = is_scalar($_ENV[$encKeyName]) ? (string) $_ENV[$encKeyName] : '';
+                    } elseif (getenv($encKeyName) !== false) {
+                        $encKeyRaw = (string) getenv($encKeyName);
+                    } else {
                         $encKeyRaw = $installer->getEnvValue($encKeyName);
                     }
                     if ($encKeyRaw !== '') {

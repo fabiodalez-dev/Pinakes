@@ -742,9 +742,11 @@ function runSettingsBackfillsAfterUpgrade(\mysqli $db, string $rootPath, array $
     // The repairs encrypt with the application key. This script reads .env
     // into an array and never into the environment, so hand the key over the
     // way the application's immutable Dotenv does: a value the process
-    // environment already has wins, .env fills in only what is missing.
+    // environment already has wins, .env fills in only what is missing. A
+    // variable the environment defines EMPTY counts as defined (Dotenv keeps
+    // it): SettingsEncryption then moves on to APP_KEY, as the application does.
     foreach (['PLUGIN_ENCRYPTION_KEY', 'APP_KEY'] as $keyName) {
-        $inProcess = (string) ($_ENV[$keyName] ?? '') !== '' || (string) getenv($keyName) !== '';
+        $inProcess = array_key_exists($keyName, $_ENV) || getenv($keyName) !== false;
         if (!$inProcess && (string) ($env[$keyName] ?? '') !== '') {
             $_ENV[$keyName] = (string) $env[$keyName];
         }

@@ -63,7 +63,7 @@ $hash = password_hash($password, PASSWORD_BCRYPT, ['cost' => 4]);
 $run = bin2hex(random_bytes(3));
 $ip = static fn (int $n): string => '203.0.' . (hexdec(substr($run, 0, 2)) % 250) . '.' . $n;
 
-/** One app sign-in: [HTTP status, error code or 'ok']. */
+/** One app sign-in: [HTTP status, error code, 'ok' (200 + a token) or 'no_token', headers, body size]. */
 $app = static function (string $email, string $pwd, string $remoteAddr) use ($db): array {
     $_SERVER['REMOTE_ADDR'] = $remoteAddr;
     $request = (new ServerRequestFactory())->createServerRequest('POST', '/api/v1/auth/login', ['REMOTE_ADDR' => $remoteAddr])
@@ -71,7 +71,16 @@ $app = static function (string $email, string $pwd, string $remoteAddr) use ($db
         ->withBody((new StreamFactory())->createStream((string) json_encode(['email' => $email, 'password' => $pwd, 'device_name' => 'test'])));
     $response = (new AppAuthController($db))->login($request, new SlimResponse());
     $body = json_decode((string) $response->getBody(), true);
-    $code = is_array($body) && isset($body['error']) ? (string) ($body['error']['code'] ?? $body['error']) : 'ok';
+    // 'ok' only for a real sign-in: HTTP 200 with a non-empty data.token. A
+    // body that is empty, not JSON or without a token is not a success.
+    $token = is_array($body) && is_array($body['data'] ?? null) ? ($body['data']['token'] ?? null) : null;
+    if ($response->getStatusCode() === 200 && is_string($token) && $token !== '') {
+        $code = 'ok';
+    } elseif (is_array($body) && isset($body['error'])) {
+        $code = is_array($body['error']) ? (string) ($body['error']['code'] ?? 'error') : (string) $body['error'];
+    } else {
+        $code = 'no_token';
+    }
     return [$response->getStatusCode(), $code, $response->getHeaders(), $response->getBody()->getSize()];
 };
 /** One web sign-in; true when refused as wrong credentials. */

@@ -25,21 +25,18 @@ require __DIR__ . '/../vendor/autoload.php';
 use App\Support\RateLimiter;
 
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
-$env = [];
-foreach (preg_split('/\r?\n/', (string) @file_get_contents(dirname(__DIR__) . '/.env')) as $line) {
-    if (str_contains($line, '=') && !str_starts_with(trim($line), '#')) {
-        [$k, $v] = explode('=', $line, 2);
-        $env[trim($k)] = trim(trim($v), "\"'");
-    }
-}
-$socket = getenv('E2E_DB_SOCKET') ?: ($env['DB_SOCKET'] ?? '');
-$user = getenv('E2E_DB_USER') ?: ($env['DB_USER'] ?? '');
-$pass = getenv('E2E_DB_PASS') ?: ($env['DB_PASS'] ?? '');
-$name = getenv('E2E_DB_NAME') ?: ($env['DB_NAME'] ?? '');
+// E2E_DB_* first, then .env decoded as the application decodes it (Dotenv):
+// a DB_PASS written "p\$ss" reaches MySQL as p$ss.
+require_once __DIR__ . '/helpers/hardening-sandbox-db.php';
+$cfg = hardeningDbSettings();
+$socket = $cfg['socket'];
+$user = $cfg['user'];
+$pass = $cfg['pass'];
+$name = $cfg['base'];
 try {
     $db = $socket !== '' && file_exists($socket)
         ? new mysqli(null, $user, $pass, $name, 0, $socket)
-        : new mysqli(getenv('E2E_DB_HOST') ?: ($env['DB_HOST'] ?? '127.0.0.1'), $user, $pass, $name, (int) (getenv('E2E_DB_PORT') ?: ($env['DB_PORT'] ?? 3306)));
+        : new mysqli($cfg['host'] !== '' ? $cfg['host'] : '127.0.0.1', $user, $pass, $name, $cfg['port']);
     $db->set_charset('utf8mb4');
 } catch (Throwable $e) {
     fwrite(STDERR, "FAIL: database unreachable — this suite is mandatory: {$e->getMessage()}\n");

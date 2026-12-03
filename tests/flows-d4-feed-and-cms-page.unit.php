@@ -57,9 +57,38 @@ try {
     D4::check(str_contains(strtolower($open['headers']['vary'] ?? ''), 'cookie'), 'public site: caches are told the feed varies with the visitor (language cookie)', $open['headers']['vary'] ?? '(no Vary)');
 
     D4::setSetting($db, 'advanced', 'private_mode', '1');
-    $closed = D4::get($db, '/feed.xml');
+    // public/index.php puts PrivateModeMiddleware in front of every route, and
+    // web.php (what D4::app() builds) does not: the feed goes through it here,
+    // so the login wall is part of what runs.
+    $throughGate = static function (?array $user) use ($db): array {
+        $sessionBefore = $_SESSION['user'] ?? null;
+        if ($user === null) {
+            unset($_SESSION['user']);
+        } else {
+            $_SESSION['user'] = $user;
+        }
+        try {
+            $request = (new Slim\Psr7\Factory\ServerRequestFactory())->createServerRequest('GET', '/feed.xml', ['REMOTE_ADDR' => '127.0.0.1']);
+            $response = (new App\Middleware\PrivateModeMiddleware())->process($request, D4::app($db));
+            $headers = [];
+            foreach ($response->getHeaders() as $name => $values) {
+                $headers[strtolower($name)] = implode("\n", $values);
+            }
+            return ['status' => $response->getStatusCode(), 'headers' => $headers, 'body' => (string) $response->getBody()];
+        } finally {
+            if ($sessionBefore === null) {
+                unset($_SESSION['user']);
+            } else {
+                $_SESSION['user'] = $sessionBefore;
+            }
+        }
+    };
+    $anonymous = $throughGate(null);
+    D4::check($anonymous['status'] === 302 && str_contains($anonymous['headers']['location'] ?? '', RouteTranslator::route('login')),
+        'private site: an anonymous request for the feed is sent to the login page', 'status ' . $anonymous['status'] . ' ' . ($anonymous['headers']['location'] ?? ''));
+    $closed = $throughGate(['id' => 1, 'tipo_utente' => 'standard', 'stato' => 'attivo']);
     $cc = strtolower($closed['headers']['cache-control'] ?? '');
-    D4::check($closed['status'] === 200, 'private site: the route still answers the (already authenticated) request', 'status ' . $closed['status'] . ' ' . $closed['error']);
+    D4::check($closed['status'] === 200 && str_contains($closed['body'], '<rss'), 'private site: a signed-in reader gets the feed through the login wall', 'status ' . $closed['status']);
     D4::check(!str_contains($cc, 'public') && !str_contains($cc, 's-maxage'), 'private site: the feed is not marked for shared caches', $cc);
     D4::check(str_contains($cc, 'private') && str_contains($cc, 'no-store'), 'private site: private, no-store', $cc);
     D4::restoreSetting($db, 'advanced', 'private_mode', $privateRow);

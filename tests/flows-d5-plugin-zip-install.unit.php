@@ -118,8 +118,9 @@ $connect = static function (?string $database) use ($env, $socket): mysqli {
     return $db;
 };
 $sandbox = ($env['DB_NAME'] !== '' ? $env['DB_NAME'] : 'pinakes_test') . '_d5zip';
-// Never the configured database: the sandbox is dropped and recreated.
-$realNames = array_map('strtolower', array_filter([$env['DB_NAME'], (string) ($dotenv['DB_NAME'] ?? '')]));
+// Never a configured database (E2E_DB_NAME, the .env DB_NAME, a DB_NAME the
+// process environment carries): the sandbox is dropped and recreated.
+$realNames = array_map('strtolower', array_filter([$env['DB_NAME'], (string) ($dotenv['DB_NAME'] ?? ''), (string) (getenv('DB_NAME') ?: '')], static fn (string $n): bool => $n !== ''));
 if (preg_match('/^[A-Za-z0-9_]{1,64}$/', $sandbox) !== 1 || in_array(strtolower($sandbox), $realNames, true)) {
     fwrite(STDERR, "refusing sandbox database name '{$sandbox}'\n");
     exit(1);

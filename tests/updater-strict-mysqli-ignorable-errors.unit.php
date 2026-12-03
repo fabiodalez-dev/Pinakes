@@ -54,10 +54,19 @@ $cfg = static function (string $part) use ($dotenv): string {
 };
 $socket = $cfg('SOCKET') !== '' ? $cfg('SOCKET') : null;
 $configuredDb = $cfg('NAME');
-$sandbox = getenv('E2E_MIG_DB') ?: preg_replace('/^fabiodal_biblioteca_/', 'fabiodal_', $configuredDb) . '_updstrict';
+// An override is taken as given, "0" included (false or '' mean "none").
+$migOverride = getenv('E2E_MIG_DB');
+$sandbox = $migOverride !== false && $migOverride !== ''
+    ? $migOverride
+    : preg_replace('/^fabiodal_biblioteca_/', 'fabiodal_', $configuredDb) . '_updstrict';
 // The sandbox is dropped, recreated and dropped again: refuse any name that is
-// the application's database (E2E_DB_NAME or the .env DB_NAME) before a DROP.
-$realNames = array_map('strtolower', array_filter([$configuredDb, (string) ($dotenv['DB_NAME'] ?? '')]));
+// the application's database (E2E_DB_NAME, the .env DB_NAME, a DB_NAME the
+// process environment carries) before a DROP. Only empty names are dropped
+// from the list: "0" is a database name like any other.
+$realNames = array_map('strtolower', array_filter(
+    [$configuredDb, (string) ($dotenv['DB_NAME'] ?? ''), (string) (getenv('DB_NAME') ?: '')],
+    static fn (string $n): bool => $n !== ''
+));
 if (preg_match('/^[A-Za-z0-9_]{1,64}$/', $sandbox) !== 1 || in_array(strtolower($sandbox), $realNames, true)) {
     fwrite(STDERR, "refusing sandbox database name '{$sandbox}': invalid, or the configured database\n");
     exit(1);

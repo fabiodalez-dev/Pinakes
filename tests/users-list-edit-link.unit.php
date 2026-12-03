@@ -62,12 +62,9 @@ try {
         foreach ($rows as $row) {
             $id = (int) $row['id'];
             $_SESSION['user'] = $user;
-            try {
-                $status = (new UsersController())->editForm(flowsRequest('GET', '/admin/users/edit/' . $id), new SlimResponse(), $db, $id)->getStatusCode();
-            } catch (\Throwable $e) {
-                // Past the permission gate; the page itself is not under test.
-                $status = 200;
-            }
+            // An exception is a failure, not "the form opens": it may come
+            // before the permission gate. The outer catch records it.
+            $status = (new UsersController())->editForm(flowsRequest('GET', '/admin/users/edit/' . $id), new SlimResponse(), $db, $id)->getStatusCode();
             $opens = $status !== 403;
             $flag = $row['can_edit'] ?? null;
             flowsCheck($flag === $opens,

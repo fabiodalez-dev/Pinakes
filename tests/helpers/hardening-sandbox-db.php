@@ -20,22 +20,14 @@ declare(strict_types=1);
 /**
  * Connection settings: E2E_DB_* first, then the checkout's .env.
  *
- * @return array{user: string, pass: string, host: string, port: int, socket: string, base: string, envName: string}
+ * @return array{user: string, pass: string, host: string, port: int, socket: string, base: string, envName: string, processName: string}
  */
 function hardeningDbSettings(): array
 {
     require_once dirname(__DIR__, 2) . '/vendor/autoload.php';
     // Decoded like the application does (vlucas/phpdotenv): quotes and
     // escapes, so a password such as "p\$ss" reaches MySQL as p$ss.
-    $dotenv = [];
-    $raw = (string) @file_get_contents(dirname(__DIR__, 2) . '/.env');
-    if ($raw !== '') {
-        try {
-            $dotenv = \Dotenv\Dotenv::parse($raw);
-        } catch (\Throwable) {
-            $dotenv = [];
-        }
-    }
+    $dotenv = hardeningReadDotenv((string) @file_get_contents(dirname(__DIR__, 2) . '/.env'));
     $cfg = static fn (string $e2e, string $plain): string => (string) (getenv($e2e) ?: ($dotenv[$plain] ?? ''));
     return [
         'user' => $cfg('E2E_DB_USER', 'DB_USER'),
@@ -45,7 +37,48 @@ function hardeningDbSettings(): array
         'socket' => $cfg('E2E_DB_SOCKET', 'DB_SOCKET'),
         'base' => $cfg('E2E_DB_NAME', 'DB_NAME'),
         'envName' => (string) ($dotenv['DB_NAME'] ?? ''),
+        // The application reads DB_NAME from the process environment first.
+        'processName' => (string) (getenv('DB_NAME') ?: ''),
     ];
+}
+
+/**
+ * The .env decoded as phpdotenv decodes it. A file the parser refuses (one
+ * malformed line) must not hide DB_NAME: the sandbox guards compare against
+ * it before dropping anything. Then every KEY=value line is read on its own,
+ * quotes trimmed, and the lines the parser would refuse are simply skipped.
+ *
+ * @return array<string, string>
+ */
+function hardeningReadDotenv(string $raw): array
+{
+    if (trim($raw) === '') {
+        return [];
+    }
+    try {
+        return array_map(static fn ($v): string => (string) $v, \Dotenv\Dotenv::parse($raw));
+    } catch (\Throwable) {
+        $values = [];
+        foreach (preg_split('/\r?\n/', $raw) ?: [] as $line) {
+            $line = trim($line);
+            if ($line === '' || str_starts_with($line, '#') || !str_contains($line, '=')) {
+                continue;
+            }
+            [$key, $value] = explode('=', $line, 2);
+            $key = trim((string) preg_replace('/^export\s+/', '', trim($key)));
+            if (preg_match('/^[A-Za-z_][A-Za-z0-9_.]*$/', $key) !== 1) {
+                continue;
+            }
+            try {
+                // One line at a time: quotes and escapes still decoded where
+                // the line alone is valid.
+                $values += \Dotenv\Dotenv::parse($key . '=' . trim($value));
+            } catch (\Throwable) {
+                $values[$key] = trim(trim($value), "\"'");
+            }
+        }
+        return array_map(static fn ($v): string => (string) $v, $values);
+    }
 }
 
 /** A new connection to $database ('' = none selected), strict error mode. */
@@ -73,7 +106,7 @@ function hardeningSandboxDb(string $tag): ?array
     }
 
     $name = substr(preg_replace('/[^A-Za-z0-9_]/', '', $s['base']) . '_hb' . preg_replace('/[^a-z0-9]/', '', strtolower($tag)), 0, 64);
-    $real = array_map('strtolower', array_filter([$s['base'], $s['envName']], static fn (string $n): bool => $n !== ''));
+    $real = array_map('strtolower', array_filter([$s['base'], $s['envName'], $s['processName']], static fn (string $n): bool => $n !== ''));
     if (in_array(strtolower($name), $real, true)) {
         throw new RuntimeException("sandbox name '{$name}' is a real database");
     }

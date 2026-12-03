@@ -23,6 +23,8 @@ declare(strict_types=1);
  *   C. Every backfill the admin updater runs is run by the CLI too (same
  *      labels, same order): the two paths share one list.
  *   D. A second run changes nothing.
+ *   E. PLUGIN_ENCRYPTION_KEY exported empty: the secret is encrypted with
+ *      APP_KEY, as the application resolves it, never with the .env value.
  *
  * Needs MySQL (sandbox <DB_NAME>_mubf, dropped at the end).
  * Run: php tests/manual-upgrade-settings-backfills.unit.php
@@ -57,9 +59,24 @@ foreach (D4::$env as $key => $value) {
 }
 $restoreEncryptionKey = D4::ensureEncryptionKey();
 
+// Read before D4::db(): it exports the slot's own DB_NAME to the process.
+$processDbName = (string) (getenv('DB_NAME') ?: '');
 $slot = D4::db();
 $slotName = (string) $slot->query('SELECT DATABASE()')->fetch_row()[0];
 $sandboxName = $slotName . '_mubf';
+// The sandbox is dropped and recreated: never one of the databases this
+// checkout is configured with (the slot E2E_DB_NAME picks, the .env DB_NAME,
+// a DB_NAME the process environment carries), checked before the first DROP.
+$configuredNames = array_map('strtolower', array_filter([
+    $slotName,
+    (string) (getenv('E2E_DB_NAME') ?: ''),
+    (string) (D4::$env['DB_NAME'] ?? ''),
+    $processDbName,
+], static fn (string $n): bool => $n !== ''));
+if (preg_match('/^[A-Za-z0-9_]{1,64}$/', $sandboxName) !== 1 || in_array(strtolower($sandboxName), $configuredNames, true)) {
+    fwrite(STDERR, "refusing sandbox database name '{$sandboxName}': it is a configured database\n");
+    exit(1);
+}
 $secret = '6Lmanual-SECRET-' . bin2hex(random_bytes(6));
 $sandbox = null;
 
@@ -132,6 +149,54 @@ try {
         $cliStep($sandbox, D4::$root, ['PLUGIN_ENCRYPTION_KEY' => $dotEnvKey]);
     }
     D4::check([$raw(), $switches(), $sandbox->query('SELECT setting_key, setting_value FROM plugin_settings ORDER BY setting_key')->fetch_all()] === $snapshot, 'every row is byte for byte the same');
+
+    D4::section('E. PLUGIN_ENCRYPTION_KEY exported EMPTY: the backfill uses the key the application uses');
+    // The application's immutable Dotenv keeps a variable the environment
+    // defines, even empty, and SettingsEncryption then falls back to APP_KEY.
+    // The backfill must encrypt with that key, not with the .env one. Run in a
+    // process of its own, started with the empty variable really exported.
+    $stmt = $sandbox->prepare("UPDATE system_settings SET setting_value = ? WHERE category = 'contacts' AND setting_key = 'recaptcha_secret_key'");
+    $stmt->bind_param('s', $secret);
+    $stmt->execute();
+    $stmt->close();
+    $appKey = 'mubf-app-key-' . bin2hex(random_bytes(12));
+    $fileKey = 'mubf-file-key-' . bin2hex(random_bytes(12));
+    $child = tempnam(sys_get_temp_dir(), 'mu_backfills_child_');
+    file_put_contents($child, '<?php
+require ' . var_export(__DIR__ . '/helpers/flows-d4-harness.php', true) . ';
+$source = (string) file_get_contents(D4::$root . "/scripts/manual-upgrade.php");
+$start = strpos($source, "// POST-UPGRADE SETTINGS BACKFILLS");
+$end = strpos($source, "// LOGIN THROTTLE STATE");
+eval("namespace ManualUpgradeFixture;\n" . substr($source, $start, $end - $start));
+$db = D4::connect($argv[1]);
+foreach (ManualUpgradeFixture\runSettingsBackfillsAfterUpgrade($db, D4::$root, ["PLUGIN_ENCRYPTION_KEY" => $argv[2]]) as $line) {
+    echo $line, "\n";
+}
+');
+    $childEnv = array_filter(getenv(), static fn ($k): bool => !in_array($k, ['PLUGIN_ENCRYPTION_KEY', 'APP_KEY'], true), ARRAY_FILTER_USE_KEY);
+    // Through env(1): proc_open() drops a variable whose value is empty.
+    $proc = proc_open(
+        ['/usr/bin/env', 'PLUGIN_ENCRYPTION_KEY=', 'APP_KEY=' . $appKey, PHP_BINARY, $child, $sandboxName, $fileKey],
+        [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+        $pipes,
+        null,
+        $childEnv
+    );
+    $childOut = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+    $childExit = proc_close($proc);
+    @unlink($child);
+    D4::check($childExit === 0, 'the manual upgrade step ran', trim((string) $childOut));
+    $stored = (string) $raw();
+    $decryptWith = static function (string $value, string $rawKey): string|false {
+        if (!str_starts_with($value, 'ENC:v2:')) {
+            return false;
+        }
+        $bin = (string) base64_decode(substr($value, 7), true);
+        return openssl_decrypt(substr($bin, 28), 'aes-256-gcm', hash('sha256', $rawKey, true), OPENSSL_RAW_DATA,
+            substr($bin, 0, 12), substr($bin, 12, 16), "pinakes-settings-v2\0contacts\0recaptcha_secret_key");
+    };
+    D4::check($decryptWith($stored, $appKey) === $secret, 'the secret decrypts with APP_KEY, the key the application uses', substr($stored, 0, 14));
+    D4::check($decryptWith($stored, $fileKey) === false, 'and not with the .env PLUGIN_ENCRYPTION_KEY the application never sees');
 } finally {
     if ($sandbox !== null) {
         $sandbox->close();

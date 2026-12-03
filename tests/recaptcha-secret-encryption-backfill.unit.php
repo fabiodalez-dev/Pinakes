@@ -69,13 +69,16 @@ foreach (D4::$env as $key => $value) {
 // An environment without any encryption key (CI) gets one for this run.
 $restoreEncryptionKey = D4::ensureEncryptionKey();
 
+// Read before D4::db(): it exports the slot's own DB_NAME to the process.
+$processDbName = (string) (getenv('DB_NAME') ?: '');
 $slot = D4::db();
 $slotName = (string) $slot->query('SELECT DATABASE()')->fetch_row()[0];
 // Named after the configured database, so it is created where this user may.
-$sandboxName = getenv('E2E_MIG_DB') ?: $slotName . '_d4rcbf';
+$migOverride = getenv('E2E_MIG_DB'); // "0" is a name like any other
+$sandboxName = $migOverride !== false && $migOverride !== '' ? $migOverride : $slotName . '_d4rcbf';
 // It is dropped and recreated: never the database the run points at, nor the
 // one .env / E2E_DB_NAME configures (compared case-insensitively).
-$realNames = array_map('strtolower', array_filter([$slotName, (string) (getenv('E2E_DB_NAME') ?: ''), (string) (D4::$env['DB_NAME'] ?? '')]));
+$realNames = array_map('strtolower', array_filter([$slotName, (string) (getenv('E2E_DB_NAME') ?: ''), (string) (D4::$env['DB_NAME'] ?? ''), $processDbName], static fn (string $n): bool => $n !== ''));
 if (preg_match('/^[A-Za-z0-9_]{1,64}$/', $sandboxName) !== 1 || in_array(strtolower($sandboxName), $realNames, true)) {
     fwrite(STDERR, "invalid sandbox name\n");
     exit(1);
