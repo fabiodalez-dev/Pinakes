@@ -473,8 +473,11 @@ class RegistrationController
                 // to activate the account.
                 $requireApproval = (bool) ConfigStore::get('registration.require_admin_approval', true);
 
+                // Both writes are bound to the token just read, still valid:
+                // an administrator who suspends or deletes the account in
+                // between clears it, and the link must then do nothing.
                 if ($requireApproval) {
-                    $stmt = $db->prepare("UPDATE utenti SET email_verificata = 1, token_verifica_email = NULL, data_token_verifica = NULL WHERE id = ?");
+                    $stmt = $db->prepare("UPDATE utenti SET email_verificata = 1, token_verifica_email = NULL, data_token_verifica = NULL WHERE id = ? AND token_verifica_email = ? AND data_token_verifica > NOW()");
                 } else {
                     // No admin approval required: activate on email verification, but
                     // ONLY for a genuinely fresh, never-verified registration
@@ -486,11 +489,16 @@ class RegistrationController
                     // BEFORE email_verificata = 1 on purpose: MySQL evaluates SET
                     // assignments left-to-right, so the CASE reads the OLD (0)
                     // value; reversing the order would make it always see 1.
-                    $stmt = $db->prepare("UPDATE utenti SET stato = CASE WHEN stato = 'sospeso' AND email_verificata = 0 THEN 'attivo' ELSE stato END, email_verificata = 1, token_verifica_email = NULL, data_token_verifica = NULL WHERE id = ?");
+                    $stmt = $db->prepare("UPDATE utenti SET stato = CASE WHEN stato = 'sospeso' AND email_verificata = 0 THEN 'attivo' ELSE stato END, email_verificata = 1, token_verifica_email = NULL, data_token_verifica = NULL WHERE id = ? AND token_verifica_email = ? AND data_token_verifica > NOW()");
                 }
-                $stmt->bind_param('i', $uid);
+                $stmt->bind_param('is', $uid, $token);
                 $stmt->execute();
+                $verified = $stmt->affected_rows === 1;
                 $stmt->close();
+                if (!$verified) {
+                    // The token was cleared or replaced since it was read.
+                    return $response->withHeader('Location', RouteTranslator::route('login') . '?error=token_expired')->withStatus(302);
+                }
 
                 // Pending-approval accounts get the "await approval" notice; the
                 // ones that can sign in are told so. That is decided by the
