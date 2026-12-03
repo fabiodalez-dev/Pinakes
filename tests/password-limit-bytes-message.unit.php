@@ -24,6 +24,15 @@ $policy = (new ReflectionMethod(UsersController::class, 'passwordPolicyError'));
 $message = (new ReflectionMethod(UsersController::class, 'fieldErrorMessage'));
 
 $accented = 'Aa1' . str_repeat('è', 35);
+// ASCII symbols ($, !, #) take one byte each: the message must say that only
+// SOME symbols take more than one, or a user drops valid symbols for nothing.
+$someSymbols = [
+    'it_IT' => 'alcuni simboli',
+    'en_US' => 'some symbols',
+    'de_DE' => 'manche Sonderzeichen',
+    'fr_FR' => 'certains symboles',
+    'da_DK' => 'nogle symboler',
+];
 foreach (['it_IT', 'en_US', 'de_DE', 'fr_FR', 'da_DK'] as $locale) {
     I18n::setLocale($locale);
     $key = $policy->invoke(null, $accented);
@@ -31,6 +40,7 @@ foreach (['it_IT', 'en_US', 'de_DE', 'fr_FR', 'da_DK'] as $locale) {
     $check($key === 'password_too_long', "{$locale}: 38 accented characters (73 bytes) are refused");
     $check(str_contains($text, '72') && !preg_match('/72 (caratteri|characters|Zeichen|caractères|tegn)\b/u', $text), "{$locale}: the message does not promise 72 characters", $text);
     $check(preg_match('/\bbytes?\b/iu', $text) === 1, "{$locale}: it names the byte limit", $text);
+    $check(str_contains($text, $someSymbols[$locale]), "{$locale}: only some symbols are said to take more than one byte", $text);
 }
 I18n::setLocale('it_IT');
 $check($policy->invoke(null, 'Aa1' . str_repeat('x', 69)) === null, 'ASCII: 72 characters are still accepted');

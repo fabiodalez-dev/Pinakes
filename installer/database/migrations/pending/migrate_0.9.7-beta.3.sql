@@ -133,7 +133,13 @@ UPDATE system_settings SET setting_value = 'Diese Cookies werden verwendet, um p
 -- they cannot reasonably hold a quote, an ampersand or an angle bracket.
 -- No literal semicolon inside the strings below (CHAR(59) instead): every
 -- statement splitter that reads this file, simple ones included, cuts on ';'.
+-- The decoding and its marker commit together (START TRANSACTION ... COMMIT,
+-- one statement each, so every splitter keeps them): a run interrupted between
+-- the two leaves neither, and the next run decodes once, not twice. The
+-- Updater and scripts/manual-upgrade.php run migrations in autocommit mode and
+-- roll back an open transaction when a statement fails.
 SET @pk_sc = CHAR(59);
+START TRANSACTION;
 UPDATE system_settings s
 JOIN (SELECT COUNT(*) AS done FROM system_settings WHERE category = 'app' AND setting_key = 'installer_entities_decoded') m ON m.done = 0
 SET s.setting_value = REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(s.setting_value, CONCAT('&#039', @pk_sc), ''''), CONCAT('&quot', @pk_sc), '"'), CONCAT('&lt', @pk_sc), '<'), CONCAT('&gt', @pk_sc), '>'), CONCAT('&amp', @pk_sc), '&')
@@ -143,3 +149,4 @@ INSERT INTO system_settings (category, setting_key, setting_value, description)
 SELECT 'app', 'installer_entities_decoded', '1', '0.9.7: HTML entities saved by the pre-0.9.7 installer decoded once'
 FROM (SELECT 1) AS one
 WHERE NOT EXISTS (SELECT 1 FROM (SELECT id FROM system_settings WHERE category = 'app' AND setting_key = 'installer_entities_decoded') AS d);
+COMMIT;

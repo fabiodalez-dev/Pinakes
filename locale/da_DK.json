@@ -9476,7 +9476,7 @@
   "Questi cookie vengono utilizzati per fornire annunci personalizzati.": "Disse cookies bruges til at vise personligt tilpassede annoncer.",
   "Impostazioni non salvate, nessuna modifica è stata applicata. Verifica che PLUGIN_ENCRYPTION_KEY o APP_KEY sia impostata nel file .env.": "Indstillingerne blev ikke gemt, og ingen ændringer blev anvendt. Kontrollér, at PLUGIN_ENCRYPTION_KEY eller APP_KEY er angivet i .env-filen.",
   "Impostazioni non salvate, nessuna modifica è stata applicata. Il dettaglio dell'errore è nel log dell'applicazione.": "Indstillingerne blev ikke gemt, og ingen ændringer er anvendt. Detaljerne om fejlen findes i programmets log.",
-  "La password non può superare i 72 byte: le lettere accentate e i simboli ne occupano più di uno.": "Adgangskoden må ikke overstige 72 byte: bogstaver med accent og symboler fylder mere end én.",
+  "La password non può superare i 72 byte: le lettere accentate e alcuni simboli ne occupano più di uno.": "Adgangskoden må ikke overstige 72 byte: bogstaver med accent og nogle symboler fylder mere end én.",
   "La chiave segreta reCAPTCHA salvata non è leggibile con la chiave di cifratura attuale: i moduli protetti rifiutano ogni invio. Inseriscila di nuovo.": "Den gemte hemmelige reCAPTCHA-nøgle kan ikke læses med den aktuelle krypteringsnøgle: beskyttede formularer afviser alle indsendelser. Indtast den igen.",
   "Riga non importata: il Book Id %d corrisponde a un libro del catalogo con un altro titolo.": "Rækken blev ikke importeret: Book Id %d svarer til en bog i kataloget med en anden titel.",
   "Patch post-installazione: SQL non applicato: %s": "Patch efter installation: SQL ikke anvendt: %s"

@@ -164,7 +164,7 @@ function flowsSandbox(string $tag, array $tables): array
     // never resolve to a real database. A name that does not fit MySQL's 64
     // characters is refused instead of truncated (truncating could cut the
     // whole suffix off and land on the source database itself).
-    $real = array_map('strtolower', array_filter([$s['base'], $s['envName'], $base], static fn (string $n): bool => $n !== ''));
+    $real = array_map('strtolower', array_filter([$s['base'], $s['envName'], $s['processName'], $base], static fn (string $n): bool => $n !== ''));
     if ($suffix === '_fd' || strlen($name) > 64 || in_array(strtolower($name), $real, true)) {
         fwrite(STDERR, "FAIL: refusing sandbox name '{$name}' (too long, tag-less or a real database)\n");
         exit(1);

@@ -54,7 +54,7 @@ $connect = static function (?string $database) use ($env, $socket): mysqli {
 $sandbox = ($env['DB_NAME'] !== '' ? $env['DB_NAME'] : 'pinakes_test') . '_d5cron';
 // The sandbox is dropped and recreated, and the cron scripts run their sweep
 // on it: never a database that is configured as the real one.
-$realNames = array_map('strtolower', array_filter([$env['DB_NAME'], (string) ($dotenv['DB_NAME'] ?? '')]));
+$realNames = array_map('strtolower', array_filter([$env['DB_NAME'], (string) ($dotenv['DB_NAME'] ?? ''), (string) (getenv('DB_NAME') ?: '')], static fn (string $n): bool => $n !== ''));
 if (preg_match('/^[A-Za-z0-9_]{1,64}$/', $sandbox) !== 1 || in_array(strtolower($sandbox), $realNames, true)) {
     fwrite(STDERR, "refusing sandbox database name '{$sandbox}': invalid, or the configured database\n");
     exit(1);

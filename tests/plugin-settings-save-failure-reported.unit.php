@@ -86,7 +86,7 @@ if ($s['user'] === '' || $s['base'] === '') {
 // since it is dropped and recreated below.
 $suffix = '_hbpsfail';
 $sandbox = substr((string) preg_replace('/[^A-Za-z0-9_]/', '', $s['base']), 0, 64 - strlen($suffix)) . $suffix;
-$realNames = array_map('strtolower', array_filter([$s['base'], $s['envName']], static fn (string $n): bool => $n !== ''));
+$realNames = array_map('strtolower', array_filter([$s['base'], $s['envName'], $s['processName']], static fn (string $n): bool => $n !== ''));
 if (in_array(strtolower($sandbox), $realNames, true)) {
     fwrite(STDERR, "refusing sandbox database name '{$sandbox}': it is the configured database\n");
     exit(1);

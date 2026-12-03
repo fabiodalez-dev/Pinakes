@@ -73,8 +73,9 @@ $statements = $splitter->invoke($updaterRef->newInstanceWithoutConstructor(), $m
 $texts = require $ROOT . '/config/default_texts.php';
 
 $sandbox = ($env['DB_NAME'] !== '' ? $env['DB_NAME'] : 'pinakes_test') . '_d5mig';
-// Never the configured database: the sandbox is dropped and recreated.
-$realNames = array_map('strtolower', array_filter([$env['DB_NAME'], (string) ($dotenv['DB_NAME'] ?? '')]));
+// Never a configured database (E2E_DB_NAME, the .env DB_NAME, a DB_NAME the
+// process environment carries): the sandbox is dropped and recreated.
+$realNames = array_map('strtolower', array_filter([$env['DB_NAME'], (string) ($dotenv['DB_NAME'] ?? ''), (string) (getenv('DB_NAME') ?: '')], static fn (string $n): bool => $n !== ''));
 if (preg_match('/^[A-Za-z0-9_]{1,64}$/', $sandbox) !== 1 || in_array(strtolower($sandbox), $realNames, true)) {
     fwrite(STDERR, "refusing sandbox database name '{$sandbox}'\n");
     exit(1);
@@ -272,6 +273,34 @@ try {
     $migrate();
     $after = $dump();
     $check($after === $before, 'C7 names without entities are not touched');
+
+    // C8: the run is interrupted right after the decoding UPDATE, before the
+    // marker INSERT (a timeout, a lost connection). The decoding and the marker
+    // must commit together: otherwise the next run decodes the name a second
+    // time and an entity typed on purpose ("&amp;quot;") ends as a bare quote.
+    $seed(array_merge(array_filter($bystanders, static fn (array $r): bool => $r[1] !== 'name'), [
+        ['app', 'name', 'Club &amp;quot;Libri&amp;quot;'],
+    ]));
+    $updateIdx = null;
+    foreach ($statements as $i => $statement) {
+        if (stripos($statement, 'SET s.setting_value') !== false) {
+            $updateIdx = $i;
+        }
+    }
+    $check($updateIdx !== null, 'C8 the decoding UPDATE is found in the fragment');
+    if ($updateIdx !== null) {
+        // A connection of its own: closing it is the interruption.
+        $interrupted = $connect($sandbox);
+        foreach (array_slice($statements, 0, $updateIdx + 1) as $statement) {
+            $result = $interrupted->query($statement);
+            if ($result instanceof mysqli_result) {
+                $result->free();
+            }
+        }
+        $interrupted->close();
+        $migrate();
+        $check(($dump()['app.name'] ?? null) === 'Club &quot;Libri&quot;', 'C8 a run interrupted after the decoding, then run again, decodes the name once (' . ($dump()['app.name'] ?? 'null') . ')');
+    }
 } finally {
     $db->close();
     $admin->query("DROP DATABASE IF EXISTS `{$sandbox}`");
