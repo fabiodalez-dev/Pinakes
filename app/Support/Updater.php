@@ -3319,13 +3319,13 @@ class Updater
 
         if (!$swapped) {
             // rename() refused: a mount point or a volume cannot be moved, but
-            // it can be written into.
+            // it can be written into. The staged copy is useless from here on
+            // and takes as much room as the directory itself: delete it FIRST,
+            // so the in-place restore (which may have to write back a file the
+            // update deleted) has that room on a nearly full disk.
             $this->debugLog('WARNING', 'Rollback: rename non riuscito, ripristino sul posto', ['dest' => $destPath]);
-            try {
-                $this->restoreDirectoryInPlace($sourcePath, $destPath);
-            } finally {
-                $this->deleteDirectory($stagingPath);
-            }
+            $this->deleteDirectory($stagingPath);
+            $this->restoreDirectoryInPlace($sourcePath, $destPath);
         }
     }
 
@@ -6161,12 +6161,18 @@ class Updater
                         'error' => $sqlResult['error']
                     ]);
                     // Non-fatal (the update is committed) but it must reach the
-                    // caller as a warning: before queryCapturingError() this
-                    // error was thrown to the catch below, which did the same.
-                    // The following statements still run, as before.
+                    // caller as a warning. As when this error was thrown (before
+                    // queryCapturingError()), the patch stops here: the rest of
+                    // its statements may depend on this one, and a patch written
+                    // as START TRANSACTION ... COMMIT would otherwise COMMIT the
+                    // statements before the failure. A transaction the patch
+                    // opened is rolled back. Ignorable errors (1060, 1061...)
+                    // count as success above and do not stop the loop.
                     $result['success'] = false;
-                    $sqlFailure = sprintf(__('Patch post-installazione: SQL non applicato: %s'), (string) $sqlResult['error']);
-                    $result['error'] = $result['error'] === null ? $sqlFailure : $result['error'] . ' | ' . $sqlFailure;
+                    // The first SQL failure is the only one: the loop stops on it.
+                    $result['error'] = sprintf(__('Patch post-installazione: SQL non applicato: %s'), (string) $sqlResult['error']);
+                    $this->rollbackPostInstallTransaction();
+                    break;
                 }
             }
             $result['sql'] = $executedSql;
@@ -6242,6 +6248,24 @@ class Updater
         }
 
         return ['success' => !file_exists($realPath), 'error' => null];
+    }
+
+    /**
+     * Roll back the transaction a post-install patch opened before one of its
+     * statements failed, so no later COMMIT on this connection persists half
+     * of the patch. A rollback that fails is logged: the patch is already
+     * reported as failed.
+     */
+    private function rollbackPostInstallTransaction(): void
+    {
+        try {
+            if (DbAtomic::inTransaction($this->db)) {
+                $this->db->rollback();
+                $this->debugLog('WARNING', 'Patch post-installazione: transazione annullata dopo un errore SQL');
+            }
+        } catch (\Throwable $e) {
+            $this->debugLog('ERROR', 'Patch post-installazione: rollback non riuscito', ['error' => $e->getMessage()]);
+        }
     }
 
     /**

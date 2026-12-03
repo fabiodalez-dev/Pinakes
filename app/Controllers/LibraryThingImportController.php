@@ -496,13 +496,21 @@ class LibraryThingImportController
 
                     $db->begin_transaction();
 
+                    // What this row creates is counted only once its
+                    // transaction commits: a row refused after the publisher /
+                    // author INSERT (e.g. upsertBook()'s Book Id / title
+                    // refusal) is rolled back whole, and the report and the
+                    // import history must not announce rows that do not exist.
+                    $rowPublishersCreated = 0;
+                    $rowAuthorsCreated = 0;
+
                     // Get or create publisher
                     $editorId = null;
                     if (!empty($parsedData['editore'])) {
                         $publisherResult = $this->getOrCreatePublisher($db, trim($parsedData['editore']));
                         $editorId = $publisherResult['id'];
                         if ($publisherResult['created']) {
-                            $importData['publishers_created']++;
+                            $rowPublishersCreated++;
                         }
                     }
 
@@ -543,7 +551,7 @@ class LibraryThingImportController
                             $authorResult = $this->getOrCreateAuthor($db, $authorName);
                             $authorId = $authorResult['id'];
                             if ($authorResult['created']) {
-                                $importData['authors_created']++;
+                                $rowAuthorsCreated++;
                             }
 
                             \App\Support\ContributorSync::persistImportedPrincipal(
@@ -573,7 +581,7 @@ class LibraryThingImportController
                         }
                     }
                     if ($contributorValues !== []) {
-                        $importData['authors_created'] += \App\Support\ContributorSync::syncImportedLegacyValues(
+                        $rowAuthorsCreated += \App\Support\ContributorSync::syncImportedLegacyValues(
                             $db,
                             $bookId,
                             $contributorValues,
@@ -583,6 +591,9 @@ class LibraryThingImportController
 
                     $db->commit();
                     \App\Support\ContentCache::deferBooksChanged();
+
+                    $importData['publishers_created'] += $rowPublishersCreated;
+                    $importData['authors_created'] += $rowAuthorsCreated;
 
                     if ($action === 'created') {
                         $importData['imported']++;

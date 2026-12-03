@@ -664,23 +664,35 @@ class UsersController
             // email reset do (CredentialRevoker). Only the browser of an operator
             // editing their own account keeps its session.
             $selfEdit = $currentUserId === $id;
-            \App\Support\DbAtomic::run($db, static function () use ($stmt, $db, $id, $patronTypeId, $originalPatronType, $passwordChanged, $selfEdit, $deactivated, $leavesAdminsSet): void {
-                if ($leavesAdminsSet) {
-                    $lock = $db->prepare('SELECT tipo_utente, stato, email_verificata FROM utenti WHERE id = ? FOR UPDATE');
-                    $lock->bind_param('i', $id);
-                    $lock->execute();
-                    $current = $lock->get_result()->fetch_assoc();
-                    $lock->close();
-                    if (is_array($current) && ($current['tipo_utente'] ?? '') === 'admin' && AuthController::canSignIn($current)
-                        && !self::anotherActiveAdminExists($db, $id)) {
-                        throw new \DomainException(self::LAST_ADMIN);
-                    }
+            \App\Support\DbAtomic::run($db, static function () use ($stmt, $db, $id, $patronTypeId, $originalPatronType, $passwordChanged, $selfEdit, $stato, $leavesAdminsSet): void {
+                // The row as it is now, under lock: the read at the start of
+                // the request can be stale (another request may have promoted,
+                // demoted, reactivated or suspended the account since). Both
+                // decisions below are taken on this row.
+                $lock = $db->prepare('SELECT tipo_utente, stato, email_verificata FROM utenti WHERE id = ? FOR UPDATE');
+                $lock->bind_param('i', $id);
+                $lock->execute();
+                $current = $lock->get_result()->fetch_assoc();
+                $lock->close();
+                if ($leavesAdminsSet && is_array($current) && ($current['tipo_utente'] ?? '') === 'admin' && AuthController::canSignIn($current)
+                    && !self::anotherActiveAdminExists($db, $id)) {
+                    throw new \DomainException(self::LAST_ADMIN);
                 }
+                // This write takes an active account out of 'attivo' when the
+                // LOCKED row is active, whatever the account looked like when
+                // the form was read.
+                $deactivatedNow = is_array($current) && ($current['stato'] ?? '') === 'attivo' && $stato !== 'attivo';
                 $stmt->execute();
                 if ($patronTypeId !== $originalPatronType) {
                     \App\Support\PatronTypeAssignment::save($db, $id, $patronTypeId);
                 }
-                if ($deactivated) {
+                if ($deactivatedNow) {
+                    // The pending reset link goes with the rest: the values
+                    // bound above were decided on the stale read.
+                    $clearReset = $db->prepare('UPDATE utenti SET token_reset_password = NULL, data_token_reset = NULL WHERE id = ?');
+                    $clearReset->bind_param('i', $id);
+                    $clearReset->execute();
+                    $clearReset->close();
                     // Nothing is kept, the operator's own browser included: a
                     // deactivated account has no session to stay in.
                     \App\Support\CredentialRevoker::revokeAll($db, $id, false);
@@ -839,14 +851,23 @@ class UsersController
         // so a payment committed in between cannot be erased by the cascade.
         $db->begin_transaction();
         try {
-            $lockUser = $db->prepare('SELECT id FROM utenti WHERE id = ? FOR UPDATE');
+            $lockUser = $db->prepare('SELECT tipo_utente, stato, email_verificata FROM utenti WHERE id = ? FOR UPDATE');
             $lockUser->bind_param('i', $id);
             $lockUser->execute();
+            $lockedUser = $lockUser->get_result()->fetch_assoc();
             $lockUser->close();
+            if (!is_array($lockedUser)) {
+                // Erased by another request since the read above.
+                $db->rollback();
+                return $response->withStatus(404);
+            }
             // Either outcome below (erased, or suspended for its history) takes
             // an active administrator out of the set that can sign in: at least
-            // one other must remain. Checked under lock, in this transaction.
-            if (($userToDelete['tipo_utente'] ?? '') === 'admin' && AuthController::canSignIn($userToDelete)
+            // one other must remain. Checked under lock, in this transaction,
+            // on the row as it is NOW: $userToDelete was read before it and a
+            // concurrent request may have promoted this account and demoted
+            // the other administrator since.
+            if (($lockedUser['tipo_utente'] ?? '') === 'admin' && AuthController::canSignIn($lockedUser)
                 && !self::anotherActiveAdminExists($db, $id)) {
                 $db->rollback();
                 return $answer(409, [
