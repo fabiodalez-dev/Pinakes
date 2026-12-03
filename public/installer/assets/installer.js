@@ -28,6 +28,9 @@ function testDatabaseConnection() {
     formData.append('database', getVal('db_database'));
     formData.append('port', getVal('db_port'));
     formData.append('socket', getVal('db_socket'));
+    // The wizard requires its CSRF token on every POST: take it from the form.
+    const csrfInput = document.querySelector('form input[name="csrf_token"]');
+    formData.append('csrf_token', csrfInput ? csrfInput.value : '');
 
     fetch('index.php?step=2', {
         method: 'POST',

@@ -31,9 +31,7 @@ Ogni scaffale ha **livelli** chiamati **mensole**:
 ### 3. Le Posizioni
 La posizione di un libro è la terna **Scaffale + Livello mensola + numero progressivo** (es. `A.2.15`), memorizzata sul libro nei campi `scaffale_id`, `mensola_id`, `posizione_progressiva`.
 
-Ci sono due modi di ottenere le posizioni:
-- **Automatico (consigliato)**: quando assegni un libro a uno scaffale+mensola, il sistema **calcola il prossimo numero progressivo libero** (endpoint `GET /api/collocazione/next`). Non devi numerare a mano.
-- **Pre-generazione opzionale**: al momento di creare una mensola puoi indicare quante posizioni vuoi generare in anticipo (campo `genera_posizioni`); il sistema crea N posizioni vuote in quella mensola.
+Le posizioni si ottengono in automatico: quando assegni un libro a uno scaffale+mensola, il sistema **calcola il prossimo numero progressivo libero** (endpoint `GET /api/collocazione/next`). Non devi numerare a mano.
 
 > Esiste anche un **suggerimento per genere**: in fase di inserimento libro, `GET /api/collocazione/suggerisci?genere_id=…&sottogenere_id=…` propone scaffale/mensola in base al genere.
 
@@ -199,7 +197,7 @@ Tutte le rotte sono letterali in inglese sotto `/admin` (decisione #145/#161), p
 |---|---|---|
 | Pagina collocazione | `GET` | `/admin/collocazione` |
 | Crea scaffale | `POST` | `/admin/collocazione/scaffali` |
-| Crea mensola (+ `genera_posizioni` opzionale) | `POST` | `/admin/collocazione/mensole` |
+| Crea mensola | `POST` | `/admin/collocazione/mensole` |
 | Elimina scaffale | `POST` | `/admin/collocazione/scaffali/{id}/delete` |
 | Elimina mensola | `POST` | `/admin/collocazione/mensole/{id}/delete` |
 | Riordina (drag&drop) | `POST` | `/api/collocazione/sort` (JSON: `type` = scaffali/mensole/posizioni, `ids`) |

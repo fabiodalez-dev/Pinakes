@@ -1488,6 +1488,10 @@ final class ActionsController
                 return ResponseEnvelope::error($response, 'privacy_required', __('Devi accettare la privacy policy.'), 422);
             case 'recaptcha':
                 return ResponseEnvelope::error($response, 'recaptcha_failed', __('Verifica anti-spam non superata.'), 422);
+            case 'length':
+                // The contact form refuses a field longer than its column: a
+                // client error the app can show, not a server failure.
+                return ResponseEnvelope::error($response, 'field_too_long', __('Uno o più campi superano la lunghezza massima consentita.'), 422);
             default:
                 return ResponseEnvelope::error($response, 'message_failed', __('Invio messaggio non riuscito.'), 500);
         }

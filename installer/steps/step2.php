@@ -117,6 +117,7 @@ renderHeader(2, __('Configurazione Database'));
 <?php endif; ?>
 
 <form method="POST" action="index.php?step=2">
+    <?= Installer::csrfField() ?>
     <div class="form-group">
         <label class="form-label"><?= __("Host Database") ?> *</label>
         <input type="text" id="db_host" name="db_host" class="form-input" value="<?= htmlspecialchars($dbHost) ?>" required>

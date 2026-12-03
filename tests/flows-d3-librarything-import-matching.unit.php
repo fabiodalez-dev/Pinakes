@@ -1,0 +1,219 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * D3-A6 and D1-A2 — LibraryThing import matching, and who may (un)install it.
+ *
+ * A6. The import matched a row to a catalogue book by the file's "Book Id"
+ *     BEFORE looking at ISBN/EAN. That id is Pinakes' own libri.id only when
+ *     the file is a Pinakes export; in a real LibraryThing export it is
+ *     LibraryThing's number, and one that happens to equal a local id made the
+ *     import overwrite an unrelated book. The update then set to NULL the
+ *     ISBN/EAN of every OTHER live book carrying the row's identifiers.
+ *
+ *     Now: ISBN-13, then ISBN-10, then EAN; the Book Id only when the title
+ *     is the same too (the round trip of a Pinakes export). A row whose
+ *     identifier belongs to another book is refused, nobody's identifier is
+ *     cleared.
+ *
+ * D1-A2. /admin/plugins/librarything (page, install, uninstall) adds and DROPS
+ *     the 29 LibraryThing columns of `libri`; a staff account could reach it.
+ *
+ * Through the real export (exportToLibraryThing) and the real chunk importer
+ * (processChunk) against the slot database:
+ *   1. a foreign Book Id equal to a local id does not touch the local book;
+ *   2. ISBN wins over a Book Id that points elsewhere;
+ *   3. a row carrying another book's identifier is refused, nothing is cleared;
+ *   4. round trip: re-importing a Pinakes export updates, never duplicates —
+ *      books without ISBN included;
+ *   5. staff gets 403 on the plugin page, install and uninstall; columns stay.
+ *
+ * Run: php tests/flows-d3-librarything-import-matching.unit.php
+ */
+
+use App\Controllers\LibraryThingImportController;
+use App\Support\LibraryThingInstaller;
+use Slim\Psr7\Factory\ServerRequestFactory;
+use Slim\Psr7\Factory\StreamFactory;
+use Slim\Psr7\Response as SlimResponse;
+
+$t = require __DIR__ . '/helpers/flows-review-d3.php';
+$db = $t->db;
+$prefix = 'ZZ_D3LT_' . $t->run;
+$like = $db->real_escape_string($prefix) . '%';
+$staging = LibraryThingImportController::stagingDirectory();
+/** @var list<string> $files */
+$files = [];
+$t->onCleanup(static function () use ($db, $like, &$files): void {
+    $ids = array_map(static fn (array $r): int => (int) $r[0], $db->query("SELECT id FROM libri WHERE titolo LIKE '{$like}'")->fetch_all(MYSQLI_NUM));
+    if ($ids !== []) {
+        $in = implode(',', $ids);
+        $db->query("DELETE FROM copie WHERE libro_id IN ({$in})");
+        $db->query("DELETE FROM log_modifiche WHERE tabella = 'libri' AND record_id IN ({$in})");
+        $db->query("DELETE FROM libri WHERE id IN ({$in})");
+    }
+    $db->query("DELETE FROM autori WHERE nome LIKE '{$like}'");
+    $db->query("DELETE FROM import_logs WHERE file_name LIKE '{$like}'");
+    foreach ($files as $file) {
+        if (is_file($file)) {
+            @unlink($file);
+        }
+    }
+});
+$_SESSION = ['user' => ['id' => 1, 'tipo_utente' => 'admin', 'stato' => 'attivo']];
+$factory = new ServerRequestFactory();
+$controller = new LibraryThingImportController();
+
+// Identifiers nobody else has: 979-prefixed numbers built from the run id.
+$digits = str_pad((string) (hexdec(substr($t->run, 0, 7)) % 100000000), 8, '0', STR_PAD_LEFT);
+$isbn13 = static fn (int $n): string => '9799' . $digits . $n;
+$isbn10 = static fn (int $n): string => '9' . $digits . $n;
+
+$seq = 0;
+$mkBook = static function (string $label, array $cols = []) use ($db, $prefix, &$seq): array {
+    $title = "{$prefix} {$label} " . (++$seq);
+    $set = '';
+    foreach ($cols as $col => $value) {
+        $set .= ", `{$col}` = '" . $db->real_escape_string((string) $value) . "'";
+    }
+    $db->query("INSERT INTO libri SET titolo = '" . $db->real_escape_string($title) . "', copie_totali = 1, copie_disponibili = 1, created_at = NOW(), updated_at = NOW(){$set}");
+    return [(int) $db->insert_id, $title];
+};
+$book = static function (int $id) use ($db): array {
+    return $db->query("SELECT * FROM libri WHERE id = {$id} AND deleted_at IS NULL")->fetch_assoc() ?? [];
+};
+$countByTitle = static fn (string $title): int => (int) $t->scalar("SELECT COUNT(*) FROM libri WHERE deleted_at IS NULL AND titolo = '" . $db->real_escape_string($title) . "'");
+$countMine = static fn (): int => (int) $t->scalar("SELECT COUNT(*) FROM libri WHERE deleted_at IS NULL AND titolo LIKE '{$like}'");
+
+$headerLine = null;
+/** The real export, reduced to its header and this run's rows. */
+$exportMine = static function () use ($controller, $factory, $db, $prefix, &$headerLine): array {
+    $response = $controller->exportToLibraryThing($factory->createServerRequest('GET', '/admin/books/export/librarything'), new SlimResponse(), $db);
+    $lines = preg_split('/\r?\n/', preg_replace('/^\xEF\xBB\xBF/', '', (string) $response->getBody()));
+    $headerLine = $lines[0];
+    return array_values(array_filter(array_slice($lines, 1), static fn (string $l): bool => str_contains($l, $prefix)));
+};
+/** A row in the export's own column layout. */
+$row = static function (array $fields) use (&$headerLine): string {
+    $cells = [];
+    foreach (explode("\t", (string) $headerLine) as $column) {
+        $cells[] = (string) ($fields[trim($column, '"')] ?? '');
+    }
+    return implode("\t", $cells);
+};
+/** @return array{imported:int, updated:int, errors:list<array<string,mixed>>} */
+$import = static function (array $rows) use ($controller, $factory, $db, $staging, $prefix, &$headerLine, &$files, $t): array {
+    $t->ensureDir($staging);
+    $name = strtolower($prefix) . '_' . bin2hex(random_bytes(4)) . '.tsv';
+    $path = $staging . '/' . $name;
+    file_put_contents($path, $headerLine . "\n" . implode("\n", $rows) . "\n");
+    $files[] = $path;
+    // What prepareImport() leaves in the session for the chunk requests.
+    $_SESSION['librarything_import'] = [
+        'import_id' => 'run-' . $name,
+        'file_path' => $path,
+        'file_sha256' => hash_file('sha256', $path),
+        'original_filename' => $prefix . ' ' . $name,
+        'total_rows' => count($rows),
+        'enable_scraping' => false,
+        'imported' => 0, 'updated' => 0, 'authors_created' => 0, 'publishers_created' => 0, 'scraped' => 0,
+        'errors' => [], 'current_row' => 0,
+    ];
+    // Chunk after chunk, like the page does (the controller caps the size).
+    for ($start = 0, $guard = 0; $start < count($rows) && $guard < 100; $guard++) {
+        $body = (new StreamFactory())->createStream((string) json_encode(['import_id' => 'run-' . $name, 'start' => $start, 'size' => 50]));
+        $response = $controller->processChunk($factory->createServerRequest('POST', '/admin/books/import/librarything/chunk')->withBody($body), new SlimResponse(), $db);
+        if ($response->getStatusCode() !== 200) {
+            $t->check(false, 'the chunk request is accepted', 'HTTP ' . $response->getStatusCode() . ' ' . (string) $response->getBody());
+            break;
+        }
+        $next = (int) ($_SESSION['librarything_import']['current_row'] ?? 0);
+        if ($next <= $start) {
+            break;
+        }
+        $start = $next;
+    }
+    $state = $_SESSION['librarything_import'] ?? [];
+    return ['imported' => (int) ($state['imported'] ?? -1), 'updated' => (int) ($state['updated'] ?? -1), 'errors' => array_values((array) ($state['errors'] ?? []))];
+};
+
+$exportMine(); // learn the header layout
+$author = "{$prefix} Author";
+
+// ── 1. Book Id collision ─────────────────────────────────────────────────────
+$t->section('1. a LibraryThing Book Id equal to a local id');
+[$localId, $localTitle] = $mkBook('Local', ['isbn13' => $isbn13(1)]);
+$foreignTitle = "{$prefix} Foreign work";
+$result = $import([$row(['Book Id' => $localId, 'Title' => $foreignTitle, 'Primary Author' => $author, 'ISBNs' => '[' . $isbn13(2) . ']'])]);
+$local = $book($localId);
+$t->check(($local['titolo'] ?? '') === $localTitle, 'the local book keeps its title', (string) ($local['titolo'] ?? ''));
+$t->check(($local['isbn13'] ?? '') === $isbn13(1), 'and its ISBN', (string) ($local['isbn13'] ?? 'NULL'));
+$t->check($countByTitle($foreignTitle) === 1 && $result['imported'] === 1, 'the foreign row becomes a new book', json_encode($result));
+
+// ── 2. ISBN before Book Id ───────────────────────────────────────────────────
+$t->section('2. ISBN wins over a Book Id pointing elsewhere');
+[$otherId, $otherTitle] = $mkBook('OtherId');
+[$isbnBookId] = $mkBook('HasIsbn', ['isbn13' => $isbn13(3)]);
+$newTitle = "{$prefix} Retitled by import";
+$result = $import([$row(['Book Id' => $otherId, 'Title' => $newTitle, 'Primary Author' => $author, 'ISBNs' => '[' . $isbn13(3) . ']'])]);
+$t->check(($book($isbnBookId)['titolo'] ?? '') === $newTitle && $result['updated'] === 1, 'the book with that ISBN is the one updated', json_encode($result));
+$t->check(($book($otherId)['titolo'] ?? '') === $otherTitle, 'the book that merely shares the id is untouched');
+
+// ── 3. somebody else's identifier ────────────────────────────────────────────
+$t->section('3. a row that carries another book\'s identifier');
+[$aId, $aTitle] = $mkBook('OwnerOfIsbn13', ['isbn13' => $isbn13(4)]);
+[$bId] = $mkBook('OwnerOfIsbn10', ['isbn10' => $isbn10(5)]);
+[$cId] = $mkBook('OwnerOfEan', ['ean' => $isbn13(6)]);
+$result = $import([$row(['Book Id' => '', 'Title' => "{$prefix} Mixed identifiers", 'Primary Author' => $author, 'ISBNs' => '[' . $isbn13(4) . ', ' . $isbn10(5) . ']', 'Barcode' => $isbn13(6)])]);
+$t->check(($book($bId)['isbn10'] ?? null) === $isbn10(5), 'the other book keeps its ISBN-10', var_export($book($bId)['isbn10'] ?? null, true));
+$t->check(($book($cId)['ean'] ?? null) === $isbn13(6), 'the other book keeps its EAN', var_export($book($cId)['ean'] ?? null, true));
+$t->check(($book($aId)['titolo'] ?? '') === $aTitle && ($book($aId)['isbn10'] ?? null) === null, 'the matched book is not half-updated');
+$t->check(count($result['errors']) === 1 && $result['updated'] === 0 && $result['imported'] === 0, 'the row is reported as refused', json_encode($result));
+
+// ── 4. round trip ────────────────────────────────────────────────────────────
+$t->section('4. re-importing a Pinakes export');
+$before = $countMine();
+$rows = $exportMine();
+$t->check(count($rows) === $before && $before >= 7, 'the export carries every book of this run', count($rows) . ' rows for ' . $before . ' books');
+$result = $import($rows);
+$t->check($countMine() === $before, 'no book is duplicated', $countMine() . ' after, ' . $before . ' before');
+$t->check($result['updated'] === $before && $result['imported'] === 0 && $result['errors'] === [], 'every row updates its own book', json_encode($result));
+$t->check(($book($otherId)['titolo'] ?? '') === $otherTitle && ($book($localId)['isbn13'] ?? '') === $isbn13(1), 'books with and without ISBN are still themselves');
+// An edited export: a book WITHOUT identifiers gets one through the file.
+$edited = [];
+foreach ($rows as $line) {
+    $cells = explode("\t", $line);
+    $columns = array_map(static fn (string $c): string => trim($c, '"'), explode("\t", (string) $headerLine));
+    if ((int) trim($cells[array_search('Book Id', $columns, true)], '"') === $otherId) {
+        $cells[array_search('ISBNs', $columns, true)] = '[' . $isbn13(7) . ']';
+        $edited[] = implode("\t", $cells);
+    }
+}
+$result = $import($edited);
+$t->check(($book($otherId)['isbn13'] ?? null) === $isbn13(7) && $result['updated'] === 1 && $countMine() === $before, 'an identifier added in the file lands on the same book (matched by id + title)', json_encode($result));
+
+// ── 5. plugin administration is for administrators ───────────────────────────
+$t->section('5. /admin/plugins/librarything as staff');
+$installedBefore = LibraryThingInstaller::isInstalled($db);
+$_SESSION['user'] = ['id' => 2, 'tipo_utente' => 'staff', 'stato' => 'attivo'];
+$page = $controller->showAdminPage($factory->createServerRequest('GET', '/admin/plugins/librarything'), new SlimResponse(), $db);
+$t->check($page->getStatusCode() === 403, 'the page answers 403', 'HTTP ' . $page->getStatusCode());
+if ($page->getStatusCode() === 403) {
+    // Only once the guard is known to be there: unguarded, these two would
+    // really add or DROP the LibraryThing columns of the shared database.
+    $r = $controller->install($factory->createServerRequest('POST', '/admin/plugins/librarything/install'), new SlimResponse(), $db);
+    $t->check($r->getStatusCode() === 403, 'install answers 403', 'HTTP ' . $r->getStatusCode());
+    $r = $controller->uninstall($factory->createServerRequest('POST', '/admin/plugins/librarything/uninstall'), new SlimResponse(), $db);
+    $t->check($r->getStatusCode() === 403, 'uninstall answers 403', 'HTTP ' . $r->getStatusCode());
+} else {
+    $t->check(false, 'install / uninstall answer 403', 'not attempted: the page itself is open to staff');
+}
+$t->check(LibraryThingInstaller::isInstalled($db) === $installedBefore, 'the LibraryThing columns are as they were');
+unset($_SESSION['user']);
+$r = $controller->showAdminPage($factory->createServerRequest('GET', '/admin/plugins/librarything'), new SlimResponse(), $db);
+$t->check($r->getStatusCode() === 403, 'no session at all: 403 too', 'HTTP ' . $r->getStatusCode());
+$_SESSION['user'] = ['id' => 1, 'tipo_utente' => 'admin', 'stato' => 'attivo'];
+$r = $controller->showAdminPage($factory->createServerRequest('GET', '/admin/plugins/librarything'), new SlimResponse(), $db);
+$t->check($r->getStatusCode() === 200, 'an administrator still gets the page', 'HTTP ' . $r->getStatusCode());
+
+$t->finish();

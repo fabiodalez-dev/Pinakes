@@ -42,6 +42,14 @@ final class Review25Db extends mysqli
 {
     public ?Closure $beforeBookLock = null;
     public ?Closure $beforeCalendarLock = null;
+    /** Runs once, just before the transaction asks for a patron's row lock. */
+    public ?Closure $beforeUserLock = null;
+    /** Runs once, just before LoanEligibility::checkUser() reads the patron's row. */
+    public ?Closure $beforeEligibilityRead = null;
+    /** Runs once, just before the open-loan check of one borrower on one title takes its locks. */
+    public ?Closure $beforeBorrowerTitleLock = null;
+    /** Runs once, just before a queue promotion reads its next candidate. */
+    public ?Closure $beforePromotionScan = null;
     /** @var list<string> statements containing one of these fail as a refused grant would */
     public array $refuse = [];
 
@@ -61,6 +69,11 @@ final class Review25Db extends mysqli
             'beforeBookLock' => str_starts_with($query, 'SELECT id FROM libri WHERE id = ? FOR UPDATE')
                 || str_starts_with($query, 'SELECT id FROM libri WHERE id = ? AND deleted_at IS NULL FOR UPDATE'),
             'beforeCalendarLock' => str_contains($query, 'GET_LOCK('),
+            'beforeUserLock' => str_starts_with($query, 'SELECT id FROM utenti WHERE id = ? FOR UPDATE'),
+            'beforeEligibilityRead' => str_starts_with($query, 'SELECT stato, tipo_utente, data_scadenza_tessera FROM utenti WHERE id = ?'),
+            'beforeBorrowerTitleLock' => str_contains($query, 'FROM prestiti') && str_contains($query, 'WHERE libro_id = ? AND utente_id = ?')
+                && str_contains($query, 'FOR UPDATE'),
+            'beforePromotionScan' => str_contains($query, 'SELECT r.*, u.email, u.nome, u.cognome'),
         ] as $property => $matches) {
             if ($matches && $this->$property !== null) {
                 $work = $this->$property;
@@ -158,7 +171,7 @@ final class SettingsReview25
 
     public function reset(): void
     {
-        $this->db->beforeBookLock = $this->db->beforeCalendarLock = null;
+        $this->db->beforeBookLock = $this->db->beforeCalendarLock = $this->db->beforeUserLock = $this->db->beforeEligibilityRead = $this->db->beforeBorrowerTitleLock = $this->db->beforePromotionScan = null;
         $this->db->refuse = [];
         foreach ([$this->db, $this->other] as $connection) {
             $connection->rollback();

@@ -45,9 +45,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // ABORT rather than silently persist the password in cleartext.
             $smtpPasswordStored = $smtpPassword;
             if ($smtpPassword !== '') {
-                $encKeyRaw = $_ENV['PLUGIN_ENCRYPTION_KEY'] ?? getenv('PLUGIN_ENCRYPTION_KEY') ?: '';
-                if ($encKeyRaw === '' || $encKeyRaw === false) {
-                    $encKeyRaw = $_ENV['APP_KEY'] ?? getenv('APP_KEY') ?: '';
+                // The .env the wizard wrote is the source on a fresh install: its
+                // keys are in the installer's config, not in $_ENV (index.php
+                // exports them for a reinstall only). The process environment
+                // stays as a fallback for containers that inject the key.
+                $encKeyRaw = '';
+                foreach (['PLUGIN_ENCRYPTION_KEY', 'APP_KEY'] as $encKeyName) {
+                    $encKeyRaw = $installer->getEnvValue($encKeyName);
+                    if ($encKeyRaw === '') {
+                        $encKeyRaw = (string) ($_ENV[$encKeyName] ?? (getenv($encKeyName) ?: ''));
+                    }
+                    if ($encKeyRaw !== '') {
+                        break;
+                    }
                 }
                 if ($encKeyRaw === '' || $encKeyRaw === false) {
                     throw new Exception(__("Chiave di cifratura non disponibile: impossibile salvare la password SMTP in modo sicuro."));
@@ -71,6 +81,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // Prepare settings data
             $settings = [
                 ['email', 'driver_mode', $driver],
+                // Same pair the admin Email tab writes (SettingsController):
+                // readers of email.type must see the transport chosen here.
+                ['email', 'type', $driver === 'smtp' ? 'smtp' : 'mail'],
                 ['email', 'from_email', $fromEmail],
                 ['email', 'from_name', $fromName],
                 ['email', 'smtp_host', $smtpHost],
@@ -147,6 +160,7 @@ renderHeader(6, __('Configurazione Email'));
 <?php endif; ?>
 
 <form method="POST" action="index.php?step=6">
+    <?= Installer::csrfField() ?>
     <div class="form-group">
         <label class="form-label"><?= __("Driver Email") ?> *</label>
         <select name="email_driver" id="email_driver" class="form-select" onchange="toggleSmtpFields()">
