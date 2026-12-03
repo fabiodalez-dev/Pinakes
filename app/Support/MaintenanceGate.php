@@ -17,6 +17,40 @@ final class MaintenanceGate
     private const CATALOGUE_CATCH_ALL = '#^/[^/]+/[^/]+/\d+/?$#';
 
     /**
+     * REQUEST_URI without the base path of a subfolder install, still in its
+     * raw (encoded) form: allows() decodes it once, as the router does.
+     *
+     * The base path can come encoded (from APP_CANONICAL_URL) or decoded (from
+     * SCRIPT_NAME), so the leading segments are compared decoded; only whole
+     * segments are removed.
+     */
+    public static function stripBasePath(string $requestUri, string $basePath): string
+    {
+        $basePath = rtrim($basePath, '/');
+        if ($basePath === '') {
+            return $requestUri;
+        }
+        $segments = count(explode('/', ltrim($basePath, '/')));
+        $parts = explode('/', ltrim($requestUri, '/'), $segments + 1);
+        if (count($parts) < $segments) {
+            return $requestUri;
+        }
+        $head = '/' . implode('/', array_slice($parts, 0, $segments));
+        $tail = $parts[$segments] ?? null;
+        // The last base segment may carry the query string: "/base?x=1".
+        $query = '';
+        $last = $parts[$segments - 1];
+        if ($tail === null && ($q = strpos($last, '?')) !== false) {
+            $query = substr($last, $q);
+            $head = substr($head, 0, strlen($head) - strlen($last) + $q);
+        }
+        if (rawurldecode($head) !== rawurldecode($basePath)) {
+            return $requestUri;
+        }
+        return $tail === null ? '/' . ltrim($query, '/') : '/' . $tail;
+    }
+
+    /**
      * @param string       $requestUri REQUEST_URI with the base path already removed
      * @param list<string> $authRoutes the install's localised login/logout routes
      */

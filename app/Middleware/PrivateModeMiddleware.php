@@ -199,6 +199,15 @@ class PrivateModeMiddleware implements MiddlewareInterface
      * that same decoded form: on the raw one, /assets/x/%34%32 or
      * /language/x%2F42 would pass a prefix or single-segment rule and then
      * reach the book catch-all as /assets/x/42 or /language/x/42.
+     *
+     * The base path is compared in that same decoded form. Slim registers
+     * every route as basePath . pattern and matches it against the decoded
+     * path, so the literal base path is tried first (exactly what the router
+     * strips: /biblioteca%2520test/x/y/42 decodes to /biblioteca%20test/x/y/42
+     * and is judged as /x/y/42). Then its decoded form: APP_CANONICAL_URL keeps
+     * the encoding (/biblioteca%20test) while the request path, once decoded,
+     * reads /biblioteca test/login; without this the prefix stays and even the
+     * login page is refused. The path is decoded once only, before every rule.
      */
     private function normalizePath(string $path): string
     {
@@ -206,9 +215,15 @@ class PrivateModeMiddleware implements MiddlewareInterface
         if ($path === '' || $path[0] !== '/') {
             $path = '/' . $path;
         }
-        $basePath = HtmlHelper::getBasePath();
-        if ($basePath !== '' && $basePath !== '/' && str_starts_with($path, $basePath)) {
-            $path = substr($path, strlen($basePath));
+        $basePath = rtrim(HtmlHelper::getBasePath(), '/');
+        if ($basePath !== '') {
+            foreach (array_unique([$basePath, rawurldecode($basePath)]) as $prefix) {
+                // Whole segments only: /biblioteca does not strip /bibliotecax.
+                if ($path === $prefix || str_starts_with($path, $prefix . '/')) {
+                    $path = substr($path, strlen($prefix));
+                    break;
+                }
+            }
         }
         return $path === '' ? '/' : $path;
     }

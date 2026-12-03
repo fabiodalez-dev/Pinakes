@@ -139,12 +139,7 @@ if (file_exists($maintenanceFile)) {
     $requestUri = $_SERVER['REQUEST_URI'] ?? '/';
     // Strip base path for subfolder installations (consistent with Slim app)
     $maintenanceBasePath = \App\Support\HtmlHelper::getBasePath();
-    if (
-        $maintenanceBasePath !== ''
-        && ($requestUri === $maintenanceBasePath || str_starts_with($requestUri, $maintenanceBasePath . '/'))
-    ) {
-        $requestUri = substr($requestUri, strlen($maintenanceBasePath)) ?: '/';
-    }
+    $requestUri = \App\Support\MaintenanceGate::stripBasePath($requestUri, $maintenanceBasePath);
     // Allow update endpoints and static assets during maintenance, plus the
     // login/logout routes so an admin can ALWAYS authenticate while the site is
     // locked and reach the recovery UI. Without this the update lock locks out

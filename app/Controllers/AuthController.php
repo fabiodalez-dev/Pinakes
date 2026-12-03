@@ -242,7 +242,8 @@ class AuthController
                     $redirectUrl = RouteTranslator::route('user_dashboard');
                 }
 
-                return $response->withHeader('Location', $redirectUrl)->withStatus(302);
+                // A login.success listener may have deferred work too.
+                return \App\Support\AfterResponse::finalize($response->withHeader('Location', $redirectUrl)->withStatus(302));
             }
             // NOTE: exactly ONE password_verify() runs above on every path — the
             // real hash on a hit, $dummyHash on a miss — so both paths do
@@ -265,7 +266,13 @@ class AuthController
             $this->countFailure($db, $pairKey, $accountKey, $clientIp, is_array($row) ? $row : null);
         }
 
-        return $response->withHeader('Location', RouteTranslator::route('login') . '?error=invalid_credentials')->withStatus(302);
+        // countFailure() (or a login.failed listener) may have queued work
+        // with AfterResponse::defer(): under mod_php/CGI the redirect needs
+        // Content-Length + Connection: close, or the browser waits for the
+        // mail. Unchanged when nothing is queued.
+        return \App\Support\AfterResponse::finalize(
+            $response->withHeader('Location', RouteTranslator::route('login') . '?error=invalid_credentials')->withStatus(302)
+        );
     }
 
     public function logout(Request $request, Response $response, mysqli $db): Response

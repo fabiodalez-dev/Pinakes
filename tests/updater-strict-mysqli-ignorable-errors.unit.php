@@ -31,8 +31,10 @@ declare(strict_types=1);
  *      statements (its function is loaded from the script's source).
  *   I. applyPostInstallPatch(): a post-install patch whose SQL really fails
  *      (1064) is reported (success=false, the SQL error in the result), so the
- *      update shows a warning; a patch with only ignorable errors stays a
- *      success. The release lookup and the download are replaced through the
+ *      update shows a warning, and the patch stops there: the statements
+ *      after it do not run and a transaction it opened is rolled back (no
+ *      COMMIT persists half of it). After an ignorable error the patch goes
+ *      on; a patch with only ignorable errors stays a success. The release lookup and the download are replaced through the
  *      class's protected seams; the digest check is the real one.
  *
  * Needs a user allowed to create the sandbox database (E2E_MIG_DB, default
@@ -336,9 +338,23 @@ try {
         ->applyPostInstallPatch('9.9.9');
     $check(($r['success'] ?? null) === false, 'a failing patch statement makes the result a failure (the update shows a warning)');
     $check(is_string($r['error'] ?? null) && stripos((string) $r['error'], 'syntax') !== false, 'the result carries the SQL error (' . var_export($r['error'] ?? null, true) . ')');
-    $check($hasColumn('post_patch_ok'), 'the statements after it still ran');
+    $check(!$hasColumn('post_patch_ok'), 'the statements after it do not run (the patch stops at its first real error)');
     $r = $patchUpdater("<?php return ['sql' => ['ALTER TABLE pk_strict_t ADD COLUMN a INT NULL']];")->applyPostInstallPatch('9.9.9');
     $check(($r['success'] ?? null) === true && ($r['error'] ?? null) === null, 'a patch with only an ignorable error (1060) is still a success');
+    $r = $patchUpdater("<?php return ['sql' => ['ALTER TABLE pk_strict_t ADD COLUMN a INT NULL', 'ALTER TABLE pk_strict_t ADD COLUMN post_patch_after_ignorable INT NULL']];")
+        ->applyPostInstallPatch('9.9.9');
+    $check(($r['success'] ?? null) === true && $hasColumn('post_patch_after_ignorable'), 'after an ignorable error the following statements still run');
+
+    // A patch written as one transaction: the statement that fails must not
+    // leave the ones before it committed by the COMMIT that follows it.
+    $db->query('INSERT INTO pk_strict_t (id, a) VALUES (9001, 0)');
+    $r = $patchUpdater("<?php return ['sql' => ['START TRANSACTION', 'UPDATE pk_strict_t SET a = 5 WHERE id = 9001', 'UPDATE pk_strict_t SET no_such_column = 1 WHERE id = 9001', 'COMMIT']];")
+        ->applyPostInstallPatch('9.9.9');
+    $check(($r['success'] ?? null) === false && stripos((string) ($r['error'] ?? ''), 'no_such_column') !== false, 'the failing statement is reported as a warning (' . var_export($r['error'] ?? null, true) . ')');
+    $check(!\App\Support\DbAtomic::inTransaction($db), 'no transaction is left open on the connection');
+    $value = $db->query('SELECT a FROM pk_strict_t WHERE id = 9001')->fetch_assoc()['a'] ?? null;
+    $check((int) $value === 0, 'the UPDATE before the failing statement is not persisted (a = ' . var_export($value, true) . ')');
+    $db->query('ROLLBACK');
 
     $exit = $failed === 0 ? 0 : 1;
 } catch (\Throwable $e) {

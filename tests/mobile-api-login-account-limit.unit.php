@@ -13,7 +13,9 @@ declare(strict_types=1);
  *      (data_ultimo_accesso), which the "pending registrations" box relies on;
  *   d. failures from five distinct addresses mail the holder once
  *      (LoginAlertNotice), without locking the account;
- *   e. an address with no account gets the same answers and no mail.
+ *   e. an address with no account gets the same answers and no mail;
+ *   f. under mod_php (apache2handler) the 401 that queues the holder's mail
+ *      carries Content-Length + Connection: close, the mail goes in the flush.
  *
  * Disposable sandbox tables; outgoing mail goes to a closed local port (the
  * attempt is logged by EmailService and counted here).
@@ -70,7 +72,7 @@ $app = static function (string $email, string $pwd, string $remoteAddr) use ($db
     $response = (new AppAuthController($db))->login($request, new SlimResponse());
     $body = json_decode((string) $response->getBody(), true);
     $code = is_array($body) && isset($body['error']) ? (string) ($body['error']['code'] ?? $body['error']) : 'ok';
-    return [$response->getStatusCode(), $code];
+    return [$response->getStatusCode(), $code, $response->getHeaders(), $response->getBody()->getSize()];
 };
 /** One web sign-in; true when refused as wrong credentials. */
 $web = static function (string $email, string $pwd, string $remoteAddr) use ($db): string {
@@ -156,6 +158,25 @@ try {
         $app($ghost, 'wrong', $ip(50 + $i));
     }
     flowsCheck($mailsTo($ghost) === 0, 'e.2 six distinct addresses on it: no mail is attempted');
+
+    flowsSection('f. Under mod_php the alarm does not hold the answer back');
+    \App\Support\AfterResponse::useSapiForTests('apache2handler');
+    try {
+        $late = flowsUser($db, "ml{$run}f", 'standard', ['password' => $hash]);
+        $emailF = (string) (flowsUserRow($db, $late)['email'] ?? '');
+        for ($i = 1; $i <= 4; $i++) {
+            $r = $app($emailF, 'wrong', $ip(70 + $i));
+        }
+        flowsCheck(!isset($r[2]['Connection']) && \App\Support\AfterResponse::pending() === 0, 'f.1 a failure that queues nothing is answered as before', json_encode($r[2]));
+        $r = $app($emailF, 'wrong', $ip(75));
+        flowsCheck(\App\Support\AfterResponse::pending() === 1 && $mailsTo($emailF) === 0, 'f.2 the fifth distinct address queues the mail, not sent yet', 'pending=' . \App\Support\AfterResponse::pending());
+        flowsCheck($wrong($r) && ($r[2]['Content-Length'] ?? null) === [(string) $r[3]] && ($r[2]['Connection'] ?? null) === ['close'],
+            'f.3 the 401 carries its Content-Length and Connection: close', json_encode($r[2]));
+        \App\Support\AfterResponse::flush();
+        flowsCheck($mailsTo($emailF) === 1, 'f.4 the flush after the answer sends the mail', 'mails=' . $mailsTo($emailF));
+    } finally {
+        \App\Support\AfterResponse::useSapiForTests(null);
+    }
 } catch (\Throwable $e) {
     flowsCheck(false, 'uncaught ' . get_class($e) . ': ' . $e->getMessage() . ' @ ' . basename($e->getFile()) . ':' . $e->getLine());
 } finally {

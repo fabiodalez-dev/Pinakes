@@ -393,7 +393,14 @@ final class CirculationPolicy
         if (!PatronLedger::activeOrFail($this->db) || !\App\Support\Features::enabled('debt_block')) {
             return null;
         }
-        $threshold = FineParameters::moneyToCents($this->forUser($userId)->debtBlockThreshold);
+        // With $lockingRead the balance below is read on the latest committed
+        // state: the threshold must be the patron type's as it is now too,
+        // not the snapshot (or cached) one, or an old threshold is compared
+        // with the current balance.
+        $userPolicy = $lockingRead
+            ? PolicyResolver::resolveUser($this->userTypeLayer($this->patronTypeOf($userId, true)), $this->globalLayer())
+            : $this->forUser($userId);
+        $threshold = FineParameters::moneyToCents($userPolicy->debtBlockThreshold);
         if ($threshold === null || $threshold <= 0) {
             return null;
         }
@@ -528,14 +535,21 @@ final class CirculationPolicy
         return $this->rules;
     }
 
-    /** The patron type governing $userId: theirs, else the default one. */
-    public function patronTypeOf(int $userId): ?int
+    /**
+     * The patron type governing $userId: theirs, else the default one.
+     *
+     * $lockingRead: the caller holds the patron's row lock in a transaction
+     * whose snapshot may predate it; the type is then read on the latest
+     * committed row (a locking read, which both MySQL and MariaDB accept as
+     * LOCK IN SHARE MODE) and the cached value is not trusted.
+     */
+    public function patronTypeOf(int $userId, bool $lockingRead = false): ?int
     {
         if (!$this->rulesActive()) {
             return null;
         }
-        if (!array_key_exists($userId, $this->userTypes)) {
-            $stmt = $this->db->prepare('SELECT tipologia_id FROM utenti WHERE id = ?');
+        if ($lockingRead || !array_key_exists($userId, $this->userTypes)) {
+            $stmt = $this->db->prepare('SELECT tipologia_id FROM utenti WHERE id = ?' . ($lockingRead ? ' LOCK IN SHARE MODE' : ''));
             $stmt->bind_param('i', $userId);
             $stmt->execute();
             $result = $stmt->get_result();

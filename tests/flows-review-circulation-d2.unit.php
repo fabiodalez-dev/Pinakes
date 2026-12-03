@@ -391,7 +391,9 @@ $cases['B4 the overdue sweep locks its loans in id order'] = static function (Se
                 $t->admin->query("SELECT id FROM `{$t->sandbox}`.prestiti WHERE id = {$id} FOR UPDATE NOWAIT");
                 return false;
             } catch (mysqli_sql_exception $e) {
-                if ($e->getCode() !== 3572) {
+                // MySQL answers a NOWAIT conflict with 3572; MariaDB with
+                // 1205 (lock wait timeout), the same code a real wait gives.
+                if (!in_array($e->getCode(), [3572, 1205], true)) {
                     throw $e;
                 }
                 return true;

@@ -28,6 +28,7 @@ declare(strict_types=1);
  *   7 desk reactivation    ReservationsAdminController::update(), the reservation limit
  *   8 pickup               confirmPickup(), a charge over the debt threshold meanwhile
  *   9 pickup               confirmPickup(), the debt paid meanwhile
+ *  10 pickup               confirmPickup(), the patron type (debt threshold) changed meanwhile
  *
  * Fresh isolated schema (SettingsReview25 harness: real controllers, two
  * real MySQL sessions, production triggers); creates and drops its own
@@ -349,6 +350,30 @@ $cases['8 pickup: a charge over the debt threshold recorded while the desk waite
 $cases['9 pickup: a debt paid while the desk waited no longer blocks the hand-off'] = static function (SettingsReview25 $t) use ($frplPickupWithLedgerMove): void {
     $response = $frplPickupWithLedgerMove($t, "'addebito_manuale',5.00,'Review charge'", "'pagamento',-5.00,'Review payment'");
     SettingsReview25::eq($response->getHeaderLine('X-Loan-State'), 'in_corso', 'The copy is handed over once the debt is paid: ' . (string) $response->getBody());
+};
+
+$cases['10 pickup: a patron type changed while the desk waited applies its own debt threshold'] = static function (SettingsReview25 $t): void {
+    // The balance is read on the latest committed state once the patron lock
+    // is held; the threshold it is compared with must come from the patron
+    // type as it is at that moment too, not from a read taken before the lock.
+    $t->saveLoans(['debt_block_threshold' => '1.00', 'feature_automatic_fines' => '0']);
+    $lenient = $t->type(14);
+    $strict = $t->type(14);
+    $t->db->query("UPDATE tipologie_lettore SET soglia_blocco_debito=100.00 WHERE id={$lenient}");
+    $t->db->query("UPDATE tipologie_lettore SET soglia_blocco_debito=1.00 WHERE id={$strict}");
+    $reader = $t->patron('standard', $lenient);
+    $t->db->query("INSERT INTO movimenti_lettore (utente_id,tipo,importo,descrizione) VALUES ({$reader},'addebito_manuale',5.00,'Review charge')");
+    $book = $t->book();
+    $loan = $t->loan($book, $t->day(14), ['reader' => $reader, 'start' => $t->today, 'status' => 'da_ritirare']);
+    $moved = false;
+    $t->db->beforeUserLock = static function () use ($t, $reader, $strict, &$moved): void {
+        $t->other->query("UPDATE utenti SET tipologia_id={$strict} WHERE id={$reader}");
+        $moved = true;
+    };
+    $t->asAdmin();
+    $response = (new LoanApprovalController())->confirmPickup($t->request('/admin/loans/confirm-pickup', ['loan_id' => $loan]), new Response(), $t->db);
+    SettingsReview25::check($moved, 'The patron type change must commit before the patron lock');
+    SettingsReview25::eq($t->scalar("SELECT stato FROM prestiti WHERE id={$loan}"), 'da_ritirare', 'A 5.00 debt over the new type\'s 1.00 threshold blocks the hand-off: ' . (string) $response->getBody());
 };
 
 if (realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? '')) !== __FILE__) {

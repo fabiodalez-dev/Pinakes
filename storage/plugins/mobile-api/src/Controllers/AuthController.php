@@ -126,7 +126,10 @@ final class AuthController
                 // Same counters as the web form: the pair, and the
                 // distinct-address alarm that mails the holder (after the answer).
                 WebAuthController::countFailure($this->db, $pairKey, $accountKey, $clientIp, is_array($row) ? $row : null);
-                return ResponseEnvelope::error($response, 'invalid_credentials', __('Email o password non validi.'), 401);
+                // The holder's notice may now be queued (AfterResponse::defer()):
+                // under mod_php/CGI the 401 must end by length, or the app
+                // waits for the mail. Unchanged when nothing is queued.
+                return AfterResponse::finalize(ResponseEnvelope::error($response, 'invalid_credentials', __('Email o password non validi.'), 401));
             }
 
             if (((int) ($row['email_verificata'] ?? 0)) !== 1) {
