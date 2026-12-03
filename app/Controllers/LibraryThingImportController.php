@@ -1471,19 +1471,43 @@ class LibraryThingImportController
         }
 
         if (!empty($data['id']) && is_numeric($data['id'])) {
-            $stmt = $db->prepare("SELECT id, titolo FROM libri WHERE id = ? AND deleted_at IS NULL LIMIT 1");
+            $stmt = $db->prepare("SELECT id, titolo, isbn13, isbn10, ean FROM libri WHERE id = ? AND deleted_at IS NULL LIMIT 1");
             $id = (int) $data['id'];
             $stmt->bind_param('i', $id);
             $stmt->execute();
             $row = $stmt->get_result()->fetch_assoc();
             $stmt->close();
-            if ($row && self::sameTitle((string) $row['titolo'], (string) ($data['titolo'] ?? ''))) {
+            if ($row && self::sameTitle((string) $row['titolo'], (string) ($data['titolo'] ?? ''))
+                && !self::conflictingIdentifiers($row, $data)) {
                 $this->log("[findExistingBook] Found by ID + title: {$row['id']}");
                 return (int) $row['id'];
             }
         }
 
         return null;
+    }
+
+    /**
+     * Whether the row and the catalogue book both carry an identifier of the
+     * same kind (ISBN-13, ISBN-10, EAN) with different values: another
+     * edition, which the Book Id + title fallback must not take for this one
+     * (the update would replace its ISBN and metadata). Compared without
+     * hyphens and spaces.
+     *
+     * @param array<string, mixed> $book
+     * @param array<string, mixed> $data
+     */
+    private static function conflictingIdentifiers(array $book, array $data): bool
+    {
+        $norm = static fn (mixed $v): string => strtoupper((string) preg_replace('/[^0-9Xx]/', '', (string) $v));
+        foreach (['isbn13', 'isbn10', 'ean'] as $column) {
+            $mine = $norm($book[$column] ?? '');
+            $theirs = $norm($data[$column] ?? '');
+            if ($mine !== '' && $theirs !== '' && $mine !== $theirs) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Titles compared the way a reader would: entities, case and spacing aside. */

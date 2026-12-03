@@ -103,14 +103,16 @@ final class AfterResponse
      * size, Connection: close, and no output compression for this request.
      * Call it after defer(), on the response the controller returns.
      *
-     * Returns $response unchanged when nothing is queued, when the SAPI is not
-     * apache2handler (FPM and LSAPI end the response themselves) or when the
-     * body size is unknown. The headers depend only on the body, so two
-     * responses with the same body get the same headers.
+     * Returns $response unchanged when the SAPI ends responses itself (FPM,
+     * LSAPI) or when the body size is unknown. Otherwise the headers are set
+     * whether or not work is queued: they depend only on the body, so two
+     * answers with the same body look the same, and a caller that queues work
+     * for one case only (a notice to an existing account) does not reveal
+     * which case it was through the headers.
      */
     public static function finalize(ResponseInterface $response): ResponseInterface
     {
-        if (self::$queue === [] || !self::endsByLength()) {
+        if (!self::endsByLength()) {
             return $response;
         }
         $size = $response->getBody()->getSize();
