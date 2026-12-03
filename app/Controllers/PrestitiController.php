@@ -69,7 +69,8 @@ class PrestitiController
         $stmt = $db->prepare("
             SELECT p.id, p.libro_id, p.utente_id, p.data_prestito, p.data_scadenza, p.created_at,
                    l.titolo as libro_titolo, l.copertina_url,
-                   CONCAT(u.nome, ' ', u.cognome) as utente_nome, u.email as utente_email
+                   CONCAT(u.nome, ' ', u.cognome) as utente_nome,
+                   " . \App\Models\LoanRepository::scopedBorrowerEmailSql('u') . " as utente_email
             FROM prestiti p
             JOIN libri l ON p.libro_id = l.id
             JOIN utenti u ON p.utente_id = u.id
@@ -340,6 +341,15 @@ class PrestitiController
         // users safely fall back to the historical one-shot send.
         $pickupNotificationSchemaAvailable = \App\Support\PickupNotificationSchema::ensure($db);
 
+        // The opt-in "several loans of one title" setting is a plain read. Read
+        // inside the transaction it would create the REPEATABLE READ snapshot
+        // before the borrower's row lock below, and the active-loan count taken
+        // under that lock would then miss a loan another desk committed for the
+        // same reader (on another title) while this request waited for the lock.
+        // Read here, the transaction's first plain read comes after that lock.
+        $multiplicityPolicy = new \App\Support\LoanMultiplicityPolicy($db);
+        $multiplicityPolicy->isEnabled();
+
         $db->begin_transaction();
 
         try {
@@ -363,7 +373,8 @@ class PrestitiController
             // The opt-in policy relaxes it only for this staff flow, which always
             // resolves and locks a physical copy before INSERT. Pending/copyless
             // commitments still block, as do active queue reservations below.
-            $multiplicityPolicy = new \App\Support\LoanMultiplicityPolicy($db);
+            // (Every read up to the borrower's row lock is a locking one: see
+            // the note on $multiplicityPolicy above.)
             if ($multiplicityPolicy->hasBlockingLoan($libro_id, $utente_id, true)) {
                 $db->rollback();
                 return $response->withHeader('Location', url('/admin/loans/create') . '?error=duplicate_reservation')->withStatus(302);
@@ -418,7 +429,7 @@ class PrestitiController
             // validità, verificati sotto il lock della riga utente. Il codice
             // restituito (user_not_found/user_suspended/card_expired) diventa il
             // codice errore della query string.
-            $eligibilityError = \App\Support\LoanEligibility::checkUser($db, $utente_id);
+            $eligibilityError = \App\Support\LoanEligibility::checkUser($db, $utente_id, true);
             if ($eligibilityError !== null) {
                 $db->rollback();
                 return $response->withHeader('Location', url('/admin/loans/create') . '?error=' . $eligibilityError)->withStatus(302);
@@ -1181,7 +1192,7 @@ class PrestitiController
                     return $response->withHeader('Location', url('/admin/loans') . '?error=user_not_found')->withStatus(302);
                 }
 
-                $eligibilityError = \App\Support\LoanEligibility::checkUser($db, $newUserId);
+                $eligibilityError = \App\Support\LoanEligibility::checkUser($db, $newUserId, true);
                 if ($eligibilityError !== null) {
                     $db->rollback();
                     return $response->withHeader('Location', url('/admin/loans') . '?error=' . $eligibilityError)->withStatus(302);
@@ -1259,7 +1270,10 @@ class PrestitiController
                 // gate di renew(): l'estensione conferisce un beneficio). Se
                 // l'utente cambia l'idoneità è già stata verificata sopra (M6b).
                 if ($newScadenza > $oldScadenza && $newUserId === (int) $locked['utente_id']) {
-                    $eligibilityError = \App\Support\LoanEligibility::checkUser($db, $newUserId);
+                    // Locking read: no patron lock is held on this path, and a
+                    // plain read would answer from the snapshot taken above,
+                    // blind to a suspension committed since.
+                    $eligibilityError = \App\Support\LoanEligibility::checkUser($db, $newUserId, true);
                     if ($eligibilityError !== null) {
                         $db->rollback();
                         return $response->withHeader('Location', url('/admin/loans') . '?error=' . $eligibilityError)->withStatus(302);
@@ -1553,7 +1567,8 @@ class PrestitiController
         // false = prestito inesistente o non chiudibile (guardia di stato H1):
         // segnala invece di fingere il successo. L'audit loan.returned è
         // registrato DENTRO la transazione del repository (snapshot post-lock).
-        if (!$repo->close($id)) {
+        $operatorId = is_numeric($_SESSION['user']['id'] ?? null) ? (int) $_SESSION['user']['id'] : null;
+        if (!$repo->close($id, staffId: $operatorId)) {
             return $response->withHeader('Location', url('/admin/loans') . '?error=loan_not_closable')->withStatus(302);
         }
 
@@ -2889,12 +2904,18 @@ class PrestitiController
             $params = $requestedStates;
         }
 
-        // Query loans with full details
+        // Query loans with full details. The borrower's email is blank for
+        // an account outside the operator's borrower scope (a custom role
+        // never exports an administrator's or a Staff account's address).
+        // CI-SOFT-DELETE-EXEMPT: an export of the loans is a record of what was lent; a loan keeps its title when the book is archived afterwards.
         $sql = "SELECT
                     p.id,
+                    p.libro_id,
+                    p.copia_id,
+                    p.attivo,
                     l.titolo AS libro_titolo,
                     CONCAT(u.nome, ' ', u.cognome) AS utente_nome,
-                    u.email AS utente_email,
+                    " . \App\Models\LoanRepository::scopedBorrowerEmailSql('u') . " AS utente_email,
                     p.data_prestito,
                     p.data_scadenza,
                     p.data_restituzione,
@@ -2905,7 +2926,7 @@ class PrestitiController
                     c.numero_inventario AS copia_inventario,
                     CONCAT(staff.nome, ' ', staff.cognome) AS processed_by_name
                 FROM prestiti p
-                LEFT JOIN libri l ON p.libro_id = l.id AND l.deleted_at IS NULL
+                LEFT JOIN libri l ON p.libro_id = l.id
                 LEFT JOIN utenti u ON p.utente_id = u.id
                 LEFT JOIN copie c ON p.copia_id = c.id
                 LEFT JOIN utenti staff ON p.processed_by = staff.id
@@ -2932,6 +2953,14 @@ class PrestitiController
                 $loans[] = $row;
             }
             $result->free();
+        }
+
+        // The due date the loans list shows: for a loan still out or awaiting
+        // pickup, the first open day when the stored one is closed
+        // (LibraryCalendar::loanDates()). One branch read for the whole export.
+        \App\Support\LibraryCalendar::primeCopyBranches($db, array_map(static fn (array $r): int => (int) ($r['copia_id'] ?? 0), $loans));
+        foreach ($loans as $index => $loan) {
+            $loans[$index]['data_scadenza'] = \App\Support\LibraryCalendar::loanDates($db, $loan)['effective_due_at'] ?? $loan['data_scadenza'];
         }
 
         // Generate CSV content

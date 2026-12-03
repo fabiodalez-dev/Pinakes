@@ -195,9 +195,25 @@ class CsrfMiddleware implements MiddlewareInterface
             $path = substr($path, strlen($basePath));
         }
         $path = '/' . trim($path, '/');
-        $loginRoute = '/' . trim(RouteTranslator::route('login'), '/');
 
-        return $loginRoute !== '/' && $path === $loginRoute;
+        // Every login route web.php registers, not only the current language's:
+        // the always-present /login and one variant per available language all
+        // reach the same handler. A form rendered in one language and posted
+        // after the language (or the session that held it) changed was refused.
+        $locales = array_keys(\App\Support\I18n::getAvailableLocales());
+        $locales[] = \App\Support\I18n::getLocale();
+        $routes = ['/login', RouteTranslator::route('login')];
+        foreach ($locales as $locale) {
+            $routes[] = RouteTranslator::getRouteForLocale('login', (string) $locale);
+        }
+        foreach ($routes as $route) {
+            $route = '/' . trim($route, '/');
+            if ($route !== '/' && $path === $route) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

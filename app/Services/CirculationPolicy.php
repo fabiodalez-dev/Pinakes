@@ -344,9 +344,13 @@ final class CirculationPolicy
      * not block the patrons behind it. Empty without rules-matrix rows (a
      * zero-config install never pauses anyone here).
      *
+     * $lockingReads locks the title's reservation rows; with $lockPatronRows
+     * false the patrons' own loan counts are still read without locks (see
+     * CapacityService's constructor for the one caller that wants that).
+     *
      * @return list<int>
      */
-    public function materialRefusedReservationUserIds(int $libroId, bool $lockingReads = false): array
+    public function materialRefusedReservationUserIds(int $libroId, bool $lockingReads = false, bool $lockPatronRows = true): array
     {
         if ($this->rules() === []) {
             return [];
@@ -367,7 +371,7 @@ final class CirculationPolicy
             $policy = $this->forType($this->patronTypeOf($userId), $media);
             if (!$policy->loanable
                 || ($policy->maxActiveForMedia > 0 && $media !== self::ALL_MEDIA
-                    && $this->countActiveLoansForMedia($userId, $media, lockingReads: $lockingReads) >= $policy->maxActiveForMedia)) {
+                    && $this->countActiveLoansForMedia($userId, $media, lockingReads: $lockingReads && $lockPatronRows) >= $policy->maxActiveForMedia)) {
                 $refused[] = $userId;
             }
         }

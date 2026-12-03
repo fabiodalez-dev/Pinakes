@@ -2178,7 +2178,7 @@ class LibriController
             if (strpos($url, '/') !== 0) {
                 $url = '/' . $url;
             }
-            $stmt = $db->prepare('UPDATE libri SET copertina_url=?, updated_at=NOW() WHERE id=?');
+            $stmt = $db->prepare('UPDATE libri SET copertina_url=?, updated_at=NOW() WHERE id=? AND deleted_at IS NULL');
             $stmt->bind_param('si', $url, $bookId);
             $stmt->execute();
             $this->logCoverDebug('handleCoverUrl.local.persist', ['bookId' => $bookId, 'stored' => $url]);
@@ -2193,7 +2193,7 @@ class LibriController
                 if (strpos($path, '/') !== 0) {
                     $path = '/' . $path;
                 }
-                $stmt = $db->prepare('UPDATE libri SET copertina_url=?, updated_at=NOW() WHERE id=?');
+                $stmt = $db->prepare('UPDATE libri SET copertina_url=?, updated_at=NOW() WHERE id=? AND deleted_at IS NULL');
                 $stmt->bind_param('si', $path, $bookId);
                 $stmt->execute();
                 $this->logCoverDebug('handleCoverUrl.absolute.local', ['bookId' => $bookId, 'stored' => $path]);
@@ -2233,7 +2233,7 @@ class LibriController
             $dst = $dir . $name;
             if (file_put_contents($dst, $img) !== false) {
                 $cover = $this->getCoversUrlPath() . '/' . $name;
-                $stmt = $db->prepare('UPDATE libri SET copertina_url=?, updated_at=NOW() WHERE id=?');
+                $stmt = $db->prepare('UPDATE libri SET copertina_url=?, updated_at=NOW() WHERE id=? AND deleted_at IS NULL');
                 $stmt->bind_param('si', $cover, $bookId);
                 $stmt->execute();
                 $this->logCoverDebug('handleCoverUrl.download.ok', ['bookId' => $bookId, 'stored' => $cover]);
@@ -2291,7 +2291,7 @@ class LibriController
 
         if (file_put_contents($dst, $content) !== false) {
             $url = $this->getCoversUrlPath() . '/' . $name;
-            $stmt = $db->prepare('UPDATE libri SET copertina_url=?, updated_at=NOW() WHERE id=?');
+            $stmt = $db->prepare('UPDATE libri SET copertina_url=?, updated_at=NOW() WHERE id=? AND deleted_at IS NULL');
             $stmt->bind_param('si', $url, $bookId);
             $stmt->execute();
             $this->logCoverDebug('handleCoverUpload.ok', ['bookId' => $bookId, 'stored' => $url]);
@@ -2674,6 +2674,14 @@ class LibriController
     {
         // Increase execution time for bulk operations
         set_time_limit(120);
+        // The route marks itself as the top-level HTTP request: release the
+        // session lock so the operator's other tabs are not frozen for the
+        // whole run (same rule as ScrapeController::byIsbn). In-process
+        // callers (Mobile API delegation) do not set the attribute and keep
+        // their session open. Nothing below writes $_SESSION.
+        if ($request->getAttribute('session.release_lock', false) && session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
 
         $repo = new \App\Models\BookRepository($db);
         $libro = $repo->getById($id);
@@ -2796,7 +2804,7 @@ class LibriController
         }
 
         // Update book record with local cover URL
-        $stmt = $db->prepare("UPDATE libri SET copertina_url = ? WHERE id = ?");
+        $stmt = $db->prepare("UPDATE libri SET copertina_url = ? WHERE id = ? AND deleted_at IS NULL");
         $stmt->bind_param('si', $coverUrl, $id);
         $stmt->execute();
         $stmt->close();
@@ -3339,11 +3347,16 @@ class LibriController
         $format = $params['format'] ?? 'standard'; // standard, librarything
         $delimiter = $params['delimiter'] ?? ';'; // ;, comma, tab
 
-        // Normalize delimiter parameter
+        // Normalize delimiter parameter. Only the three separators the export
+        // offers: anything else (two characters, a list) is not a CSV delimiter
+        // and made the writer throw — it falls back to the default.
         if ($delimiter === 'comma') {
             $delimiter = ',';
         } elseif ($delimiter === 'tab') {
             $delimiter = "\t";
+        }
+        if (!in_array($delimiter, [';', ',', "\t"], true)) {
+            $delimiter = ';';
         }
 
         // Build WHERE clause based on filters
@@ -3835,6 +3848,14 @@ class LibriController
     public function syncCovers(Request $request, Response $response, mysqli $db): Response
     {
         set_time_limit(600); // 10 minutes max
+        // The route marks itself as the top-level HTTP request: release the
+        // session lock so the operator's other tabs are not frozen for the
+        // whole run (same rule as ScrapeController::byIsbn). In-process
+        // callers (Mobile API delegation) do not set the attribute and keep
+        // their session open. Nothing below writes $_SESSION.
+        if ($request->getAttribute('session.release_lock', false) && session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
 
         $synced = 0;
         $skipped = 0;
@@ -3910,7 +3931,7 @@ class LibriController
                         $coverData = $coverController->downloadFromUrl($scrapedData['image']);
 
                         if (!empty($coverData['file_url'])) {
-                            $stmt = $db->prepare("UPDATE libri SET copertina_url = ? WHERE id = ?");
+                            $stmt = $db->prepare("UPDATE libri SET copertina_url = ? WHERE id = ? AND deleted_at IS NULL");
                             $stmt->bind_param('si', $coverData['file_url'], $book['id']);
                             $stmt->execute();
                             $stmt->close();
@@ -4106,7 +4127,7 @@ class LibriController
             throw new \RuntimeException('Failed to save LibraryThing field visibility', 0, $e);
         }
 
-        $stmt = $db->prepare("UPDATE libri SET lt_fields_visibility = ? WHERE id = ?");
+        $stmt = $db->prepare("UPDATE libri SET lt_fields_visibility = ? WHERE id = ? AND deleted_at IS NULL");
         $stmt->bind_param('si', $visibilityJson, $id);
         $stmt->execute();
         $stmt->close();

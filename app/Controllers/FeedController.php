@@ -49,9 +49,28 @@ class FeedController
         $xml .= '</rss>' . "\n";
 
         $response->getBody()->write($xml);
+        $response = $response->withHeader('Content-Type', 'application/rss+xml; charset=UTF-8');
+
+        // In private mode this route is only reached by a signed-in reader
+        // (PrivateModeMiddleware). Marked `public`, that reader's copy could be
+        // stored by a shared cache in front of the site and served to anyone.
+        // Read strictly: when the setting cannot be read the site is treated
+        // as private, the same direction the middleware fails in.
+        try {
+            $private = (string) ConfigStore::getStrict('advanced.private_mode', '0') === '1';
+        } catch (\Throwable $e) {
+            SecureLogger::warning('[Feed] private mode could not be read; feed served as private', ['error' => $e->getMessage()]);
+            $private = true;
+        }
+        if ($private) {
+            return $response->withHeader('Cache-Control', 'private, no-store');
+        }
+
+        // The channel language and the item links follow the visitor's
+        // language cookie: a cache must not hand one language's feed to another.
         return $response
-            ->withHeader('Content-Type', 'application/rss+xml; charset=UTF-8')
-            ->withHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600');
+            ->withHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600')
+            ->withHeader('Vary', 'Cookie');
     }
 
     /**

@@ -18,12 +18,20 @@ class UsersController
             return $guard;
         }
 
-        // Fetch pending users (suspended, awaiting approval)
+        // Fetch pending users (suspended, awaiting approval). 'sospeso' is also
+        // the state of an account the administrator suspended or deleted (kept
+        // for its history), and those are not registrations to approve. There
+        // is no column that tells them apart, so the box leaves out what was
+        // certainly an active account once: one marked as deleted, one that has
+        // signed in (never possible while waiting) and one that has loans.
         $pendingUsers = [];
         $result = $db->query("
             SELECT id, nome, cognome, email, telefono, created_at, codice_tessera
             FROM utenti
             WHERE stato = 'sospeso'" . \App\Support\Permissions::accountScopeSql() . "
+              AND data_ultimo_accesso IS NULL
+              AND (note_utente IS NULL OR note_utente NOT LIKE '%[ELIMINATO IL %')
+              AND NOT EXISTS (SELECT 1 FROM prestiti p WHERE p.utente_id = utenti.id)
             ORDER BY created_at DESC
             LIMIT 10
         ");
@@ -190,12 +198,26 @@ class UsersController
             $dataScadenzaTessera = \App\Support\PatronTypeAssignment::automaticCardExpiry($db, $patronTypeId) ?? $dataScadenzaTessera;
         }
 
+        $fieldError = self::accountFieldsError($nome, $cognome, $email, true, $telefono, $indirizzo, $cod_fiscale, $dataNascita, $dataScadenzaInput);
+        if ($fieldError !== null) {
+            return $response->withHeader('Location', url('/admin/users/create?error=' . $fieldError))->withStatus(302);
+        }
+
         $stato = (string) ($data['stato'] ?? ($isAdmin ? 'attivo' : 'attivo'));
         if (!in_array($stato, ['attivo', 'sospeso', 'scaduto'], true)) {
             $stato = 'attivo';
         }
 
         $rawPassword = (string) ($data['password'] ?? '');
+        // The same rule the edit form, the profile and the registration apply.
+        // An administrator's typed password is not used (they set their own
+        // through the invitation), so it is not judged either.
+        if ($rawPassword !== '' && !$isAdmin) {
+            $passwordError = self::passwordPolicyError($rawPassword);
+            if ($passwordError !== null) {
+                return $response->withHeader('Location', url('/admin/users/create?error=' . $passwordError))->withStatus(302);
+            }
+        }
         $passwordHash = $rawPassword !== '' ? password_hash($rawPassword, PASSWORD_DEFAULT) : null;
 
         $sendSetupEmail = false;
@@ -506,6 +528,15 @@ class UsersController
             $dataScadenzaTessera = \App\Support\PatronTypeAssignment::automaticCardExpiry($db, $patronTypeId) ?? $dataScadenzaTessera;
         }
 
+        // The address format is judged only when the address changes: a record
+        // imported long ago with an odd address must stay editable.
+        $emailChanged = strtolower(trim((string) ($original['email'] ?? ''))) !== strtolower($email);
+        $fieldError = self::accountFieldsError($nome, $cognome, $email, $emailChanged, $telefono, $indirizzo, $cod_fiscale, $dataNascita, $dataScadenzaInput);
+        if ($fieldError !== null) {
+            $_SESSION['error_message'] = self::fieldErrorMessage($fieldError);
+            return $response->withHeader('Location', url('/admin/users/edit/' . $id . '?error=' . $fieldError))->withStatus(302);
+        }
+
         $stato = (string) ($data['stato'] ?? ($original['stato'] ?? 'attivo'));
         if (!in_array($stato, ['attivo', 'sospeso', 'scaduto'], true)) {
             $stato = $original['stato'] ?? 'attivo';
@@ -562,6 +593,24 @@ class UsersController
             $dataTokenReset = null;
         }
 
+        // An account leaving 'attivo' (suspended, expired) loses what would let it
+        // straight back in the day it is reactivated: the pending reset link here,
+        // and its devices, app tokens and calendar feed in the transaction below.
+        $deactivated = ($original['stato'] ?? '') === 'attivo' && $stato !== 'attivo';
+        if ($deactivated) {
+            $tokenReset = null;
+            $dataTokenReset = null;
+        }
+        // The installation must keep an administrator who can sign in: checked
+        // under lock, in the transaction below, when this edit takes an active
+        // administrator out of that set (demotion, suspension, expiry).
+        // "Can sign in" is the login form's own rule (AuthController::canSignIn):
+        // an administrator who cannot sign in today is not part of that set,
+        // so changing it is never held back. (Saved as 'attivo', the account
+        // is also marked verified, a few lines above.)
+        $leavesAdmins = ($original['tipo_utente'] ?? '') === 'admin' && AuthController::canSignIn($original)
+            && ($role !== 'admin' || $stato !== 'attivo');
+
         $types = str_repeat('s', 15) . 'i' . str_repeat('s', 2) . 'iii';
 
         // Exception mode: a failed UPDATE throws. prepare()/bind_param() can throw too under
@@ -613,12 +662,19 @@ class UsersController
             // email reset do (CredentialRevoker). Only the browser of an operator
             // editing their own account keeps its session.
             $selfEdit = $currentUserId === $id;
-            \App\Support\DbAtomic::run($db, static function () use ($stmt, $db, $id, $patronTypeId, $originalPatronType, $passwordChanged, $selfEdit): void {
+            \App\Support\DbAtomic::run($db, static function () use ($stmt, $db, $id, $patronTypeId, $originalPatronType, $passwordChanged, $selfEdit, $deactivated, $leavesAdmins): void {
+                if ($leavesAdmins && !self::anotherActiveAdminExists($db, $id)) {
+                    throw new \DomainException(self::LAST_ADMIN);
+                }
                 $stmt->execute();
                 if ($patronTypeId !== $originalPatronType) {
                     \App\Support\PatronTypeAssignment::save($db, $id, $patronTypeId);
                 }
-                if ($passwordChanged) {
+                if ($deactivated) {
+                    // Nothing is kept, the operator's own browser included: a
+                    // deactivated account has no session to stay in.
+                    \App\Support\CredentialRevoker::revokeAll($db, $id, false);
+                } elseif ($passwordChanged) {
                     \App\Support\CredentialRevoker::revokeAll($db, $id, $selfEdit);
                 }
             }, 'Users.update');
@@ -626,6 +682,10 @@ class UsersController
             // $stmt stays null if prepare() itself threw — guard the close().
             if ($stmt instanceof \mysqli_stmt) {
                 $stmt->close();
+            }
+            if ($e instanceof \DomainException && $e->getMessage() === self::LAST_ADMIN) {
+                $_SESSION['error_message'] = __('Operazione non consentita: deve restare almeno un amministratore attivo.');
+                return $response->withHeader('Location', url('/admin/users/edit/' . $id . '?error=last_admin'))->withStatus(302);
             }
             $code = ($e instanceof \mysqli_sql_exception) ? \App\Support\UniqueViolation::errorCode($e) : 'db_error';
             if ($code === 'db_error') {
@@ -753,6 +813,13 @@ class UsersController
             return $response->withHeader('Location', $location)->withStatus(302);
         };
 
+        // Deleting the account one is signed in with ends the session in the
+        // middle of the request and, for the only administrator, the access to
+        // the installation: it is refused outright.
+        if ($id === $currentUserId) {
+            return $answer(400, ['success' => false, 'error' => __('Non puoi eliminare il tuo account.')], url('/admin/users'));
+        }
+
         // Check for any history to preserve. Loans are history; ledger rows
         // (payments, charges) are history too: a reader with movements is
         // suspended like one with loans, never erased with the ledger. So is
@@ -766,6 +833,17 @@ class UsersController
             $lockUser->bind_param('i', $id);
             $lockUser->execute();
             $lockUser->close();
+            // Either outcome below (erased, or suspended for its history) takes
+            // an active administrator out of the set that can sign in: at least
+            // one other must remain. Checked under lock, in this transaction.
+            if (($userToDelete['tipo_utente'] ?? '') === 'admin' && AuthController::canSignIn($userToDelete)
+                && !self::anotherActiveAdminExists($db, $id)) {
+                $db->rollback();
+                return $answer(409, [
+                    'success' => false,
+                    'error' => __('Operazione non consentita: deve restare almeno un amministratore attivo.'),
+                ], url('/admin/users'));
+            }
             // Before the 0.9.0 migration there is no ledger to count. A failed
             // probe throws (rollback below) instead of skipping the ledger
             // rows and letting the cascade erase them.
@@ -783,10 +861,16 @@ class UsersController
                 // The pending email-verification token goes too, as in
                 // update(): a stale verification link must not be able to
                 // re-activate an account the administrator has "deleted".
-                $updateStmt = $db->prepare("UPDATE utenti SET stato = 'sospeso', token_verifica_email = NULL, data_token_verifica = NULL, note_utente = CONCAT(IFNULL(note_utente, ''), '\n[ELIMINATO IL ', NOW(), ']') WHERE id = ?");
+                // The pending password-reset link goes too, and with it every
+                // device, app token and calendar feed of the account, in this
+                // same transaction: none of them works while the account is
+                // suspended, but all of them would come back if it were ever
+                // reactivated, for an account the administrator "deleted".
+                $updateStmt = $db->prepare("UPDATE utenti SET stato = 'sospeso', token_verifica_email = NULL, data_token_verifica = NULL, token_reset_password = NULL, data_token_reset = NULL, note_utente = CONCAT(IFNULL(note_utente, ''), '\n[ELIMINATO IL ', NOW(), ']') WHERE id = ?");
                 $updateStmt->bind_param("i", $id);
                 $updateStmt->execute();
                 $updateStmt->close();
+                \App\Support\CredentialRevoker::revokeAll($db, $id, false);
                 $db->commit();
 
                 // The photo is personal data and goes with the account even when
@@ -1502,6 +1586,106 @@ class UsersController
             return empty($target['ruolo_id']) && empty($target['accesso_digitale']);
         }
         return \App\Support\UserRoleAssignment::canEdit($target);
+    }
+
+    /**
+     * Why the submitted account fields cannot be saved, as the error key the
+     * forms word, or null when they can. Lengths and dates used to be left to
+     * the database, which answered with one generic "db error" for all of them.
+     *
+     * @param bool $checkEmailFormat false keeps a stored address that was never valid editable
+     */
+    private static function accountFieldsError(
+        string $nome,
+        string $cognome,
+        string $email,
+        bool $checkEmailFormat,
+        string $telefono,
+        ?string $indirizzo,
+        ?string $codFiscale,
+        ?string $dataNascita,
+        string $cardExpiry
+    ): ?string {
+        if (mb_strlen($nome, 'UTF-8') > 100 || mb_strlen($cognome, 'UTF-8') > 100) {
+            return 'name_too_long';
+        }
+        if (mb_strlen($email, 'UTF-8') > 255) {
+            return 'email_too_long';
+        }
+        if ($checkEmailFormat && filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+            return 'invalid_email';
+        }
+        if (mb_strlen($telefono, 'UTF-8') > 20) {
+            return 'phone_too_long';
+        }
+        foreach ([$dataNascita, $cardExpiry !== '' ? $cardExpiry : null] as $date) {
+            if ($date !== null && (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $date, $m) !== 1
+                || (int) $m[1] < 1000 || !checkdate((int) $m[2], (int) $m[3], (int) $m[1]))) {
+                return 'invalid_date';
+            }
+        }
+        // Whatever is left (encoding, tax code and address size): the rule the
+        // public registration applies to the same columns.
+        if (!RegistrationController::registrationFieldsStorable($nome, $cognome, $email, $telefono, (string) $indirizzo, $codFiscale, $dataNascita)) {
+            return 'invalid_field';
+        }
+        return null;
+    }
+
+    /** The text of an accountFieldsError() / passwordPolicyError() key. */
+    private static function fieldErrorMessage(string $key): string
+    {
+        return match ($key) {
+            'name_too_long' => __('Nome o cognome troppo lungo (massimo 100 caratteri)'),
+            'email_too_long' => __('Email troppo lunga (massimo 255 caratteri)'),
+            'invalid_email' => __('Indirizzo email non valido.'),
+            'phone_too_long' => __('Numero di telefono troppo lungo'),
+            'invalid_date' => __('Data non valida.'),
+            'password_too_short' => __('La password deve essere lunga almeno 8 caratteri.'),
+            'password_too_long' => __('La password non può superare i 72 caratteri.'),
+            'password_needs_upper_lower_number' => __('La password deve contenere almeno una lettera maiuscola, una minuscola e un numero.'),
+            default => __('Controlla i dati inseriti: un valore non è valido o è troppo lungo.'),
+        };
+    }
+
+    /** The password rule of update(), the profile and the registration, as an error key or null. */
+    private static function passwordPolicyError(string $password): ?string
+    {
+        if (mb_strlen($password, 'UTF-8') < 8) {
+            return 'password_too_short';
+        }
+        // bcrypt truncates at 72 BYTES, so this limit is deliberately byte-based.
+        if (strlen($password) > 72) {
+            return 'password_too_long';
+        }
+        if (!preg_match('/[A-Z]/', $password) || !preg_match('/[a-z]/', $password) || !preg_match('/[0-9]/', $password)) {
+            return 'password_needs_upper_lower_number';
+        }
+        return null;
+    }
+
+    /** Marker of the "last active administrator" refusal raised inside update()'s transaction. */
+    private const LAST_ADMIN = 'last_admin';
+
+    /**
+     * Whether an administrator other than $exceptId exists who can sign in. Call it
+     * inside the transaction that removes, suspends or demotes $exceptId: the
+     * locking read holds the other administrators' rows until commit, so two
+     * administrators removing each other at the same moment cannot both pass
+     * (one of the two waits, then sees the other gone, or deadlocks and fails).
+     */
+    private static function anotherActiveAdminExists(mysqli $db, int $exceptId): bool
+    {
+        // Counted with the login form's own condition: an administrator that is
+        // 'attivo' but whose address was never verified (imported, legacy)
+        // cannot sign in, and is not somebody the installation can be left to.
+        $stmt = $db->prepare("SELECT id FROM utenti WHERE tipo_utente = 'admin' AND " . AuthController::CAN_SIGN_IN_SQL . " AND id <> ? ORDER BY id FOR UPDATE");
+        $stmt->bind_param('i', $exceptId);
+        $stmt->execute();
+        $found = $stmt->get_result()->num_rows > 0;
+        $stmt->close();
+
+        return $found;
     }
 
     private function guardAdminStaff(Response $response): ?Response

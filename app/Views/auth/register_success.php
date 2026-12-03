@@ -46,7 +46,11 @@ $appLogo = $appLogoPath !== '' ? url($appLogoPath) : '';
         <div class="auth-success-icon" aria-hidden="true"><i class="fas fa-envelope-open-text"></i></div>
         <p class="auth-subtitle">
           <?= __('Ti abbiamo inviato un\'email con il link per confermare l\'indirizzo.') ?>
-          <?= __('Dopo la conferma, un amministratore approverà la tua iscrizione.') ?>
+          <?php if ($requireApproval ?? (bool) ConfigStore::get('registration.require_admin_approval', true)): ?>
+            <?= __('Dopo la conferma, un amministratore approverà la tua iscrizione.') ?>
+          <?php else: ?>
+            <?= __('Dopo la conferma potrai accedere subito.') ?>
+          <?php endif; ?>
         </p>
         <div>
           <a

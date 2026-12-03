@@ -48,6 +48,18 @@ unset($workspaceHeader);
           <?= __("Email troppo lunga (massimo 255 caratteri)") ?>
         <?php elseif ($errorKey === 'phone_too_long'): ?>
           <?= __("Numero di telefono troppo lungo") ?>
+        <?php elseif ($errorKey === 'invalid_email'): ?>
+          <?= __("Indirizzo email non valido.") ?>
+        <?php elseif ($errorKey === 'invalid_date'): ?>
+          <?= __("Data non valida.") ?>
+        <?php elseif ($errorKey === 'invalid_field'): ?>
+          <?= __("Controlla i dati inseriti: un valore non è valido o è troppo lungo.") ?>
+        <?php elseif ($errorKey === 'password_too_short'): ?>
+          <?= __("La password deve essere lunga almeno 8 caratteri.") ?>
+        <?php elseif ($errorKey === 'password_too_long'): ?>
+          <?= __("La password non può superare i 72 caratteri.") ?>
+        <?php elseif ($errorKey === 'password_needs_upper_lower_number'): ?>
+          <?= __("La password deve contenere almeno una lettera maiuscola, una minuscola e un numero.") ?>
         <?php elseif ($errorKey === 'db_error'): ?>
           <?= __("Impossibile salvare l'utente. Riprova più tardi.") ?>
         <?php elseif ($errorKey === 'csrf'): ?>

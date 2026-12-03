@@ -11,7 +11,8 @@ class GeneriApiController
     public function search(Request $request, Response $response, \mysqli $db): Response
     {
         $query = trim((string) ($request->getQueryParams()['q'] ?? ''));
-        $limit = min(50, (int) ($request->getQueryParams()['limit'] ?? 20));
+        // At least one: a negative LIMIT is a SQL error, not an empty page.
+        $limit = max(1, min(50, (int) ($request->getQueryParams()['limit'] ?? 20)));
 
         $results = [];
         $search = \App\Support\ExactSearch::filterCondition(['g.nome'], $query);
@@ -184,7 +185,7 @@ class GeneriApiController
 
     public function listGeneri(Request $request, Response $response, \mysqli $db): Response
     {
-        $limit = min(100, (int) ($request->getQueryParams()['limit'] ?? 50));
+        $limit = max(1, min(100, (int) ($request->getQueryParams()['limit'] ?? 50)));
         $onlyParents = (bool) ($request->getQueryParams()['only_parents'] ?? false);
 
         $sql = "

@@ -58,6 +58,8 @@ $forgotPasswordRoute = route_path('forgot_password');
                 <?= __('Email non valida. Verifica il formato') ?>
               <?php elseif ($_GET['error'] === 'email_error'): ?>
                 <?= __('Errore durante l\'invio dell\'email. Riprova più tardi') ?>
+              <?php elseif ($_GET['error'] === 'invalid_token' || $_GET['error'] === 'token_expired'): ?>
+                <?= __('Questo link di reset è scaduto. Richiedi uno nuovo') ?>
               <?php elseif ($_GET['error'] === 'rate_limit'): ?>
                 <?= __('Troppi tentativi. Attendi qualche minuto prima di riprovare') ?>
               <?php else: ?>

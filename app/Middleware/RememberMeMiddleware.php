@@ -194,6 +194,8 @@ class RememberMeMiddleware implements MiddlewareInterface
         $_SESSION['locale'] = $locale;
         $_SESSION['user']['locale'] = $locale;
 
+        RememberMeService::recordAccess($this->db, (int) $row['id']);
+
         // Log auto-login for security auditing (no PII logged per GDPR)
         \App\Support\Log::security('login.remember_me', [
             'user_id' => $row['id'],

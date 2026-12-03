@@ -134,6 +134,41 @@ class ReservationManager
     }
 
     /**
+     * Promote the queue of $bookId AFTER the caller has committed, each
+     * promotion in a transaction of its own.
+     *
+     * For the request paths that lock the row of the reader they act for (the
+     * eligibility gate) before they write: promotion locks the row of every
+     * reader it considers, so run inside such a transaction it took a second
+     * patron row while holding the first. Two requests whose titles' queues
+     * are headed by each other's reader then locked the two rows in opposite
+     * order, and InnoDB aborted one of them together with what its reader had
+     * just asked for. Here no patron lock is held when promotion starts.
+     *
+     * Never throws: what the caller stored is already durable, and a
+     * promotion that cannot be done now (a row busy elsewhere, a failed
+     * write) is done by the next release path or maintenance run.
+     *
+     * @return int reservations turned into loan requests
+     */
+    public static function promoteAfterCommit(mysqli $db, int $bookId): int
+    {
+        $promoted = 0;
+        try {
+            $manager = new self($db);
+            while ($promoted < 1000 && $manager->processBookAvailability($bookId)) {
+                $promoted++;
+            }
+        } catch (\Throwable $e) {
+            \App\Support\SecureLogger::warning('Queue promotion after commit failed', [
+                'libro_id' => $bookId,
+                'error' => $e->getMessage(),
+            ]);
+        }
+        return $promoted;
+    }
+
+    /**
      * Commit transaction only if we started it
      *
      * @param bool $ownTransaction Whether we started the transaction
@@ -278,9 +313,13 @@ class ReservationManager
                 $userLock->bind_param('i', $promotedUserId);
                 $userLock->execute();
                 $userLock->close();
+                // Locking read under the row lock just taken: this transaction
+                // (or the caller's) already has its snapshot, and a plain read
+                // would not see a suspension committed since.
                 $eligibilityError = \App\Support\LoanEligibility::checkUser(
                     $this->db,
-                    $promotedUserId
+                    $promotedUserId,
+                    true
                 );
                 if ($eligibilityError !== null) {
                     \App\Support\SecureLogger::info('Promozione prenotazione saltata: utente non idoneo', [
@@ -1222,7 +1261,7 @@ class ReservationManager
         if (!\App\Support\LibraryCalendar::forDb($this->db)->isOpen(\App\Support\DateHelper::today())) {
             return 0;
         }
-        $ownTransaction = $this->beginTransactionIfNeeded();
+        $ownTransaction = false;
         $expiryNotifications = [];
 
         try {
@@ -1247,6 +1286,13 @@ class ReservationManager
             // Resolve affected books first, then lock them in deterministic order
             // BEFORE locking reservation rows. The previous reservations->libri
             // order crossed every create/cancel path (libri->prenotazioni).
+            // This lookup is a plain read and runs BEFORE the transaction opens
+            // (lock-first, as the desk's write paths resolve their book): inside
+            // it, it would create the REPEATABLE READ snapshot ahead of the book
+            // locks, and the queue renumbering and the availability recount
+            // below would not see a reservation or a loan a competitor committed
+            // while this sweep waited for a book. The rows to expire are read
+            // again under the locks, so a stale candidate list costs nothing.
             $booksStmt = $this->db->prepare("
                 SELECT DISTINCT libro_id
                 FROM prenotazioni
@@ -1264,9 +1310,10 @@ class ReservationManager
             $booksStmt->close();
 
             if ($affectedBooks === []) {
-                $this->commitIfOwned($ownTransaction);
                 return 0;
             }
+
+            $ownTransaction = $this->beginTransactionIfNeeded();
 
             // CI-SOFT-DELETE-EXEMPT: expiry cleanup must release queues belonging to deleted books too.
             $bookLock = $this->db->prepare('SELECT id FROM libri WHERE id = ? FOR UPDATE');

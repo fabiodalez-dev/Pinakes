@@ -190,8 +190,16 @@ $additional_css = "
         background: var(--primary-color);
     }
 
+    .external-content-wrapper[data-consent-required='analytics'] .map-embed-slot,
     .external-content-wrapper[data-consent-required='analytics'] iframe {
         display: none;
+    }
+
+    /* The slot fills the map box, so the frame's height: 100% has something to resolve against. */
+    .external-content-wrapper[data-consent-required='analytics'].consent-granted .map-embed-slot {
+        display: block;
+        width: 100%;
+        height: 100%;
     }
 
     .external-content-wrapper[data-consent-required='analytics'].consent-granted iframe {
@@ -363,15 +371,17 @@ include __DIR__ . '/partials/catalog-hero.php';
             </div>
         <?php endif; ?>
 
-        <?php if (isset($_GET['error'])): ?>
+        <?php if (isset($_GET['error']) && is_scalar($_GET['error'])): ?>
             <div class="alert alert-error">
                 <i class="fas fa-exclamation-triangle"></i>
                 <span>
                     <?php
-                    $errorMsg = match($_GET['error']) {
+                    $errorMsg = match((string) $_GET['error']) {
                         'csrf' => __('Errore di sicurezza. Riprova.'),
                         'recaptcha' => __('Verifica reCAPTCHA fallita. Riprova.'),
                         'required' => __('Compila tutti i campi obbligatori.'),
+                        'length' => __('Uno o più campi superano la lunghezza massima consentita.'),
+                        'rate_limit' => __('Troppi tentativi. Attendi qualche minuto prima di riprovare'),
                         'email' => __('Inserisci un\'email valida.'),
                         'privacy' => __('Devi accettare l\'informativa sulla privacy.'),
                         'db' => __('Errore di salvataggio. Riprova più tardi.'),
@@ -383,7 +393,15 @@ include __DIR__ . '/partials/catalog-hero.php';
             </div>
         <?php endif; ?>
 
-        <?php $contactHasAside = !empty($contactEmail) || !empty($contactPhone) || !empty($googleMapsEmbed); ?>
+        <?php
+        // The stored embed is never printed as it is: an <iframe src> in the
+        // markup can be fetched before the visitor consents. Only its URL is
+        // kept, in a slot the script below turns into a frame after consent.
+        $deferredMapHtml = !empty($googleMapsEmbed)
+            ? \App\Support\MapEmbed::buildDeferredPlaceholder((string) $googleMapsEmbed)
+            : '';
+        $contactHasAside = !empty($contactEmail) || !empty($contactPhone) || $deferredMapHtml !== '';
+        ?>
         <div class="contact-grid<?= $contactHasAside ? '' : ' contact-grid--single' ?>">
             <!-- Informazioni e Mappa -->
             <?php if ($contactHasAside): ?>
@@ -418,7 +436,7 @@ include __DIR__ . '/partials/catalog-hero.php';
                 </div>
                 <?php endif; ?>
 
-                <?php if (!empty($googleMapsEmbed)): ?>
+                <?php if ($deferredMapHtml !== ''): ?>
                 <div class="contact-map external-content-wrapper<?= (!empty($contactEmail) || !empty($contactPhone)) ? ' contact-map-spaced' : '' ?>" data-consent-required="analytics">
                     <!-- Map Blocked Placeholder -->
                     <div class="map-blocked-placeholder">
@@ -435,11 +453,8 @@ include __DIR__ . '/partials/catalog-hero.php';
                         </button>
                     </div>
 
-                    <!-- Map iframe (hidden by default if consent not granted) -->
-                    <?php
-                    // Print the Maps embed code without escaping
-                    echo $googleMapsEmbed;
-                    ?>
+                    <!-- Map slot: the iframe is created by script only after consent -->
+                    <?= $deferredMapHtml ?>
                 </div>
                 <?php endif; ?>
             </div>
@@ -456,35 +471,35 @@ include __DIR__ . '/partials/catalog-hero.php';
                     <div class="form-row">
                         <div class="form-group">
                             <label for="nome" class="form-label"><?= __("Nome") ?><span class="required">*</span></label>
-                            <input type="text" id="nome" name="nome" class="form-input" required aria-required="true" aria-describedby="nome-error">
+                            <input type="text" id="nome" name="nome" maxlength="100" class="form-input" required aria-required="true" aria-describedby="nome-error">
                             <span id="nome-error" class="text-sm text-red-600 mt-1 hidden" role="alert" aria-live="polite"></span>
                         </div>
                         <div class="form-group">
                             <label for="cognome" class="form-label"><?= __("Cognome") ?><span class="required">*</span></label>
-                            <input type="text" id="cognome" name="cognome" class="form-input" required aria-required="true" aria-describedby="cognome-error">
+                            <input type="text" id="cognome" name="cognome" maxlength="100" class="form-input" required aria-required="true" aria-describedby="cognome-error">
                             <span id="cognome-error" class="text-sm text-red-600 mt-1 hidden" role="alert" aria-live="polite"></span>
                         </div>
                     </div>
 
                     <div class="form-group">
                         <label for="email" class="form-label"><?= __("Email") ?><span class="required">*</span></label>
-                        <input type="email" id="email" name="email" class="form-input" required aria-required="true" aria-describedby="email-error">
+                        <input type="email" id="email" name="email" maxlength="255" class="form-input" required aria-required="true" aria-describedby="email-error">
                         <span id="email-error" class="text-sm text-red-600 mt-1 hidden" role="alert" aria-live="polite"></span>
                     </div>
 
                     <div class="form-group">
                         <label for="telefono" class="form-label"><?= __("Telefono") ?></label>
-                        <input type="tel" id="telefono" name="telefono" class="form-input">
+                        <input type="tel" id="telefono" name="telefono" maxlength="50" class="form-input">
                     </div>
 
                     <div class="form-group">
                         <label for="indirizzo" class="form-label"><?= __("Indirizzo") ?></label>
-                        <input type="text" id="indirizzo" name="indirizzo" class="form-input">
+                        <input type="text" id="indirizzo" name="indirizzo" maxlength="500" class="form-input">
                     </div>
 
                     <div class="form-group">
                         <label for="messaggio" class="form-label"><?= __("Messaggio") ?><span class="required">*</span></label>
-                        <textarea id="messaggio" name="messaggio" class="form-textarea" required aria-required="true" aria-describedby="messaggio-error"></textarea>
+                        <textarea id="messaggio" name="messaggio" maxlength="10000" class="form-textarea" required aria-required="true" aria-describedby="messaggio-error"></textarea>
                         <span id="messaggio-error" class="text-sm text-red-600 mt-1 hidden" role="alert" aria-live="polite"></span>
                     </div>
 
@@ -505,22 +520,56 @@ include __DIR__ . '/partials/catalog-hero.php';
 </section>
 
 <?php if (!empty($recaptchaSiteKey)): ?>
+<template id="contact-recaptcha-error">
+    <div class="alert alert-error" id="contact-recaptcha-alert" role="alert">
+        <i class="fas fa-exclamation-triangle"></i>
+        <span><?= htmlspecialchars(__('Verifica reCAPTCHA fallita. Riprova.'), ENT_QUOTES, 'UTF-8') ?></span>
+    </div>
+</template>
 <script<?= csp_nonce_attr() ?> src="https://www.google.com/recaptcha/api.js?render=<?= rawurlencode($recaptchaSiteKey) ?>"></script>
 <script<?= csp_nonce_attr() ?>>
 document.getElementById('contact-form').addEventListener('submit', function(e) {
     e.preventDefault();
     const form = this;
     const submitBtn = form.querySelector('.btn-submit');
+    const originalBtnHtml = submitBtn.innerHTML;
+
+    // reCAPTCHA is a third-party script: a blocker, a network fault or a
+    // refused key must not leave the visitor with a button disabled for good.
+    // The button comes back and the page says why, in its own error box.
+    function recaptchaFailed() {
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = originalBtnHtml;
+        const template = document.getElementById('contact-recaptcha-error');
+        if (template && !document.getElementById('contact-recaptcha-alert')) {
+            form.parentNode.insertBefore(template.content.cloneNode(true), form);
+        }
+    }
+
+    if (typeof grecaptcha === 'undefined' || typeof grecaptcha.ready !== 'function') {
+        recaptchaFailed();
+        return;
+    }
 
     submitBtn.disabled = true;
     submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i><span>' + <?= json_encode(htmlspecialchars(__("Invio in corso..."), ENT_QUOTES, 'UTF-8'), JSON_HEX_TAG) ?> + '</span>';
 
-    grecaptcha.ready(function() {
-        grecaptcha.execute(<?= json_encode($recaptchaSiteKey, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP) ?>, {action: 'contact_form'}).then(function(token) {
-            document.getElementById('recaptcha_token').value = token;
-            form.submit();
+    try {
+        grecaptcha.ready(function() {
+            try {
+                Promise.resolve(
+                    grecaptcha.execute(<?= json_encode($recaptchaSiteKey, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP) ?>, {action: 'contact_form'})
+                ).then(function(token) {
+                    document.getElementById('recaptcha_token').value = token;
+                    form.submit();
+                }).catch(recaptchaFailed);
+            } catch (err) {
+                recaptchaFailed();
+            }
         });
-    });
+    } catch (err) {
+        recaptchaFailed();
+    }
 });
 </script>
 <?php endif; ?>
@@ -544,6 +593,37 @@ document.getElementById('contact-form').addEventListener('submit', function(e) {
         });
     }
 
+    // The map frame exists only while consent does: created from the slot's
+    // data-map-src when the category is accepted, removed when it is withdrawn.
+    function mountMaps(wrapper) {
+        wrapper.querySelectorAll('.map-embed-slot').forEach(function (slot) {
+            if (slot.querySelector('iframe')) {
+                return;
+            }
+            const src = slot.getAttribute('data-map-src') || '';
+            if (src.indexOf('https://') !== 0) {
+                return;
+            }
+            const iframe = document.createElement('iframe');
+            iframe.setAttribute('src', src);
+            iframe.setAttribute('width', '100%');
+            iframe.setAttribute('height', '450');
+            iframe.setAttribute('allowfullscreen', '');
+            iframe.setAttribute('loading', 'lazy');
+            iframe.setAttribute('referrerpolicy', 'no-referrer-when-downgrade');
+            iframe.setAttribute('data-map-provider', slot.getAttribute('data-map-provider') || '');
+            slot.appendChild(iframe);
+        });
+    }
+
+    function unmountMaps(wrapper) {
+        wrapper.querySelectorAll('.map-embed-slot').forEach(function (slot) {
+            slot.querySelectorAll('iframe').forEach(function (iframe) {
+                iframe.remove();
+            });
+        });
+    }
+
     function checkAndUpdateExternalContent() {
         revealConsentControls();
 
@@ -558,29 +638,18 @@ document.getElementById('contact-form').addEventListener('submit', function(e) {
 
         externalWrappers.forEach(function(wrapper) {
             const requiredCategory = wrapper.getAttribute('data-consent-required');
-            const wasGranted = wrapper.classList.contains('consent-granted');
 
             // Check if user has consented to the required category
             const hasConsent = window.CookieControl.getCategoryConsent(requiredCategory);
 
             if (hasConsent) {
-                // User has consented - show the content
+                // User has consented - create and show the content
                 wrapper.classList.add('consent-granted');
-
-                // If consent was just granted (not previously granted), reload iframes
-                if (!wasGranted) {
-                    const iframes = wrapper.querySelectorAll('iframe');
-                    iframes.forEach(function(iframe) {
-                        // Force reload by setting src to itself
-                        const src = iframe.src;
-                        if (src) {
-                            iframe.src = src;
-                        }
-                    });
-                }
+                mountMaps(wrapper);
             } else {
-                // User has not consented - hide the content
+                // User has not consented - hide the content and drop the frame
                 wrapper.classList.remove('consent-granted');
+                unmountMaps(wrapper);
             }
         });
     }

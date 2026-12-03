@@ -168,21 +168,34 @@ class PublicApiController
         $stmt->execute();
         $result = $stmt->get_result();
 
-        $books = [];
+        $rows = [];
+        $bookIds = [];
         while ($row = $result->fetch_assoc()) {
+            $rows[] = $row;
+            $bookIds[] = (int) $row['id'];
+        }
+        $stmt->close();
+
+        if ($bookIds === []) {
+            return [];
+        }
+
+        // Everything related to the page of books is loaded in one statement
+        // per collection, whatever the number of books. Asking per book meant
+        // about five statements each — up to 251 for one request, the table
+        // probe for `recensioni` included once per book.
+        $authorsByBook = $this->getAuthorsForBooks($db, $bookIds);
+        $loanByBook = $this->getLoanStatusForBooks($db, $bookIds);
+        $reviewsByBook = $this->getReviewsForBooks($db, $bookIds);
+        $reservationsByBook = $this->getReservationsCountForBooks($db, $bookIds);
+
+        $books = [];
+        foreach ($rows as $row) {
             $bookId = (int)$row['id'];
-
-            // Get authors
-            $authors = $this->getBookAuthors($db, $bookId);
-
-            // Get loan status
-            $loanStatus = $this->getBookLoanStatus($db, $bookId);
-
-            // Get reviews
-            $reviews = $this->getBookReviews($db, $bookId);
-
-            // Get reservations count
-            $reservationsCount = $this->getBookReservationsCount($db, $bookId);
+            $authors = $authorsByBook[$bookId] ?? [];
+            $loanStatus = $loanByBook[$bookId] ?? null;
+            $reviews = $reviewsByBook[$bookId] ?? [];
+            $reservationsCount = $reservationsByBook[$bookId] ?? 0;
 
             $books[] = [
                 'id' => $bookId,
@@ -242,23 +255,37 @@ class PublicApiController
             ];
         }
 
-        $stmt->close();
-
         return $books;
     }
 
     /**
-     * Get authors for a book
+     * `?, ?, …` and the matching bind types for a list of book ids.
+     *
+     * @param list<int> $bookIds
+     * @return array{0: string, 1: string}
      */
-    private function getBookAuthors(mysqli $db, int $bookId): array
+    private function idList(array $bookIds): array
     {
+        return [implode(',', array_fill(0, count($bookIds), '?')), str_repeat('i', count($bookIds))];
+    }
+
+    /**
+     * Authors of every book of the page, in the order one book's authors were
+     * always returned: by role, then credit order, then name.
+     *
+     * @param list<int> $bookIds
+     * @return array<int, list<array<string, mixed>>>
+     */
+    private function getAuthorsForBooks(mysqli $db, array $bookIds): array
+    {
+        [$marks, $types] = $this->idList($bookIds);
         $sql = "
-            SELECT a.id, a.nome, a.pseudonimo, a.biografia, a.data_nascita, a.data_morte,
+            SELECT la.libro_id, a.id, a.nome, a.pseudonimo, a.biografia, a.data_nascita, a.data_morte,
                    a.`nazionalità` AS nazionalita, la.ruolo
             FROM libri_autori la
             JOIN autori a ON la.autore_id = a.id
-            WHERE la.libro_id = ?
-            ORDER BY CASE la.ruolo
+            WHERE la.libro_id IN ({$marks})
+            ORDER BY la.libro_id, CASE la.ruolo
                 WHEN 'principale' THEN 1 WHEN 'co-autore' THEN 2
                 WHEN 'traduttore' THEN 3 WHEN 'illustratore' THEN 4
                 WHEN 'curatore' THEN 5 WHEN 'colorista' THEN 6 ELSE 7 END,
@@ -270,13 +297,13 @@ class PublicApiController
             return [];
         }
 
-        $stmt->bind_param('i', $bookId);
+        $stmt->bind_param($types, ...$bookIds);
         $stmt->execute();
         $result = $stmt->get_result();
 
-        $authors = [];
+        $byBook = [];
         while ($row = $result->fetch_assoc()) {
-            $authors[] = [
+            $byBook[(int) $row['libro_id']][] = [
                 'id' => (int)$row['id'],
                 'nome' => $row['nome'],
                 'display_name' => \App\Support\AuthorName::display($row),
@@ -291,20 +318,25 @@ class PublicApiController
 
         $stmt->close();
 
-        return $authors;
+        return $byBook;
     }
 
     /**
-     * Get current loan status for a book
+     * The current loan of every book of the page: the latest active one.
+     *
+     * @param list<int> $bookIds
+     * @return array<int, array<string, mixed>>
      */
-    private function getBookLoanStatus(mysqli $db, int $bookId): ?array
+    private function getLoanStatusForBooks(mysqli $db, array $bookIds): array
     {
+        [$marks, $types] = $this->idList($bookIds);
         // Public payload: expose only availability / due-date, never the
         // borrower's identity. This endpoint is reachable by any API key
         // holder, so returning the patron's name/email would leak PII
         // (CWE-863). The JOIN on utenti is therefore intentionally dropped.
         $sql = "
             SELECT
+                p.libro_id,
                 p.id,
                 p.data_prestito,
                 p.data_scadenza,
@@ -312,49 +344,56 @@ class PublicApiController
                 p.stato,
                 p.attivo
             FROM prestiti p
-            WHERE p.libro_id = ? AND p.attivo = 1
-            ORDER BY p.data_prestito DESC
-            LIMIT 1
+            WHERE p.libro_id IN ({$marks}) AND p.attivo = 1
+            ORDER BY p.libro_id, p.data_prestito DESC, p.id DESC
         ";
 
         $stmt = $db->prepare($sql);
         if ($stmt === false) {
-            return null;
-        }
-
-        $stmt->bind_param('i', $bookId);
-        $stmt->execute();
-        $result = $stmt->get_result();
-        $row = $result->fetch_assoc();
-        $stmt->close();
-
-        if (!$row) {
-            return null;
-        }
-
-        return [
-            'id' => (int)$row['id'],
-            'data_prestito' => $row['data_prestito'],
-            'data_scadenza' => $row['data_scadenza'],
-            'data_restituzione' => $row['data_restituzione'],
-            'stato' => $row['stato'],
-            'attivo' => (bool)$row['attivo']
-        ];
-    }
-
-    /**
-     * Get reviews for a book
-     */
-    private function getBookReviews(mysqli $db, int $bookId): array
-    {
-        // Check if recensioni table exists
-        $tableExists = $db->query("SHOW TABLES LIKE 'recensioni'");
-        if ($tableExists === false || $tableExists->num_rows === 0) {
             return [];
         }
 
+        $stmt->bind_param($types, ...$bookIds);
+        $stmt->execute();
+        $result = $stmt->get_result();
+
+        $byBook = [];
+        while ($row = $result->fetch_assoc()) {
+            $bookId = (int) $row['libro_id'];
+            if (isset($byBook[$bookId])) {
+                continue; // only the latest active loan of each book
+            }
+            $byBook[$bookId] = [
+                'id' => (int)$row['id'],
+                'data_prestito' => $row['data_prestito'],
+                'data_scadenza' => $row['data_scadenza'],
+                'data_restituzione' => $row['data_restituzione'],
+                'stato' => $row['stato'],
+                'attivo' => (bool)$row['attivo']
+            ];
+        }
+        $stmt->close();
+
+        return $byBook;
+    }
+
+    /**
+     * Approved reviews of every book of the page, newest first.
+     *
+     * @param list<int> $bookIds
+     * @return array<int, list<array<string, mixed>>>
+     */
+    private function getReviewsForBooks(mysqli $db, array $bookIds): array
+    {
+        // The table belongs to an optional feature: probed once per request.
+        if (!\App\Support\SchemaInfo::hasTable($db, 'recensioni')) {
+            return [];
+        }
+
+        [$marks, $types] = $this->idList($bookIds);
         $sql = "
             SELECT
+                r.libro_id,
                 r.id,
                 r.stelle,
                 r.titolo AS titolo_recensione,
@@ -364,8 +403,8 @@ class PublicApiController
                 u.cognome AS utente_cognome
             FROM recensioni r
             JOIN utenti u ON r.utente_id = u.id
-            WHERE r.libro_id = ? AND r.stato = 'approvata'
-            ORDER BY r.created_at DESC
+            WHERE r.libro_id IN ({$marks}) AND r.stato = 'approvata'
+            ORDER BY r.libro_id, r.created_at DESC
         ";
 
         $stmt = $db->prepare($sql);
@@ -373,13 +412,13 @@ class PublicApiController
             return [];
         }
 
-        $stmt->bind_param('i', $bookId);
+        $stmt->bind_param($types, ...$bookIds);
         $stmt->execute();
         $result = $stmt->get_result();
 
-        $reviews = [];
+        $byBook = [];
         while ($row = $result->fetch_assoc()) {
-            $reviews[] = [
+            $byBook[(int) $row['libro_id']][] = [
                 'id' => (int)$row['id'],
                 'stelle' => $row['stelle'] !== null ? (int)$row['stelle'] : null,
                 'voto' => $row['stelle'] !== null ? (int)$row['stelle'] : null,
@@ -399,28 +438,36 @@ class PublicApiController
 
         $stmt->close();
 
-        return $reviews;
+        return $byBook;
     }
 
     /**
-     * Get active reservations count for a book
+     * Active reservations of every book of the page.
+     *
+     * @param list<int> $bookIds
+     * @return array<int, int>
      */
-    private function getBookReservationsCount(mysqli $db, int $bookId): int
+    private function getReservationsCountForBooks(mysqli $db, array $bookIds): array
     {
-        $sql = "SELECT COUNT(*) as count FROM prenotazioni WHERE libro_id = ? AND stato = 'attiva'";
+        [$marks, $types] = $this->idList($bookIds);
+        $sql = "SELECT libro_id, COUNT(*) as count FROM prenotazioni WHERE libro_id IN ({$marks}) AND stato = 'attiva' GROUP BY libro_id";
 
         $stmt = $db->prepare($sql);
         if ($stmt === false) {
-            return 0;
+            return [];
         }
 
-        $stmt->bind_param('i', $bookId);
+        $stmt->bind_param($types, ...$bookIds);
         $stmt->execute();
         $result = $stmt->get_result();
-        $row = $result->fetch_assoc();
+
+        $byBook = [];
+        while ($row = $result->fetch_assoc()) {
+            $byBook[(int) $row['libro_id']] = (int) $row['count'];
+        }
         $stmt->close();
 
-        return (int)($row['count'] ?? 0);
+        return $byBook;
     }
 
     /**

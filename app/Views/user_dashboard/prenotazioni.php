@@ -501,6 +501,13 @@ function resolveCoverUrl(array $item, string $key = 'copertina_url'): string {
             'past_date' => __('La data richiesta è nel passato.'),
             'not_available' => \App\Support\LoanWindow::explainFromParams($_GET) ?? __('Il libro non è disponibile per il periodo richiesto.'),
             'book_not_found' => __('Libro non trovato.'),
+            // changeReservationDate() refuses a reader who may not borrow
+            // (LoanEligibility::checkUser()): the same wording as every
+            // other request surface.
+            'user_not_found' => \App\Support\LoanEligibility::errorMessage('user_not_found'),
+            'user_suspended' => \App\Support\LoanEligibility::errorMessage('user_suspended'),
+            'card_expired' => \App\Support\LoanEligibility::errorMessage('card_expired'),
+            'debt_block' => \App\Support\LoanEligibility::errorMessage('debt_block'),
         ];
         // Normalizza prima del lookup: ?error[]=x arriverebbe come array (warning PHP 8).
         $outcomeErrorKey = is_scalar($_GET['error']) ? (string) $_GET['error'] : '';

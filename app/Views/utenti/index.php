@@ -85,7 +85,7 @@ unset($workspaceHeader);
       <div class="mb-6 p-4 bg-amber-50 text-amber-800 rounded-lg border border-amber-200 slide-in-up" role="alert">
         <div class="flex items-center gap-2">
           <i class="fas fa-triangle-exclamation"></i>
-          <span><?= __("L'invito non è partito: l'email con il link per impostare la password non è stata inviata. Controlla le impostazioni email e l'indirizzo pubblico del sito, poi invia di nuovo l'invito dalla scheda dell'utente.") ?></span>
+          <span><?= __("L'invito non è partito: l'email con il link per impostare la password non è stata inviata. Controlla le impostazioni email e l'indirizzo pubblico del sito, poi chiedi all'utente di impostarla da «Password dimenticata» nella pagina di accesso.") ?></span>
         </div>
       </div>
     <?php endif; ?>
@@ -400,6 +400,12 @@ document.addEventListener('DOMContentLoaded', function() {
   const i18nDelete = <?= json_encode(htmlspecialchars(__("Elimina"), ENT_QUOTES, 'UTF-8'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
   // Only administrators may delete accounts (UsersController::delete refuses everyone else).
   const canDeleteUsers = <?= json_encode(($_SESSION['user']['tipo_utente'] ?? '') === 'admin') ?>;
+  // Staff edit their own account only (UserRoleAssignment::canEdit): on any
+  // other row the edit form answers 403, so the link is not offered there.
+  const userEditScope = <?= json_encode([
+      'all' => ($_SESSION['user']['tipo_utente'] ?? '') !== 'staff',
+      'own' => (int) ($_SESSION['user']['id'] ?? 0),
+  ], JSON_HEX_TAG) ?>;
   const i18nSelect = <?= json_encode(__("Seleziona"), JSON_HEX_TAG) ?>;
   // Selection for the bulk card print, kept across pages of the server-side table.
   const selectedUsers = new Set();
@@ -542,11 +548,11 @@ document.addEventListener('DOMContentLoaded', function() {
                  title="${i18nViewDetails}" aria-label="${i18nViewDetails}">
                 <i class="fas fa-eye text-sm"></i>
               </a>
-              <a href="${window.BASE_PATH || ''}/admin/users/edit/${id}"
+              ${(userEditScope.all || Number(data) === userEditScope.own) ? `<a href="${window.BASE_PATH || ''}/admin/users/edit/${id}"
                  class="btn-icon btn-secondary p-2 text-yellow-600 hover:bg-yellow-50 rounded-lg transition-colors duration-200"
                  title="${i18nEdit}" aria-label="${i18nEdit}">
                 <i class="fas fa-edit text-sm"></i>
-              </a>
+              </a>` : ''}
               ${canDeleteUsers ? `<button type="button" data-pk-action="users-delete" data-user-id="${Number(data)}"
                       class="btn-icon btn-danger-outline p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors duration-200"
                       title="${i18nDelete}" aria-label="${i18nDelete}">

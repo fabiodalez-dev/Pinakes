@@ -53,7 +53,19 @@ class Updater
      * the directories whose size the space preflight has to account for. One
      * list for both, so an addition here can never make the estimate lie.
      */
-    private const APP_BACKUP_DIRS = ['app', 'config', 'locale', 'public/assets', 'installer', 'vendor'];
+    private const APP_BACKUP_DIRS = [
+        'app', 'config', 'locale', 'public/assets', 'installer', 'vendor',
+        // Also replaced by an update (copyDirectory() / updateBundledPlugins()),
+        // so a rollback that left them at the new version would run new cron
+        // jobs, scripts and plugins against the old app/.
+        'cron', 'scripts', 'storage/plugins',
+    ];
+
+    /**
+     * Single files an update replaces outside APP_BACKUP_DIRS: the two front
+     * controllers. version.json is copied aside separately (see backupAppFiles()).
+     */
+    private const APP_BACKUP_FILES = ['index.php', 'public/index.php'];
 
     /**
      * Size above which the write probe switches from streaming every byte to
@@ -1344,7 +1356,7 @@ class Updater
             for ($i = 0; $i < $zip->numFiles; $i++) {
                 $entry = $zip->getNameIndex($i);
                 if ($entry === false
-                    || str_contains($entry, '..')
+                    || self::hasTraversalSegment($entry)
                     || str_starts_with($entry, '/')
                     || str_starts_with($entry, '\\')
                     || preg_match('/^[A-Za-z]:[\\\\\\/]/', $entry)
@@ -2078,7 +2090,7 @@ class Updater
             for ($i = 0; $i < $zip->numFiles; $i++) {
                 $entry = $zip->getNameIndex($i);
                 if ($entry === false ||
-                    str_contains($entry, '..') ||
+                    self::hasTraversalSegment($entry) ||
                     str_starts_with($entry, '/') ||
                     str_starts_with($entry, '\\') ||
                     preg_match('/^[A-Za-z]:[\\\\\\/]/', $entry)) {
@@ -3138,6 +3150,24 @@ class Updater
             }
         }
 
+        foreach (self::APP_BACKUP_FILES as $file) {
+            $sourceFile = $this->rootPath . '/' . $file;
+            if (!is_file($sourceFile)) {
+                continue;
+            }
+            $destFile = $backupPath . '/' . $file;
+            $destDir = dirname($destFile);
+            if ((!is_dir($destDir) && !@mkdir($destDir, 0755, true) && !is_dir($destDir)) || !@copy($sourceFile, $destFile)) {
+                // Same rule as version.json below: an incomplete backup is
+                // worse than no update.
+                throw new Exception(sprintf(
+                    __('Errore nella copia del file: %s — %s'),
+                    $file,
+                    $this->describeWriteFailure($destFile)
+                ));
+            }
+        }
+
         $versionFile = $this->rootPath . '/version.json';
         if (file_exists($versionFile)) {
             if (!@copy($versionFile, $backupPath . '/version.json')) {
@@ -3155,19 +3185,55 @@ class Updater
     }
 
     /**
-     * Restore application files from backup
+     * Restore application files from backup.
+     *
+     * Each directory is first copied next to its destination and only then
+     * swapped in with two renames. Deleting the destination before copying
+     * meant that a copy failing halfway (the full disk that usually caused the
+     * rollback in the first place) left the installation with no app/ at all.
+     * Now a failed copy leaves the destination exactly as it was.
+     *
+     * A destination that cannot be renamed (a mount point or a Docker volume:
+     * storage/plugins is the usual one) is restored in place instead, see
+     * restoreDirectoryInPlace().
+     *
+     * One failure does not stop the rollback: stopping at the first directory
+     * left everything after it (the remaining directories, both front
+     * controllers, version.json) at the NEW version next to an old app/. Every
+     * item is attempted, and a single exception at the end lists what failed.
      */
     private function restoreAppFiles(string $backupPath): void
     {
+        /** @var list<string> $failures */
+        $failures = [];
+
         foreach (self::APP_BACKUP_DIRS as $dir) {
             $sourcePath = $backupPath . '/' . $dir;
-            $destPath = $this->rootPath . '/' . $dir;
+            if (!is_dir($sourcePath)) {
+                continue;
+            }
+            try {
+                $this->restoreDirectory($sourcePath, $this->rootPath . '/' . $dir);
+            } catch (\Throwable $e) {
+                $failures[] = $dir . ': ' . $e->getMessage();
+                $this->debugLog('ERROR', 'Rollback: directory non ripristinata', ['dir' => $dir, 'error' => $e->getMessage()]);
+            }
+        }
 
-            if (is_dir($sourcePath)) {
-                if (is_dir($destPath)) {
-                    $this->deleteDirectory($destPath);
-                }
-                $this->copyDirectoryRecursive($sourcePath, $destPath);
+        foreach (self::APP_BACKUP_FILES as $file) {
+            $sourceFile = $backupPath . '/' . $file;
+            if (!is_file($sourceFile)) {
+                continue;
+            }
+            $destFile = $this->rootPath . '/' . $file;
+            // Copy aside, then rename over: the front controller is never
+            // missing or half-written, not even for one request.
+            $stagingFile = dirname($destFile) . '/.' . basename($destFile) . '.rollback-' . bin2hex(random_bytes(4));
+            if (!@copy($sourceFile, $stagingFile) || !@rename($stagingFile, $destFile)) {
+                $cause = $this->describeWriteFailure($destFile);
+                @unlink($stagingFile);
+                $failures[] = $file . ': ' . $cause;
+                $this->debugLog('ERROR', 'Rollback: file non ripristinato', ['file' => $file, 'error' => $cause]);
             }
         }
 
@@ -3178,11 +3244,112 @@ class Updater
                 // version.json but old code — surface the error instead of
                 // silently leaving an inconsistent state.
                 $err = error_get_last();
+                $failures[] = 'version.json: ' . ($err['message'] ?? 'unknown');
                 $this->debugLog('ERROR', 'Rollback: impossibile ripristinare version.json', [
                     'error' => $err['message'] ?? 'unknown',
                 ]);
             }
         }
+
+        if ($failures !== []) {
+            throw new Exception(implode(' | ', $failures));
+        }
+    }
+
+    /**
+     * Put one directory back from its rollback copy: staged next to the
+     * destination and swapped in with rename(), or written in place when the
+     * destination cannot be renamed. Throws when neither works; a failure of
+     * the staging copy leaves the destination untouched.
+     */
+    private function restoreDirectory(string $sourcePath, string $destPath): void
+    {
+        // Siblings of the destination: same filesystem, so rename() works.
+        $suffix = bin2hex(random_bytes(4));
+        $sibling = dirname($destPath) . '/.' . basename($destPath);
+        $stagingPath = $sibling . '.rollback-' . $suffix;
+        $replacedPath = $sibling . '.replaced-' . $suffix;
+
+        try {
+            $this->copyDirectoryRecursive($sourcePath, $stagingPath);
+        } catch (\Throwable $e) {
+            $this->deleteDirectory($stagingPath);
+            throw $e;
+        }
+
+        $hadDest = is_dir($destPath);
+        $swapped = false;
+        if (!$hadDest) {
+            $swapped = @rename($stagingPath, $destPath);
+        } elseif (@rename($destPath, $replacedPath)) {
+            if (@rename($stagingPath, $destPath)) {
+                $swapped = true;
+                $this->deleteDirectory($replacedPath);
+            } else {
+                // Put the directory back where it was before trying in place.
+                @rename($replacedPath, $destPath);
+            }
+        }
+
+        if (!$swapped) {
+            // rename() refused: a mount point or a volume cannot be moved, but
+            // it can be written into.
+            $this->debugLog('WARNING', 'Rollback: rename non riuscito, ripristino sul posto', ['dest' => $destPath]);
+            try {
+                $this->restoreDirectoryInPlace($sourcePath, $destPath);
+            } finally {
+                $this->deleteDirectory($stagingPath);
+            }
+        }
+    }
+
+    /**
+     * Make $destPath equal to $sourcePath without renaming or removing the
+     * directory itself: overwrite every file from the rollback copy, then
+     * remove what the copy does not contain (files the failed update added).
+     * Symbolic links in the destination are left alone: the rollback copy
+     * never contains links, so their absence from it says nothing.
+     */
+    private function restoreDirectoryInPlace(string $sourcePath, string $destPath): void
+    {
+        $this->copyDirectoryRecursive($sourcePath, $destPath);
+
+        $sourcePath = rtrim(str_replace('\\', '/', $sourcePath), '/');
+        $destPath = rtrim(str_replace('\\', '/', $destPath), '/');
+        $iterator = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($destPath, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::CHILD_FIRST
+        );
+        foreach ($iterator as $item) {
+            if ($item->isLink()) {
+                continue;
+            }
+            $path = str_replace('\\', '/', $item->getPathname());
+            $counterpart = $sourcePath . substr($path, strlen($destPath));
+            if (file_exists($counterpart)) {
+                continue;
+            }
+            // nosemgrep: php.lang.security.unlink-use.unlink-use -- internal updater-controlled path under the installation root, not user input
+            $removed = $item->isDir() ? @rmdir($path) : @unlink($path);
+            if (!$removed && !$item->isDir()) {
+                throw new Exception(sprintf(
+                    __('Errore nella copia del file: %s — %s'),
+                    substr($path, strlen($destPath) + 1),
+                    $this->describeWriteFailure($path)
+                ));
+            }
+        }
+    }
+
+    /**
+     * True when a relative path has a ".." SEGMENT (a path traversal). Two
+     * dots inside a name ("a..b.json", "notes..old.txt") are an ordinary file
+     * name: refusing those made a single such file in a plugin's data stop the
+     * rollback copy, and with it the whole update, before it began.
+     */
+    private static function hasTraversalSegment(string $relativePath): bool
+    {
+        return in_array('..', explode('/', str_replace('\\', '/', $relativePath)), true);
     }
 
     /**
@@ -3220,7 +3387,7 @@ class Updater
             $relativePath = str_replace($source . '/', '', str_replace('\\', '/', $item->getPathname()));
 
             // Security: reject path traversal and null bytes
-            if (str_contains($relativePath, '..') || str_contains($relativePath, "\0")) {
+            if (self::hasTraversalSegment($relativePath) || str_contains($relativePath, "\0")) {
                 throw new Exception(sprintf(__('Percorso non valido nel pacchetto: %s'), $relativePath));
             }
 
@@ -3705,7 +3872,7 @@ class Updater
         foreach ($iterator as $item) {
             $relativePath = str_replace($source . '/', '', str_replace('\\', '/', $item->getPathname()));
 
-            if (str_contains($relativePath, '..') || str_contains($relativePath, "\0")) {
+            if (self::hasTraversalSegment($relativePath) || str_contains($relativePath, "\0")) {
                 continue; // copyDirectory will reject it; not a permission issue
             }
             if ($item->isLink()) {
@@ -3829,7 +3996,7 @@ class Updater
         foreach ($iterator as $item) {
             $relativePath = str_replace($source . '/', '', str_replace('\\', '/', $item->getPathname()));
 
-            if (str_contains($relativePath, '..') || str_contains($relativePath, "\0")) {
+            if (self::hasTraversalSegment($relativePath) || str_contains($relativePath, "\0")) {
                 throw new Exception(sprintf(__('Percorso non valido nel pacchetto: %s'), $relativePath));
             }
 
@@ -4033,7 +4200,7 @@ class Updater
                                         'sql_preview' => substr($statement, 0, 100)
                                     ]);
 
-                                    $result = $this->db->query($statement);
+                                    [$result, $sqlErrno, $sqlError] = $this->queryCapturingError($statement);
                                     if ($result === false) {
                                         // Ignorable MySQL errors for idempotent migrations:
                                         // 1060: Duplicate column name (ADD COLUMN when column exists)
@@ -4050,25 +4217,25 @@ class Updater
                                         // (es. privilegio TRIGGER mancante) NON deve far fallire la
                                         // migrazione — log e prosegui, come fa l'installer.
                                         $isTriggerStmt = (bool) preg_match('/^\s*(CREATE|DROP)\s+TRIGGER/i', $statement);
-                                        if (!in_array($this->db->errno, $ignorableErrors, true) && !$isTriggerStmt) {
+                                        if (!in_array($sqlErrno, $ignorableErrors, true) && !$isTriggerStmt) {
                                             $this->debugLog('ERROR', 'Errore SQL critico', [
-                                                'errno' => $this->db->errno,
-                                                'error' => $this->db->error,
+                                                'errno' => $sqlErrno,
+                                                'error' => $sqlError,
                                                 'statement' => $statement
                                             ]);
                                             throw new Exception(
-                                                sprintf(__('Errore SQL durante migrazione %s: %s'), $filename, $this->db->error)
+                                                sprintf(__('Errore SQL durante migrazione %s: %s'), $filename, $sqlError)
                                             );
                                         }
-                                        if ($isTriggerStmt && !in_array($this->db->errno, $ignorableErrors, true)) {
+                                        if ($isTriggerStmt && !in_array($sqlErrno, $ignorableErrors, true)) {
                                             $this->debugLog('WARNING', 'Trigger non applicato (non fatale)', [
-                                                'errno' => $this->db->errno,
-                                                'error' => $this->db->error
+                                                'errno' => $sqlErrno,
+                                                'error' => $sqlError
                                             ]);
-                                        } elseif (in_array($this->db->errno, $ignorableErrors, true)) {
+                                        } elseif (in_array($sqlErrno, $ignorableErrors, true)) {
                                             $this->debugLog('DEBUG', 'Errore SQL ignorabile (oggetto già esistente)', [
-                                                'errno' => $this->db->errno,
-                                                'error' => $this->db->error
+                                                'errno' => $sqlErrno,
+                                                'error' => $sqlError
                                             ]);
                                         }
                                     }
@@ -4135,6 +4302,30 @@ class Updater
                     }
                 } catch (\Throwable $e) {
                     $this->debugLog('WARNING', 'Legacy penalty backfill failed; maintenance will retry', ['error' => $e->getMessage()]);
+                }
+            }
+
+            // 0.9.7 (flows review): two repairs of settings an existing
+            // installation already holds, which SQL cannot do because both
+            // values are (or must become) encrypted with the application key.
+            //  - the reCAPTCHA secret saved in clear text by earlier releases
+            //    is encrypted, as a save of Settings › Contacts now does;
+            //  - the SRU server's two switches (server_enabled / enable_server)
+            //    are brought to the state the endpoint is actually in, so the
+            //    admin page shows it and can turn it off.
+            // Not gated on a version: each is a no-op once its state is right.
+            // Non-fatal, like the backfills above: the migrations are already
+            // committed, and both leave the installation working as it was.
+            foreach ([
+                'reCAPTCHA secret encryption' => static fn (mysqli $db): bool => RecaptchaSecretEncryptionBackfill::run($db),
+                'SRU server switch alignment' => static fn (mysqli $db): bool => Z39ServerSwitchBackfill::run($db),
+            ] as $backfillLabel => $backfill) {
+                try {
+                    if (!$backfill($this->db)) {
+                        $this->debugLog('WARNING', $backfillLabel . ' deferred; it will retry on the next upgrade run');
+                    }
+                } catch (\Throwable $e) {
+                    $this->debugLog('WARNING', $backfillLabel . ' failed; it will retry on the next upgrade run', ['error' => $e->getMessage()]);
                 }
             }
 
@@ -4235,6 +4426,31 @@ class Updater
     }
 
     /**
+     * Run one statement and hand back its failure instead of throwing it.
+     *
+     * The application connection reports errors as exceptions
+     * (MYSQLI_REPORT_STRICT, config/container.php), so query() never returns
+     * false there: every "is this error ignorable?" rule that reads a false
+     * result was unreachable, and a duplicate column or a refused trigger
+     * aborted the whole upgrade. Both reporting modes end up here in the same
+     * shape, with the error taken from the exception when there is one.
+     *
+     * @return array{0: \mysqli_result|bool, 1: int, 2: string} result (false on failure), errno, error
+     */
+    private function queryCapturingError(string $statement): array
+    {
+        try {
+            $result = $this->db->query($statement);
+        } catch (\mysqli_sql_exception $e) {
+            return [false, (int) $e->getCode(), $e->getMessage()];
+        }
+        if ($result === false) {
+            return [false, (int) $this->db->errno, (string) $this->db->error];
+        }
+        return [$result, 0, ''];
+    }
+
+    /**
      * Re-apply installer/database/triggers.sql using the DELIMITER-aware
      * splitter. Called after a successful migration run so that loan-integrity
      * triggers are kept current on upgrades (they cannot live inside migration
@@ -4261,12 +4477,13 @@ class Updater
             if ($statement === '') {
                 continue;
             }
-            if ($this->db->query($statement)) {
+            [$result, $sqlErrno, $sqlError] = $this->queryCapturingError($statement);
+            if ($result !== false) {
                 $applied++;
             } else {
                 $this->debugLog('WARNING', 'Re-apply trigger non riuscito (non fatale)', [
-                    'errno' => $this->db->errno,
-                    'error' => $this->db->error,
+                    'errno' => $sqlErrno,
+                    'error' => $sqlError,
                 ]);
             }
         }
@@ -5350,6 +5567,11 @@ class Updater
         } finally {
             $this->cleanup();
 
+            // As in performUpdateFromFile(): written while the lock is still
+            // held, so /admin/updates/status never answers with the outcome of
+            // an older run after this one, whichever way it ended.
+            $this->recordUpdateOutcome($result ?? ['success' => false, 'error' => null]);
+
             // See performUpdateFromFile(): disarm the shutdown fallback before
             // releasing the lock, otherwise it can erase a subsequent update's
             // state during this request's shutdown phase.
@@ -5924,15 +6146,15 @@ class Updater
             }
         }
 
-        $result = $this->db->query($sql);
+        [$result, $sqlErrno, $sqlError] = $this->queryCapturingError($sql);
 
         if ($result === false) {
             // Allow certain ignorable errors (same as migrations)
             $ignorableErrors = [1060, 1061, 1050, 1091, 1068, 1022, 1826, 1146];
-            if (in_array($this->db->errno, $ignorableErrors, true)) {
+            if (in_array($sqlErrno, $ignorableErrors, true)) {
                 return ['success' => true, 'error' => null];
             }
-            return ['success' => false, 'error' => $this->db->error];
+            return ['success' => false, 'error' => $sqlError];
         }
 
         return ['success' => true, 'error' => null];

@@ -115,7 +115,18 @@ class EmailService {
                     // Explicit encryption is still honoured via smtp_security below.
                     $this->mailer->SMTPAutoTLS = false;
                 }
-                $this->mailer->SMTPSecure = $settings['smtp_security'];
+                // 'none' (or anything that is not tls/ssl) is "no encryption":
+                // PHPMailer wants '' for that, and would still upgrade to
+                // STARTTLS on its own when the server offers it.
+                $smtpSecurity = strtolower(trim((string) $settings['smtp_security']));
+                if ($smtpSecurity === 'ssl') {
+                    $this->mailer->SMTPSecure = PHPMailer::ENCRYPTION_SMTPS;
+                } elseif ($smtpSecurity === 'tls') {
+                    $this->mailer->SMTPSecure = PHPMailer::ENCRYPTION_STARTTLS;
+                } else {
+                    $this->mailer->SMTPSecure = '';
+                    $this->mailer->SMTPAutoTLS = false;
+                }
                 $this->mailer->Port = (int)$settings['smtp_port'];
                 // PHPMailer otherwise inherits a very generous socket timeout.
                 // Recall batches run in an HTTP request, so a dead SMTP peer
@@ -162,6 +173,15 @@ class EmailService {
             }
         } catch (\Throwable $e) {
             error_log('Failed to load email settings: ' . $e->getMessage());
+        }
+
+        // The installer (step 6) and ConfigStore::set('mail.driver') store the
+        // driver as driver_mode; only the admin Email tab also writes type.
+        // driver_mode is therefore the one that is always current: derive the
+        // transport from it, and keep type for installs that only have that.
+        $driverMode = strtolower(trim((string) ($defaults['driver_mode'] ?? '')));
+        if ($driverMode !== '') {
+            $defaults['type'] = $driverMode === 'smtp' ? 'smtp' : 'mail';
         }
 
         // Decrypt SMTP password if encrypted; keep plaintext as-is, clear broken ciphertext

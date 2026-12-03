@@ -48,10 +48,19 @@ class MergeHelper
             }
         }
 
-        // Deduplicate and normalize IDs to integers
-        $ids = array_values(array_unique(array_map('intval', $data['ids'] ?? [])));
-        $requestedPrimaryId = isset($data['primary_id']) ? (int)$data['primary_id'] : null;
-        $newName = isset($data['new_name']) ? trim($data['new_name']) : '';
+        // Only positive integer ids count: `[12, 0]` is one author, not two,
+        // and must be answered with "select at least two" rather than reach
+        // the repository. A payload of the wrong shape is a validation error,
+        // never a TypeError outside the try below.
+        $data = is_array($data) ? $data : [];
+        $rawIds = is_array($data['ids'] ?? null) ? $data['ids'] : [];
+        $ids = array_values(array_unique(array_filter(
+            array_map(static fn (mixed $id): int => is_scalar($id) ? (int) $id : 0, $rawIds),
+            static fn (int $id): bool => $id > 0
+        )));
+        $rawPrimary = $data['primary_id'] ?? null;
+        $requestedPrimaryId = is_scalar($rawPrimary) && $rawPrimary !== '' ? (int) $rawPrimary : null;
+        $newName = is_string($data['new_name'] ?? null) ? trim($data['new_name']) : '';
 
         // Get entity-specific labels
         $labels = self::getLabels($entityType);

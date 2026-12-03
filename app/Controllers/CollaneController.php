@@ -85,7 +85,17 @@ class CollaneController
         $seriesParent = '';
         $seriesType = 'serie';
         $seriesComplete = false;
-        $seriesRepo->ensureCollana($collana, [], false);
+        // A series that so far lives only in libri.collana (older data, imports)
+        // gets its row here, as before. Any OTHER name must not: this is a GET,
+        // and it used to create a series for whatever the URL said.
+        $legacyStmt = $db->prepare('SELECT 1 FROM libri WHERE collana = ? AND deleted_at IS NULL LIMIT 1');
+        $legacyStmt->bind_param('s', $collana);
+        $legacyStmt->execute();
+        $usedByBooks = $legacyStmt->get_result()->fetch_row() !== null;
+        $legacyStmt->close();
+        if ($usedByBooks) {
+            $seriesRepo->ensureCollana($collana, [], false);
+        }
         $metaRow = $seriesRepo->getSeriesByName($collana);
         if ($metaRow) {
             $collanaDesc = $metaRow['descrizione'] ?? '';
@@ -311,7 +321,7 @@ class CollaneController
             $_SESSION['error_message'] = __('Errore database');
         }
 
-        return $response->withHeader('Location', url('/admin/series?dettaglio=' . urlencode($target)))->withStatus(302);
+        return $response->withHeader('Location', url('/admin/series/detail?nome=' . urlencode($target)))->withStatus(302);
     }
 
     /**

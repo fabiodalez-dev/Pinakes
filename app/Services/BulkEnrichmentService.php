@@ -17,9 +17,86 @@ class BulkEnrichmentService
 {
     private mysqli $db;
 
-    public function __construct(mysqli $db)
+    /** @var (callable(string): string)|null remote cover URL -> stored local path */
+    private $coverDownloader;
+
+    /**
+     * @param (callable(string): string)|null $coverDownloader Downloads a remote
+     *        cover and returns the local path to store (throws on failure).
+     *        Null = the application's own downloader (CoverController).
+     */
+    public function __construct(mysqli $db, ?callable $coverDownloader = null)
     {
         $this->db = $db;
+        $this->coverDownloader = $coverDownloader;
+    }
+
+    /**
+     * The value to store for a scraped cover: the path of the downloaded
+     * local file, or null when it could not be fetched. A remote URL is never
+     * stored — it would hot-link a third party from every catalogue page and
+     * break the day that host changes — exactly like the CSV import and the
+     * book form, which download too.
+     */
+    private function localCover(string $remoteUrl): ?string
+    {
+        $download = $this->coverDownloader;
+        if ($download === null) {
+            if ($this->isE2eScraperStub()) {
+                // The stub's cover URL is not a real file: keep the network-free
+                // E2E seam (see e2eScraperStub()) and store it as it is.
+                return $remoteUrl;
+            }
+            $download = static function (string $url): string {
+                $cover = (new \App\Controllers\CoverController())->downloadFromUrl($url);
+                return $cover['file_url'];
+            };
+        }
+        try {
+            $local = $download($remoteUrl);
+            return $local !== '' ? $local : null;
+        } catch (\Throwable $e) {
+            SecureLogger::warning('[BulkEnrichment] Cover download failed', ['error' => $e->getMessage()]);
+            return null;
+        }
+    }
+
+    /**
+     * Where the previous batch stopped: the id of the last book it tried.
+     * Kept in system_settings so the walk continues across cron runs, admin
+     * clicks and Mobile API calls; 0 when never run (or on a pre-settings DB).
+     */
+    private function readCursor(): int
+    {
+        try {
+            $stmt = $this->db->prepare(
+                "SELECT setting_value FROM system_settings WHERE category = 'bulk_enrich' AND setting_key = 'cursor' LIMIT 1"
+            );
+            $stmt->execute();
+            $row = $stmt->get_result()->fetch_assoc();
+            $stmt->close();
+            return max(0, (int) ($row['setting_value'] ?? 0));
+        } catch (\Throwable $e) {
+            return 0;
+        }
+    }
+
+    private function writeCursor(int $bookId): void
+    {
+        try {
+            $value = (string) $bookId;
+            $stmt = $this->db->prepare("
+                INSERT INTO system_settings (category, setting_key, setting_value)
+                VALUES ('bulk_enrich', 'cursor', ?)
+                ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)
+            ");
+            $stmt->bind_param('s', $value);
+            $stmt->execute();
+            $stmt->close();
+        } catch (\Throwable $e) {
+            // Losing the position only means the next batch starts earlier.
+            SecureLogger::warning('[BulkEnrichment] Could not store the batch cursor', ['error' => $e->getMessage()]);
+        }
     }
 
     /**
@@ -149,8 +226,26 @@ class BulkEnrichmentService
      */
     public function findPending(?int $limit = 20): array
     {
-        $limitVal = $limit ?? 20;
+        $limitVal = max(1, $limit ?? 20);
+        $cursor = $this->readCursor();
 
+        // Books the sources do not know never leave the pending set. Always
+        // taking the lowest ids would hand every batch the same unfindable
+        // books and starve the rest of the catalogue: start after the last
+        // book the previous batch tried, and wrap around at the end.
+        $books = $this->pendingSlice('id > ?', $cursor, $limitVal);
+        if (count($books) < $limitVal && $cursor > 0) {
+            $books = array_merge($books, $this->pendingSlice('id <= ?', $cursor, $limitVal - count($books)));
+        }
+
+        return $books;
+    }
+
+    /**
+     * @return array<int, array{id: int, isbn: string}>
+     */
+    private function pendingSlice(string $idCondition, int $cursor, int $limit): array
+    {
         $stmt = $this->db->prepare("
             SELECT id, isbn13, isbn10, ean
             FROM libri
@@ -160,6 +255,7 @@ class BulkEnrichmentService
               AND deleted_at IS NULL
               AND (copertina_url IS NULL OR copertina_url = ''
                    OR descrizione IS NULL OR descrizione = '')
+              AND {$idCondition}
             ORDER BY id ASC
             LIMIT ?
         ");
@@ -170,7 +266,7 @@ class BulkEnrichmentService
             return [];
         }
 
-        $stmt->bind_param('i', $limitVal);
+        $stmt->bind_param('ii', $cursor, $limit);
         $stmt->execute();
         $result = $stmt->get_result();
 
@@ -301,10 +397,13 @@ class BulkEnrichmentService
 
             // Cover image
             if ($needsCover && !empty($scraped['image'])) {
-                $sets[] = 'copertina_url = ?';
-                $types .= 's';
-                $values[] = $scraped['image'];
-                $fieldsUpdated[] = 'copertina_url';
+                $cover = $this->localCover((string) $scraped['image']);
+                if ($cover !== null) {
+                    $sets[] = 'copertina_url = ?';
+                    $types .= 's';
+                    $values[] = $cover;
+                    $fieldsUpdated[] = 'copertina_url';
+                }
             }
 
             // Description
@@ -570,6 +669,9 @@ class BulkEnrichmentService
         foreach ($pending as $index => $book) {
             $bookResult = $this->enrichBook($book['id']);
             $summary['processed']++;
+            // After every book, not once per batch: a batch cut short by a
+            // timeout must not start over from the same book next time.
+            $this->writeCursor((int) $book['id']);
 
             switch ($bookResult['status']) {
                 case 'enriched':
@@ -792,34 +894,25 @@ class BulkEnrichmentService
             return null;
         }
 
-        // Try to find existing author
-        // Exact spelling first when the collation also admits "Haffner" for "Häffner" (#501).
-        $stmt = $this->db->prepare("SELECT id FROM autori WHERE nome = ? ORDER BY " . \App\Support\ExactSearch::exactFirstSql('nome') . ", id LIMIT 1");
-        if ($stmt === false) {
-            return null;
+        // Same resolver as the CSV and LibraryThing imports: "Levi, Primo"
+        // and "Primo Levi" are one author, and a new one is stored in the
+        // canonical form (AuthorRepository::create() normalizes the name).
+        $authors = new \App\Models\AuthorRepository($this->db);
+        $existingId = $authors->findByCanonicalName($name);
+        if ($existingId) {
+            return $existingId;
         }
 
-        $stmt->bind_param('ss', $name, $name);
-        $stmt->execute();
-        $result = $stmt->get_result();
-        $row = $result->fetch_assoc();
-        $stmt->close();
+        $id = $authors->create([
+            'nome' => $name,
+            'pseudonimo' => '',
+            'data_nascita' => null,
+            'data_morte' => null,
+            'nazionalita' => '',
+            'biografia' => '',
+            'sito_web' => '',
+        ]);
 
-        if ($row !== null) {
-            return (int) $row['id'];
-        }
-
-        // Create new author
-        $stmt = $this->db->prepare("INSERT INTO autori (nome) VALUES (?)");
-        if ($stmt === false) {
-            return null;
-        }
-
-        $stmt->bind_param('s', $name);
-        $stmt->execute();
-        $id = $stmt->insert_id;
-        $stmt->close();
-
-        return $id > 0 ? (int) $id : null;
+        return $id > 0 ? $id : null;
     }
 }
