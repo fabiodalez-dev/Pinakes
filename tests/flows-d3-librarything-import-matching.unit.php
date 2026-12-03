@@ -233,6 +233,21 @@ $t->check(($book($bareId)['titolo'] ?? '') === $bareTitle, 'the catalogue book k
 $result = $import([$row(['Book Id' => $bareId, 'Title' => '  ' . mb_strtoupper($bareTitle) . ' ', 'Primary Author' => $author, 'Publication' => 'Edited publisher info'])]);
 $t->check($result['updated'] === 1 && $result['imported'] === 0 && $result['errors'] === [] && $countMine() === $before, 'same Book Id and same title still updates the book', json_encode($result));
 
+// ── 4d. same Book Id and title, another edition ──────────────────────────────
+// A local book with an ISBN-13, and a row with the same Book Id and title but
+// a different ISBN-13 that the catalogue does not have: another edition. The
+// Book Id + title fallback must not pick the local book (it would replace its
+// ISBN and metadata); the row is a new book.
+$t->section('4d. same Book Id and title, a different ISBN');
+[$editionId, $editionTitle] = $mkBook('Edition', ['isbn13' => $isbn13(5)]);
+$before = $countMine();
+$result = $import([$row(['Book Id' => $editionId, 'Title' => $editionTitle, 'Primary Author' => $author, 'ISBNs' => '[' . $isbn13(9) . ']'])]);
+$t->check(($book($editionId)['isbn13'] ?? '') === $isbn13(5), 'the local edition keeps its ISBN', (string) ($book($editionId)['isbn13'] ?? 'NULL'));
+$t->check($result['updated'] === 0 && $result['imported'] === 1 && $countMine() === $before + 1, 'the other edition is a new book', json_encode($result));
+// Control: same Book Id and title with the same ISBN, or none, is the round trip.
+$result = $import([$row(['Book Id' => $editionId, 'Title' => $editionTitle, 'Primary Author' => $author, 'ISBNs' => '[' . $isbn13(5) . ']'])]);
+$t->check($result['updated'] === 1 && $result['imported'] === 0, 'the same ISBN still updates it', json_encode($result));
+
 // ── 4c. a refused row creates nothing and counts nothing ─────────────────────
 // The row names a publisher (and an author) the catalogue does not have yet,
 // then upsertBook() refuses it (same Book Id, another title). The publisher

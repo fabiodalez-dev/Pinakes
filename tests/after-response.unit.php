@@ -14,9 +14,10 @@ declare(strict_types=1);
  *   C. An active session is written and closed before the finisher runs, so
  *      the visitor's next request does not wait on the session lock.
  *   D. Removing the finisher restores immediate mode and drops the queue.
- *   E. apache2handler (SAPI seam): defer() queues; finalize() leaves the
- *      response alone with an empty queue and otherwise sets Content-Length
- *      to the body size and Connection: close, keeping status and headers.
+ *   E. apache2handler (SAPI seam): defer() queues; finalize() sets
+ *      Content-Length to the body size and Connection: close, keeping status
+ *      and headers, with work queued or not (the headers must not tell the
+ *      two cases apart).
  *   F. flush() on apache2handler: ignore_user_abort, then the session is
  *      closed, then every output buffer is ended and flushed, then the work
  *      runs (no buffer, no session left inside it).
@@ -148,7 +149,7 @@ AfterResponse::useSapiForTests('apache2handler', static function (string $step) 
 $check(AfterResponse::isDeferring() === true, 'E. isDeferring() is true');
 $redirect = (new Response())->withHeader('Location', '/done')->withStatus(302);
 $same = AfterResponse::finalize($redirect);
-$check($same === $redirect && !$same->hasHeader('Content-Length') && !$same->hasHeader('Connection'), 'E. empty queue: the response is returned unchanged');
+$check($same->getHeaderLine('Content-Length') === '0' && $same->getHeaderLine('Connection') === 'close', 'E. empty queue: the same delimiting headers');
 AfterResponse::defer(static function (): void {
 });
 $check(AfterResponse::pending() === 1, 'E. defer() queues');

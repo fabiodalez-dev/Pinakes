@@ -25,6 +25,9 @@ declare(strict_types=1);
  *   g. Under mod_php (apache2handler) the redirect that queues the holder's
  *      mail carries Content-Length + Connection: close, so the browser has
  *      its answer before the mail is sent; the mail goes out in the flush.
+ *      Every refusal carries the same headers, queued work or not: headers
+ *      that appeared only when a notice was queued would tell an existing
+ *      account from an address that has none.
  *
  * Real AuthController against a disposable database holding copies of the
  * tables involved; outgoing mail goes to a closed local port.
@@ -215,14 +218,23 @@ try {
         for ($i = 1; $i <= 4; $i++) {
             $r = $attempt($email6, 'wrong', $ip(70 + $i));
         }
-        flowsCheck(!isset($r['headers']['Content-Length']) && !isset($r['headers']['Connection']) && \App\Support\AfterResponse::pending() === 0,
-            'g.1 a failure that queues nothing is answered as before', json_encode($r['headers']));
+        flowsCheck(\App\Support\AfterResponse::pending() === 0 && ($r['headers']['Content-Length'] ?? null) === ['0'] && ($r['headers']['Connection'] ?? null) === ['close'],
+            'g.1 a failure that queues nothing carries the same delimiting headers', json_encode($r['headers']));
         $r = $attempt($email6, 'wrong', $ip(75));
+        $queuedHeaders = $r['headers'];
         flowsCheck(\App\Support\AfterResponse::pending() === 1 && $mailsTo($email6) === 0, 'g.2 the fifth distinct address queues the mail, not sent yet', 'pending=' . \App\Support\AfterResponse::pending() . ' mails=' . $mailsTo($email6));
         flowsCheck($refusedAsWrong($r) && ($r['headers']['Content-Length'] ?? null) === ['0'] && ($r['headers']['Connection'] ?? null) === ['close'],
             'g.3 the redirect carries Content-Length: 0 and Connection: close', json_encode($r['headers']));
         \App\Support\AfterResponse::flush();
         flowsCheck($mailsTo($email6) === 1, 'g.4 the flush after the answer sends the mail', 'mails=' . $mailsTo($email6));
+        // The same sequence on an address that has no account: nothing is
+        // ever queued, and the fifth refusal must look exactly the same.
+        $ghost = "ghost{$run}g@example.invalid";
+        for ($i = 1; $i <= 5; $i++) {
+            $r = $attempt($ghost, 'wrong', $ip(80 + $i));
+        }
+        flowsCheck(\App\Support\AfterResponse::pending() === 0 && $r['headers'] == $queuedHeaders,
+            'g.5 an address without an account gets the very same headers', json_encode($r['headers']) . ' vs ' . json_encode($queuedHeaders));
     } finally {
         \App\Support\AfterResponse::useSapiForTests(null);
     }
