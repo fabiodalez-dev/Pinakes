@@ -93,16 +93,26 @@ $prefix = "zzd4r{$run}";
 $secret = "6L{$prefix}-SECRET-" . bin2hex(random_bytes(6));
 $secretRow = D4::settingRow($db, 'contacts', 'recaptcha_secret_key');
 $siteRow = D4::settingRow($db, 'contacts', 'recaptcha_site_key');
+// Every Settings › Contacts save below writes all of these keys: each one is
+// put back exactly as found (an absent row stays absent).
+$contactKeys = ['page_title', 'page_content', 'contact_email', 'contact_phone', 'google_maps_embed', 'privacy_text', 'notification_email'];
+$contactRows = [];
+foreach ($contactKeys as $key) {
+    $contactRows[$key] = D4::settingRow($db, 'contacts', $key);
+}
 $restored = false;
 // Armed before the first write: a leaked test secret makes the real contact
 // and donation forms of this installation refuse every visitor.
-register_shutdown_function(static function () use ($db, $secretRow, $siteRow, &$restored): void {
+register_shutdown_function(static function () use ($db, $secretRow, $siteRow, $contactRows, &$restored): void {
     if ($restored) {
         return;
     }
     try {
         D4::restoreSetting($db, 'contacts', 'recaptcha_secret_key', $secretRow);
         D4::restoreSetting($db, 'contacts', 'recaptcha_site_key', $siteRow);
+        foreach ($contactRows as $key => $row) {
+            D4::restoreSetting($db, 'contacts', $key, $row);
+        }
     } catch (\Throwable) {
         // Only reached when the run never got to its finally block.
     }
@@ -133,7 +143,7 @@ $as = static function (int $userId, string $tipo): void {
 /** A save of Settings › Contacts with the current values and the given secret fields. */
 $save = static function (array $secretFields) use ($db): void {
     $current = [];
-    foreach (['page_title', 'page_content', 'contact_email', 'contact_phone', 'privacy_text', 'recaptcha_site_key', 'notification_email'] as $key) {
+    foreach (['page_title', 'page_content', 'contact_email', 'contact_phone', 'google_maps_embed', 'privacy_text', 'recaptcha_site_key', 'notification_email'] as $key) {
         $current[$key] = (string) (D4::settingRow($db, 'contacts', $key)[0] ?? '');
     }
     unset($_SESSION['error_message'], $_SESSION['success_message']);
@@ -168,6 +178,10 @@ try {
     $admin = $mkUser('admin');
     $staff = $mkUser('staff');
     D4::setSetting($db, 'contacts', 'recaptcha_site_key', 'flows-d4-site-key');
+    // ContactController mails every accepted message to this address with the
+    // real Mailer (no injection point): emptied for the run, so the contact
+    // form exercised below never sends a real e-mail.
+    D4::setSetting($db, 'contacts', 'notification_email', '');
 
     // -----------------------------------------------------------------------
     D4::section('1. The saved secret is encrypted at rest');
@@ -236,6 +250,7 @@ try {
         D4::check(isset($m[0]) && preg_match('#\svalue="[^"]+"#', $m[0]) === 0, "[{$shape}] admin: the field carries no value", $m[0] ?? '(no field)');
         D4::check(isset($m[0]) && preg_match('#placeholder="[^"]+"#', $m[0]) === 1, "[{$shape}] admin: a placeholder says a key is already set", $m[0] ?? '');
         D4::check(str_contains($page['body'], 'name="recaptcha_secret_key_clear"'), "[{$shape}] admin: an explicit control removes the key");
+        D4::check(!str_contains($page['body'], 'id="recaptcha-secret-unreadable"'), "[{$shape}] admin: a readable key raises no warning");
 
         $as($staff, 'staff');
         $page = D4::get($db, '/admin/settings', ['tab' => 'contacts']);
@@ -313,6 +328,19 @@ try {
         ]);
         $response = $controller->submitForm($request, new Response(), $db);
         D4::check(str_contains($response->getHeaderLine('Location'), 'error=recaptcha'), 'the form refuses instead of skipping the check', $response->getHeaderLine('Location'));
+        // The administrator is the one who can fix it, and the page used to
+        // say only "already set": it now says the stored key cannot be read.
+        $as($admin, 'admin');
+        $page = D4::get($db, '/admin/settings', ['tab' => 'contacts']);
+        $warning = preg_match('#<div[^>]*id="recaptcha-secret-unreadable"[^>]*>.*?</div>\s*</div>\s*</div>#s', $page['body'], $w) === 1 ? $w[0] : '';
+        D4::check($page['status'] === 200 && $warning !== '', 'admin: the Contacts tab shows a warning for the unreadable key', 'status ' . $page['status']);
+        D4::check($warning !== '' && str_contains(html_entity_decode(strip_tags($warning), ENT_QUOTES, 'UTF-8'), __('La chiave segreta reCAPTCHA salvata non è leggibile con la chiave di cifratura attuale: i moduli protetti rifiutano ogni invio. Inseriscila di nuovo.')), 'which tells to enter the key again', trim(strip_tags($warning)));
+        D4::check(!str_contains($page['body'], 'ENC:v2:'), 'admin: still no ciphertext in the HTML');
+        $as($staff, 'staff');
+        $page = D4::get($db, '/admin/settings', ['tab' => 'contacts']);
+        // Staff cannot change the key (the field is disabled for them): the
+        // call to enter it again is for the administrator only.
+        D4::check($page['status'] === 200 && !str_contains($page['body'], 'id="recaptcha-secret-unreadable"') && !str_contains($page['body'], 'ENC:v2:'), 'staff: no call to re-enter a key they cannot edit, nothing of the ciphertext', 'status ' . $page['status']);
     } else {
         D4::check(false, 'ContactController accepts an injected reCAPTCHA transport');
     }
@@ -322,7 +350,9 @@ try {
     try {
         $offerIds = array_map('intval', array_column($db->query("SELECT id FROM desiderata_offers WHERE title LIKE '{$like}'")->fetch_all(MYSQLI_ASSOC), 'id'));
         if ($offerIds !== []) {
-            $db->query('DELETE FROM admin_notifications WHERE id > ' . $notificationMark . ' AND related_id IN (' . implode(',', $offerIds) . ')');
+            // related_id alone does not say which table it points at: only the
+            // desiderata offer notifications ('general') of this run's offers.
+            $db->query("DELETE FROM admin_notifications WHERE id > {$notificationMark} AND type = 'general' AND related_id IN (" . implode(',', $offerIds) . ')');
             $db->query('DELETE FROM desiderata_offers WHERE id IN (' . implode(',', $offerIds) . ')');
         }
     } catch (\Throwable $e) {
@@ -338,6 +368,9 @@ try {
     }
     D4::restoreSetting($db, 'contacts', 'recaptcha_secret_key', $secretRow);
     D4::restoreSetting($db, 'contacts', 'recaptcha_site_key', $siteRow);
+    foreach ($contactRows as $key => $row) {
+        D4::restoreSetting($db, 'contacts', $key, $row);
+    }
     $restored = true;
     $restoreEncryptionKey();
     D4::check(($rawSecret)() === ($secretRow[0] ?? null), 'the installation\'s own secret is back as it was found');

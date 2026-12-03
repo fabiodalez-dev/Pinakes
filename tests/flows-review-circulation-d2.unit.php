@@ -26,8 +26,9 @@ declare(strict_types=1);
  *   M9  the reservation form explains every refusal the store answers, and
  *       the list confirms a creation
  *   B1  the late fine of a loan closed from the list names its operator
- *   B4  the overdue sweep locks its loans in id order (source check: a
- *       lock order has no observable outcome in a single session)
+ *   B4  the overdue sweep locks its loans in id order: blocked on the
+ *       newest loan by another session, it already holds the older ones,
+ *       then finishes without a deadlock
  *   B5  the CSV export gives the usable return day and the title of an
  *       archived book
  *   R1  redirect back: a referer on this host and port is kept, `/\host`
@@ -154,11 +155,14 @@ $cases['A5 a suspended reader cannot move a reservation, and the page says why']
     );
     SettingsReview25::eq($t->scalar("SELECT data_inizio_richiesta FROM prenotazioni WHERE id={$reservation}"), $t->day(10), 'The reservation keeps its dates');
     SettingsReview25::eq(frplQuery($response)['error'] ?? null, 'user_suspended', 'The redirect names the reason');
+    SettingsReview25::eq(parse_url($response->getHeaderLine('Location'), PHP_URL_PATH), \App\Support\RouteTranslator::route('reservations'),
+        'The redirect lands on the reader\'s reservations page');
 
-    // The page the redirect lands on explains it instead of a generic failure.
+    // The page the redirect lands on, opened with the redirect's own query,
+    // explains it instead of a generic failure.
     $saved = $_GET;
     try {
-        $_GET = ['error' => 'user_suspended'];
+        $_GET = frplQuery($response);
         $page = (string) (new UserDashboardController())->prenotazioni(frd2Get('/prenotazioni', $_GET), new Response(), $t->db)->getBody();
     } finally {
         $_GET = $saved;
@@ -169,35 +173,43 @@ $cases['A5 a suspended reader cannot move a reservation, and the page says why']
 
 $cases['A6 a custom role sees no operator email in the loans list, its widget and the CSV'] = static function (SettingsReview25 $t): void {
     $staff = $t->patron('staff');
+    $administrator = $t->patron('admin');
     $desk = $t->patron();
     $staffBook = $t->book();
+    $adminBook = $t->book();
     $readerBook = $t->book();
     $t->loan($staffBook, $t->day(5), ['reader' => $staff, 'start' => $t->day(-2)]);
+    $t->loan($adminBook, $t->day(5), ['reader' => $administrator, 'start' => $t->day(-2)]);
     $t->loan($readerBook, $t->day(5), ['reader' => $t->reader, 'start' => $t->day(-2)]);
     $asked = $t->book();
     $t->db->query("INSERT INTO prestiti (libro_id,utente_id,data_prestito,data_scadenza,stato,origine,attivo)
         VALUES ({$asked['id']},{$staff},'{$t->today}','{$t->day(14)}','pendente','richiesta',0)");
     $staffEmail = frd2Email($t, $staff);
+    $adminEmail = frd2Email($t, $administrator);
     $readerEmail = frd2Email($t, $t->reader);
+    SettingsReview25::check(count(array_unique([$staffEmail, $adminEmail, $readerEmail])) === 3, 'Three distinct addresses to tell apart');
 
     frd2AsDeskRole($desk);
     $rows = (new LoanRepository($t->db))->listRecent(100);
     $emails = array_column($rows, 'utente_email');
     SettingsReview25::check(!in_array($staffEmail, $emails, true), 'The list rows carry no Staff email');
+    SettingsReview25::check(!in_array($adminEmail, $emails, true), 'The list rows carry no administrator email');
     SettingsReview25::check(in_array($readerEmail, $emails, true), 'A reader\'s email is still there');
 
     $csv = (string) (new PrestitiController())->exportCsv(frd2Get('/admin/loans/export-csv'), new Response(), $t->db)->getBody();
     SettingsReview25::check(!str_contains($csv, $staffEmail), 'The CSV carries no Staff email');
+    SettingsReview25::check(!str_contains($csv, $adminEmail), 'The CSV carries no administrator email');
     SettingsReview25::check(str_contains($csv, $readerEmail), 'The CSV still carries the reader\'s email');
 
     $page = (string) (new PrestitiController())->index(frd2Get('/admin/loans'), new Response(), $t->db)->getBody();
     SettingsReview25::check(!str_contains($page, $staffEmail), 'The loans page (list and pending widget) carries no Staff email');
+    SettingsReview25::check(!str_contains($page, $adminEmail), 'The loans page carries no administrator email');
     SettingsReview25::check(str_contains($page, $readerEmail), 'The loans page still shows the reader\'s email');
 
     // Administrators and Staff keep seeing every account.
     $t->asAdmin();
     $csv = (string) (new PrestitiController())->exportCsv(frd2Get('/admin/loans/export-csv'), new Response(), $t->db)->getBody();
-    SettingsReview25::check(str_contains($csv, $staffEmail), 'An administrator still exports every email');
+    SettingsReview25::check(str_contains($csv, $staffEmail) && str_contains($csv, $adminEmail), 'An administrator still exports every email');
 };
 
 $cases['M1 a consultation copy made lendable serves the approved hold that has no copy'] = static function (SettingsReview25 $t): void {
@@ -205,11 +217,16 @@ $cases['M1 a consultation copy made lendable serves the approved hold that has n
     $copy = $book['copies'][0];
     $t->db->query("UPDATE copie SET solo_consultazione=1 WHERE id={$copy}");
     $hold = frd2Hold($t, $book['id'], $t->reader, $t->day(3), $t->day(10));
+    // A waiting reservation that could take the copy too, for another reader:
+    // the approved hold is served first, the queue keeps waiting.
+    $queued = frd2Reserve($t, $book['id'], $t->secondReader, $t->today, $t->day(14), 1);
     $t->asAdmin();
     $_SERVER['HTTP_REFERER'] = '/';
     (new CopyController())->toggleConsultation($t->request('/admin/copies/consultation/' . $copy, ['solo_consultazione' => '0']), new Response(), $t->db, $copy);
     SettingsReview25::eq((int) $t->scalar("SELECT solo_consultazione FROM copie WHERE id={$copy}"), 0, 'The copy is lendable');
     SettingsReview25::eq((int) $t->scalar("SELECT COALESCE(copia_id,0) FROM prestiti WHERE id={$hold}"), $copy, 'The approved hold gets the copy at once');
+    SettingsReview25::eq((int) $t->scalar("SELECT COUNT(*) FROM prestiti WHERE libro_id={$book['id']} AND utente_id={$t->secondReader}"), 0, 'The queued reader gets no loan of the only copy');
+    SettingsReview25::eq($t->scalar("SELECT stato FROM prenotazioni WHERE id={$queued}"), 'attiva', 'The queued reader is still waiting');
 };
 
 $cases['M2 reactivating a reservation applies the patron type reservation limit'] = static function (SettingsReview25 $t): void {
@@ -283,8 +300,20 @@ $cases['M9 the reservation form explains every refusal and the list confirms a c
             return (string) (new ReservationsAdminController())->createForm(frd2Get('/admin/reservations/create', $_GET), new Response(), $t->db)->getBody();
         };
         $plain = substr_count($form(''), 'role="alert"');
-        foreach (['duplicate', 'invalid_date', 'book_not_found'] as $error) {
-            SettingsReview25::check(substr_count($form($error), 'role="alert"') === $plain + 1, "The form shows an alert for error={$error}");
+        $reasons = [
+            'duplicate' => __('Questo utente ha già un prestito o una prenotazione attiva per questo libro.'),
+            'invalid_date' => __('Formato data non valido'),
+            'book_not_found' => __('Libro non trovato.'),
+        ];
+        foreach ($reasons as $error => $reason) {
+            $page = $form($error);
+            SettingsReview25::check(substr_count($page, 'role="alert"') === $plain + 1, "The form shows an alert for error={$error}");
+            SettingsReview25::check(str_contains($page, $reason) || str_contains($page, htmlspecialchars($reason, ENT_QUOTES, 'UTF-8')), "… naming the reason for error={$error}");
+            foreach ($reasons as $otherError => $otherReason) {
+                if ($otherError !== $error) {
+                    SettingsReview25::check(!str_contains($page, $otherReason), "… and not the reason of error={$otherError}");
+                }
+            }
         }
         $list = static function (array $query) use ($t): string {
             $_GET = $query;
@@ -308,19 +337,86 @@ $cases['B1 the late fine of a loan closed from the list names its operator'] = s
 };
 
 $cases['B4 the overdue sweep locks its loans in id order'] = static function (SettingsReview25 $t): void {
-    // Source check, declared: which order one session takes its row locks in
-    // changes no stored value, and a deadlock needs a second session racing it.
-    $source = (string) file_get_contents(dirname(__DIR__) . '/app/Support/MaintenanceService.php');
-    $start = strpos($source, 'public function updateOverdueLoans(');
-    SettingsReview25::check($start !== false, 'updateOverdueLoans() exists');
-    $body = substr($source, (int) $start, 4000);
-    SettingsReview25::check(preg_match('/FROM prestiti\s+WHERE stato = \'in_corso\'.*?ORDER BY id(?: ASC)?\s+FOR UPDATE/s', $body) === 1,
-        'The locking read of the overdue loans is ordered by id');
-    // And the sweep still does its job.
-    $book = $t->book();
-    $loan = $t->loan($book, $t->day(-5), ['start' => $t->day(-20)]);
-    SettingsReview25::eq((new \App\Support\MaintenanceService($t->db))->updateOverdueLoans(), 1, 'One loan is late');
-    SettingsReview25::eq($t->scalar("SELECT stato FROM prestiti WHERE id={$loan}"), 'in_ritardo', 'And is marked late');
+    // Two sessions, the second a real process running the real sweep. The
+    // first holds the newest overdue loan; the sweep, run meanwhile, must
+    // wait on it already holding every older one (it takes them in id
+    // order, as every other run does, so two overlapping runs queue instead
+    // of deadlocking), and once the first session lets go it must finish
+    // and mark every loan late, none skipped.
+    $loans = [];
+    for ($i = 0; $i < 3; $i++) {
+        $loans[] = $t->loan($t->book(), $t->day(-5), ['start' => $t->day(-20)]);
+    }
+    sort($loans);
+    [$oldest, $middle, $newest] = $loans;
+    $t->other->begin_transaction();
+    $t->other->query("SELECT id FROM prestiti WHERE id = {$newest} FOR UPDATE");
+
+    $env = Dotenv\Dotenv::parse((string) @file_get_contents(dirname(__DIR__) . '/.env'));
+    $c = [
+        'host' => getenv('E2E_DB_HOST') ?: ($env['DB_HOST'] ?? 'localhost'),
+        'user' => getenv('E2E_DB_USER') ?: ($env['DB_USER'] ?? ''),
+        'pass' => getenv('E2E_DB_PASS') ?: ($env['DB_PASS'] ?? ''),
+        'port' => (int) (getenv('E2E_DB_PORT') ?: ($env['DB_PORT'] ?? 3306)),
+        'socket' => (string) (getenv('E2E_DB_SOCKET') ?: ($env['DB_SOCKET'] ?? '')),
+        'name' => $t->sandbox,
+    ];
+    $sweep = <<<'PHP'
+        [$root, $c] = json_decode($argv[1], true);
+        require $root . '/vendor/autoload.php';
+        mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+        $db = new mysqli($c['host'], $c['user'], $c['pass'], $c['name'], $c['port'], $c['socket'] !== '' ? $c['socket'] : null);
+        $db->set_charset('utf8mb4');
+        $db->query("SET time_zone = '+00:00'");
+        $db->query('SET SESSION innodb_lock_wait_timeout = 15');
+        echo "ready\n";
+        try {
+            $n = \App\Support\ConfigStore::usingConnection($db, static fn () => (new \App\Support\MaintenanceService($db))->updateOverdueLoans());
+            echo "done {$n}\n";
+        } catch (\Throwable $e) {
+            echo 'error ' . $e->getCode() . ' ' . $e->getMessage() . "\n";
+            exit(1);
+        }
+        PHP;
+    $pipes = [];
+    $child = proc_open([PHP_BINARY, '-r', $sweep, '--', json_encode([dirname(__DIR__), $c])], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    SettingsReview25::check(is_resource($child), 'The second sweep starts');
+    $output = '';
+    try {
+        SettingsReview25::eq(trim((string) fgets($pipes[1])), 'ready', 'The second sweep is connected');
+        // Probe without waiting: while the sweep is blocked on the newest
+        // loan, the older ones must already be its own.
+        $heldByChild = static function (int $id) use ($t): bool {
+            try {
+                $t->admin->query("SELECT id FROM `{$t->sandbox}`.prestiti WHERE id = {$id} FOR UPDATE NOWAIT");
+                return false;
+            } catch (mysqli_sql_exception $e) {
+                if ($e->getCode() !== 3572) {
+                    throw $e;
+                }
+                return true;
+            }
+        };
+        $held = false;
+        for ($i = 0; $i < 80 && !$held; $i++) {
+            usleep(100000);
+            $held = $heldByChild($oldest) && $heldByChild($middle);
+        }
+        SettingsReview25::check($held, 'Waiting on the newest loan, the sweep already holds the older ones (id order)');
+    } finally {
+        $t->other->rollback();
+        if (is_resource($child)) {
+            // The child is meant to exit now that the lock is released.
+            $output = trim((string) stream_get_contents($pipes[1])) . ' ' . trim((string) stream_get_contents($pipes[2]));
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            proc_close($child);
+        }
+    }
+    SettingsReview25::eq(trim($output), 'done 3', 'The sweep finishes once the lock is released, with no deadlock');
+    foreach ($loans as $loan) {
+        SettingsReview25::eq($t->scalar("SELECT stato FROM prestiti WHERE id={$loan}"), 'in_ritardo', "Loan {$loan} is marked late");
+    }
 };
 
 $cases['B5 the CSV gives the usable return day and the title of an archived book'] = static function (SettingsReview25 $t): void {

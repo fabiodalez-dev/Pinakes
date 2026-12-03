@@ -16,6 +16,11 @@ declare(strict_types=1);
  *   A. The password row is written, encrypted (ENC:v2:), and decrypts with the
  *      .env key exactly as App\Support\SettingsEncryption does.
  *   B. A .env without any key still fails closed: nothing is stored in clear.
+ *   C. A container that injects PLUGIN_ENCRYPTION_KEY into the process
+ *      environment with a value different from the .env one: the password is
+ *      encrypted with the key the APPLICATION will use (process environment
+ *      first, as its immutable Dotenv does), checked by decrypting it in a
+ *      separate PHP process booted like public/index.php.
  *
  * No database needed. Run: php tests/installer-step6-smtp-password.unit.php
  */
@@ -104,11 +109,15 @@ $mkSite = static function (string $env) use ($tmpRoot): string {
 /**
  * @return array{rows: array<int, array{0:string,1:string,2:string}>, html: string}
  */
-$runStep6 = static function (string $siteDir, string $password) use ($ROOT): array {
-    // A fresh install: the web server's environment carries none of the app keys.
+$runStep6 = static function (string $siteDir, string $password, array $processEnv = []) use ($ROOT): array {
+    // A fresh install: the web server's environment carries none of the app
+    // keys, unless the caller injects some (a container).
     unset($_ENV['PLUGIN_ENCRYPTION_KEY'], $_ENV['APP_KEY']);
     putenv('PLUGIN_ENCRYPTION_KEY');
     putenv('APP_KEY');
+    foreach ($processEnv as $name => $value) {
+        putenv($name . '=' . $value);
+    }
     $_SERVER['REQUEST_METHOD'] = 'POST';
     $_SERVER['HTTP_HOST'] = 'library.example.org';
     $_SESSION = [];
@@ -178,6 +187,39 @@ echo "B. No key anywhere: still fails closed\n";
 $run = $runStep6($mkSite("APP_ENV=production\n"), $password);
 $check(str_contains($run['html'], 'Chiave di cifratura non disponibile'), 'step 6 reports the missing key');
 $check($valueOf($run['rows'], 'smtp_password') === null, 'no password row is written');
+
+// ---------------------------------------------------------------------------
+echo "C. Key injected by the container AND in .env: the app can read the password\n";
+// ---------------------------------------------------------------------------
+$envKey = bin2hex(random_bytes(32));
+$processKey = bin2hex(random_bytes(32));
+$site = $mkSite("APP_ENV=production\nPLUGIN_ENCRYPTION_KEY={$envKey}\n");
+try {
+    $run = $runStep6($site, $password, ['PLUGIN_ENCRYPTION_KEY' => $processKey]);
+} finally {
+    putenv('PLUGIN_ENCRYPTION_KEY');
+}
+$stored = $valueOf($run['rows'], 'smtp_password');
+$check($stored !== null && str_starts_with($stored, 'ENC:v2:'), 'the password is stored encrypted');
+// The application as public/index.php boots it: same process environment,
+// immutable Dotenv on the site's .env, then SettingsEncryption.
+$appReads = static function (string $siteDir, string $value, array $processEnv) use ($ROOT): string {
+    $code = 'require ' . var_export($ROOT . '/vendor/autoload.php', true) . ';'
+        . 'Dotenv\\Dotenv::createImmutable(' . var_export($siteDir, true) . ')->safeLoad();'
+        . 'echo json_encode(App\\Support\\SettingsEncryption::decrypt(' . var_export($value, true) . ', "email", "smtp_password"));';
+    $env = array_merge(array_filter(getenv(), static fn ($k): bool => !in_array($k, ['PLUGIN_ENCRYPTION_KEY', 'APP_KEY'], true), ARRAY_FILTER_USE_KEY), $processEnv);
+    $proc = proc_open([PHP_BINARY, '-r', $code], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
+    $out = stream_get_contents($pipes[1]);
+    stream_get_contents($pipes[2]);
+    proc_close($proc);
+    return (string) $out;
+};
+$check($stored !== null && $appReads($site, $stored, ['PLUGIN_ENCRYPTION_KEY' => $processKey]) === json_encode($password),
+    'the application (container key wins over .env) decrypts it to the password typed');
+// The fresh-install case of section A, read back by the application too.
+$site = $mkSite("APP_ENV=production\nPLUGIN_ENCRYPTION_KEY={$envKey}\n");
+$stored = $valueOf($runStep6($site, $password)['rows'], 'smtp_password');
+$check($stored !== null && $appReads($site, $stored, []) === json_encode($password), 'key only in .env: the application decrypts it too');
 
 // Cleanup
 $rm = static function (string $dir) use (&$rm): void {

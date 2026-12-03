@@ -9475,5 +9475,9 @@
   "Questi cookie ci aiutano a capire come i visitatori interagiscono con il sito web.": "These cookies help us understand how visitors interact with the website.",
   "Questi cookie vengono utilizzati per fornire annunci personalizzati.": "These cookies are used to deliver personalised advertising.",
   "Impostazioni non salvate, nessuna modifica è stata applicata. Verifica che PLUGIN_ENCRYPTION_KEY o APP_KEY sia impostata nel file .env.": "Settings not saved, no changes were applied. Check that PLUGIN_ENCRYPTION_KEY or APP_KEY is set in the .env file.",
-  "Impostazioni non salvate, nessuna modifica è stata applicata. Il dettaglio dell'errore è nel log dell'applicazione.": "Settings not saved, no change was applied. The details of the error are in the application log."
+  "Impostazioni non salvate, nessuna modifica è stata applicata. Il dettaglio dell'errore è nel log dell'applicazione.": "Settings not saved, no change was applied. The details of the error are in the application log.",
+  "La password non può superare i 72 byte: le lettere accentate e i simboli ne occupano più di uno.": "The password cannot exceed 72 bytes: accented letters and symbols take more than one.",
+  "La chiave segreta reCAPTCHA salvata non è leggibile con la chiave di cifratura attuale: i moduli protetti rifiutano ogni invio. Inseriscila di nuovo.": "The saved reCAPTCHA secret key cannot be read with the current encryption key: protected forms reject every submission. Enter it again.",
+  "Riga non importata: il Book Id %d corrisponde a un libro del catalogo con un altro titolo.": "Row not imported: Book Id %d matches a catalogue book with a different title.",
+  "Patch post-installazione: SQL non applicato: %s": "Post-install patch: SQL not applied: %s"
 }

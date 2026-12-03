@@ -543,7 +543,7 @@ $stmt = $db->prepare("
       AND u.email IS NOT NULL
       AND TRIM(u.email) <> ''
       AND p.data_scadenza < ?
-      AND p.overdue_notification_sent = 1
+      AND p.overdue_notification_sent IN (1, 3)
       AND p.recall_count < ?
       AND DATEDIFF(?, p.data_scadenza) >= ? * (p.recall_count + 1)
       AND (p.last_recall_at IS NULL OR DATE(p.last_recall_at) < ?)
@@ -567,7 +567,7 @@ $check($selected === $expected, 'S1 scheduler SELECT returns exactly the interva
 $src = (string) file_get_contents($root . '/app/Support/NotificationService.php');
 $check(str_contains($src, 'DATEDIFF(?, p.data_scadenza) >= ? * (p.recall_count + 1)')
     && str_contains($src, 'p.recall_count < ?')
-    && str_contains($src, 'p.overdue_notification_sent = 1'),
+    && str_contains($src, 'p.overdue_notification_sent IN (1, 3)'),
     'S2 sendLoanRecalls() still uses the eligibility predicate this test mirrors');
 
 $cleanup();

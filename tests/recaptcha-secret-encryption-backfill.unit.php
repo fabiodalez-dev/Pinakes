@@ -73,7 +73,10 @@ $slot = D4::db();
 $slotName = (string) $slot->query('SELECT DATABASE()')->fetch_row()[0];
 // Named after the configured database, so it is created where this user may.
 $sandboxName = getenv('E2E_MIG_DB') ?: $slotName . '_d4rcbf';
-if (preg_match('/^[A-Za-z0-9_]+$/', $sandboxName) !== 1 || $sandboxName === $slotName) {
+// It is dropped and recreated: never the database the run points at, nor the
+// one .env / E2E_DB_NAME configures (compared case-insensitively).
+$realNames = array_map('strtolower', array_filter([$slotName, (string) (getenv('E2E_DB_NAME') ?: ''), (string) (D4::$env['DB_NAME'] ?? '')]));
+if (preg_match('/^[A-Za-z0-9_]{1,64}$/', $sandboxName) !== 1 || in_array(strtolower($sandboxName), $realNames, true)) {
     fwrite(STDERR, "invalid sandbox name\n");
     exit(1);
 }

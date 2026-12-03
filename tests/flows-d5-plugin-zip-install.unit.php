@@ -103,15 +103,27 @@ $check(is_array($json) && ($json['message'] ?? '') === 'Solo file ZIP sono accet
 // ---------------------------------------------------------------------------
 echo "A. The extraction ceiling\n";
 // ---------------------------------------------------------------------------
-$env = Dotenv\Dotenv::parse((string) file_get_contents($ROOT . '/.env'));
-$socket = (string) ($env['DB_SOCKET'] ?? '');
+// E2E_DB_* first, then .env (decoded by the application's parser).
+$dotenv = is_file($ROOT . '/.env') ? Dotenv\Dotenv::parse((string) file_get_contents($ROOT . '/.env')) : [];
+$env = [];
+foreach (['HOST', 'USER', 'PASS', 'NAME', 'PORT', 'SOCKET'] as $part) {
+    $override = getenv('E2E_DB_' . $part);
+    $env['DB_' . $part] = $override !== false && $override !== '' ? $override : (string) ($dotenv['DB_' . $part] ?? '');
+}
+$socket = $env['DB_SOCKET'];
 $connect = static function (?string $database) use ($env, $socket): mysqli {
-    $db = new mysqli($env['DB_HOST'] ?? 'localhost', $env['DB_USER'] ?? '', $env['DB_PASS'] ?? '', $database,
-        (int) ($env['DB_PORT'] ?? 3306), $socket !== '' ? $socket : null);
+    $db = new mysqli($env['DB_HOST'] !== '' ? $env['DB_HOST'] : 'localhost', $env['DB_USER'], $env['DB_PASS'], $database,
+        (int) ($env['DB_PORT'] !== '' ? $env['DB_PORT'] : 3306), $socket !== '' ? $socket : null);
     $db->set_charset('utf8mb4');
     return $db;
 };
-$sandbox = (string) (getenv('E2E_DB_NAME') ?: ($env['DB_NAME'] ?? 'pinakes_test')) . '_d5zip';
+$sandbox = ($env['DB_NAME'] !== '' ? $env['DB_NAME'] : 'pinakes_test') . '_d5zip';
+// Never the configured database: the sandbox is dropped and recreated.
+$realNames = array_map('strtolower', array_filter([$env['DB_NAME'], (string) ($dotenv['DB_NAME'] ?? '')]));
+if (preg_match('/^[A-Za-z0-9_]{1,64}$/', $sandbox) !== 1 || in_array(strtolower($sandbox), $realNames, true)) {
+    fwrite(STDERR, "refusing sandbox database name '{$sandbox}'\n");
+    exit(1);
+}
 $admin = $connect(null);
 $admin->query("DROP DATABASE IF EXISTS `{$sandbox}`");
 $admin->query("CREATE DATABASE `{$sandbox}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");

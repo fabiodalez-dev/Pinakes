@@ -80,7 +80,17 @@ if ($s['user'] === '' || $s['base'] === '') {
     echo "  SKIP no database configured\n";
     exit(0);
 }
-$sandbox = substr(preg_replace('/[^A-Za-z0-9_]/', '', $s['base']) . '_hbpsfail', 0, 64);
+// The suffix keeps its room: the base is cut, never the suffix, so the name
+// cannot collapse onto a 64-character configured name. And it is refused
+// outright if it equals the configured database (E2E_DB_NAME or .env DB_NAME),
+// since it is dropped and recreated below.
+$suffix = '_hbpsfail';
+$sandbox = substr((string) preg_replace('/[^A-Za-z0-9_]/', '', $s['base']), 0, 64 - strlen($suffix)) . $suffix;
+$realNames = array_map('strtolower', array_filter([$s['base'], $s['envName']], static fn (string $n): bool => $n !== ''));
+if (in_array(strtolower($sandbox), $realNames, true)) {
+    fwrite(STDERR, "refusing sandbox database name '{$sandbox}': it is the configured database\n");
+    exit(1);
+}
 $admin = hardeningSandboxConnect('');
 $admin->query("DROP DATABASE IF EXISTS `{$sandbox}`");
 $admin->query("CREATE DATABASE `{$sandbox}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");

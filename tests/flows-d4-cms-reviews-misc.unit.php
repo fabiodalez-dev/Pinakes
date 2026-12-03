@@ -48,7 +48,7 @@ $ids = ['libri' => [], 'utenti' => [], 'generi' => [], 'events' => [], 'ruoli' =
 $settings = [];
 foreach ([['privacy', 'cookie_banner_enabled'], ['contacts', 'google_maps_embed'], ['advanced', 'custom_js_analytics'],
     ['advanced', 'custom_js_marketing'], ['cookie_banner', 'show_marketing'], ['cookie_banner', 'show_analytics'],
-    ['seo', 'llms_txt_enabled'], ['cms', 'events_page_enabled']] as [$category, $key]) {
+    ['seo', 'llms_txt_enabled'], ['cms', 'events_page_enabled'], ['cookie_banner', 'accept_all_text']] as [$category, $key]) {
     $settings[] = [$category, $key, D4::settingRow($db, $category, $key)];
 }
 $installLocale = 'it_IT';
@@ -118,6 +118,30 @@ try {
     foreach (['https://example.com/pagina?a=1', 'http://example.com/', '/catalogo', '/catalogo?sort=newest'] as $good) {
         D4::check($saveCta($good) === $good, "kept: {$good}");
     }
+    // A button that writes to the library or calls it is a normal home link;
+    // the script schemes stay out however they are spelled.
+    foreach (['mailto:biblioteca@comune.example', 'MAILTO:Biblioteca@Comune.example?subject=Prestito', 'tel:+39 06 1234567', 'tel:0612345678'] as $good) {
+        D4::check($saveCta($good) === $good, "kept: {$good}");
+    }
+    foreach (['JavaScript:alert(1)', ' javascript:alert(1)', "java\tscript:alert(1)", "java\nscript:alert(1)", 'javascript&#58;alert(1)',
+        'javascript&colon;alert(1)', '&#106;avascript:alert(1)', 'javascript%3Aalert(1)', 'data:text/html,<script>alert(1)</script>',
+        'DATA:text/html;base64,PHNjcmlwdD4=', 'vbscript:msgbox(1)', 'tel:javascript:alert(1)', 'mailto:', 'tel:'] as $bad) {
+        D4::check($saveCta($bad) !== $bad, 'refused: ' . json_encode($bad));
+    }
+    // What the visitor gets: the link as written, not a path of this site.
+    $renderSection = static function (string $view, array $section): string {
+        $homeContent = [];
+        $heroCovers = [];
+        ob_start();
+        include D4::$root . '/app/Views/frontend/home-sections/' . $view . '.php';
+        return (string) ob_get_clean();
+    };
+    $cta = $renderSection('cta', ['title' => 'Scrivici', 'button_text' => 'Scrivi', 'button_link' => 'mailto:biblioteca@comune.example']);
+    D4::check(str_contains($cta, 'href="mailto:biblioteca@comune.example"'), 'CTA button: href="mailto:..." on the page', (string) (preg_match('/href="[^"]*mailto[^"]*"/', $cta, $m) ? $m[0] : 'no mailto href'));
+    $hero = $renderSection('hero', ['title' => 'Biblioteca', 'button_text' => 'Chiama', 'button_link' => 'tel:+39 06 1234567']);
+    D4::check(str_contains($hero, 'href="tel:+39 06 1234567"'), 'hero button: href="tel:..." on the page', (string) (preg_match('/href="[^"]*tel:[^"]*"/', $hero, $m) ? $m[0] : 'no tel href'));
+    $hero = $renderSection('hero', ['title' => 'Biblioteca', 'button_text' => 'Catalogo', 'button_link' => '/catalogo']);
+    D4::check(str_contains($hero, 'href="' . htmlspecialchars(url('/catalogo'), ENT_QUOTES, 'UTF-8') . '"'), 'a local path still goes through url()');
     $_SESSION = [];
 
     // -----------------------------------------------------------------------
@@ -160,7 +184,7 @@ try {
     I18n::setLocale('en_US');
     D4::check(str_contains($renderBanner(), 'Va bene cos'), '[en_US] a customised text is served as written');
     I18n::setLocale($installLocale);
-    D4::restoreSetting($db, 'cookie_banner', 'accept_all_text', $stored === '' ? null : [$stored]);
+    // accept_all_text is in $settings: put back as found (row absent stays absent).
     foreach ($settings as [$category, $key, $row]) {
         D4::restoreSetting($db, $category, $key, $row);
     }

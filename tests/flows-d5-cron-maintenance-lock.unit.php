@@ -17,8 +17,9 @@ declare(strict_types=1);
  *      started from the admin, a login or the other cron.
  *
  * Runs the REAL scripts as subprocesses while this test holds the lock. They
- * are pointed at an EMPTY sandbox database (DB_NAME in their environment wins
- * over .env), so even a script that ignores the lock cannot touch real data.
+ * are pointed at an EMPTY sandbox database (DB_* in their environment win over
+ * .env; the test refuses to start if config.local.php would redirect them), so
+ * even a script that ignores the lock cannot touch real data.
  *
  * Needs MySQL (sandbox database <DB_NAME>_d5cron, dropped at the end).
  * Run: php tests/flows-d5-cron-maintenance-lock.unit.php
@@ -35,16 +36,54 @@ $check = static function (bool $cond, string $label) use (&$failed, &$passed): v
     else       { $failed++; echo "  FAIL $label\n"; }
 };
 
-$env = Dotenv\Dotenv::parse((string) file_get_contents($ROOT . '/.env'));
-$socket = (string) ($env['DB_SOCKET'] ?? '');
+$dotenv = Dotenv\Dotenv::parse((string) file_get_contents($ROOT . '/.env'));
+// E2E_DB_* first, then .env: the resolution the other suites use.
+$env = [];
+foreach (['HOST', 'USER', 'PASS', 'NAME', 'PORT', 'SOCKET'] as $part) {
+    $override = getenv('E2E_DB_' . $part);
+    $env['DB_' . $part] = $override !== false && $override !== '' ? $override : (string) ($dotenv['DB_' . $part] ?? '');
+}
+$socket = $env['DB_SOCKET'];
 $connect = static function (?string $database) use ($env, $socket): mysqli {
-    $db = new mysqli($env['DB_HOST'] ?? 'localhost', $env['DB_USER'] ?? '', $env['DB_PASS'] ?? '', $database,
-        (int) ($env['DB_PORT'] ?? 3306), $socket !== '' ? $socket : null);
+    $db = new mysqli($env['DB_HOST'] !== '' ? $env['DB_HOST'] : 'localhost', $env['DB_USER'], $env['DB_PASS'], $database,
+        (int) ($env['DB_PORT'] !== '' ? $env['DB_PORT'] : 3306), $socket !== '' ? $socket : null);
     $db->set_charset('utf8mb4');
     return $db;
 };
 
-$sandbox = (string) (getenv('E2E_DB_NAME') ?: ($env['DB_NAME'] ?? 'pinakes_test')) . '_d5cron';
+$sandbox = ($env['DB_NAME'] !== '' ? $env['DB_NAME'] : 'pinakes_test') . '_d5cron';
+// The sandbox is dropped and recreated, and the cron scripts run their sweep
+// on it: never a database that is configured as the real one.
+$realNames = array_map('strtolower', array_filter([$env['DB_NAME'], (string) ($dotenv['DB_NAME'] ?? '')]));
+if (preg_match('/^[A-Za-z0-9_]{1,64}$/', $sandbox) !== 1 || in_array(strtolower($sandbox), $realNames, true)) {
+    fwrite(STDERR, "refusing sandbox database name '{$sandbox}': invalid, or the configured database\n");
+    exit(1);
+}
+
+// The subprocesses get every DB_* of the connection above in their
+// environment (it wins over .env). config.local.php is applied after those
+// by config/settings.php, so a local $db_config could still send the full
+// sweep (loans, real e-mails) to another database: resolve the settings
+// exactly as the cron scripts do and refuse to run unless they land on the
+// sandbox, before anything is created or launched.
+// Exported with putenv() (inherited by every child), not on the command line
+// where the password would show in the process list.
+foreach ($env as $key => $value) {
+    putenv($key . '=' . ($key === 'DB_NAME' ? $sandbox : $value));
+}
+$probe = escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg(
+    'require ' . var_export($ROOT . '/vendor/autoload.php', true) . ';'
+    . 'Dotenv\Dotenv::createImmutable(' . var_export($ROOT, true) . ')->safeLoad();'
+    . '$s = require ' . var_export($ROOT . '/config/settings.php', true) . ';'
+    . 'echo json_encode($s["db"]);'
+) . ' 2>&1';
+$resolved = json_decode((string) shell_exec($probe), true);
+if (!is_array($resolved) || ($resolved['database'] ?? null) !== $sandbox) {
+    fwrite(STDERR, "refusing to run: the cron scripts would not connect to the sandbox '{$sandbox}' (config.local.php or the environment overrides DB_NAME: "
+        . var_export(is_array($resolved) ? ($resolved['database'] ?? null) : $resolved, true) . ")\n");
+    exit(1);
+}
+
 $admin = $connect(null);
 $admin->query("DROP DATABASE IF EXISTS `{$sandbox}`");
 $admin->query("CREATE DATABASE `{$sandbox}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
@@ -55,8 +94,8 @@ $cacheDir = $ROOT . '/storage/cache';
 $cacheDirExisted = is_dir($cacheDir);
 
 /** @return array{code: int, out: string} */
-$runCron = static function (string $script) use ($ROOT, $sandbox): array {
-    $cmd = 'DB_NAME=' . escapeshellarg($sandbox) . ' ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($ROOT . '/cron/' . $script) . ' 2>&1';
+$runCron = static function (string $script, string $args = '') use ($ROOT): array {
+    $cmd = escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($ROOT . '/cron/' . $script) . ($args !== '' ? ' ' . $args : '') . ' 2>&1';
     $output = [];
     $code = 0;
     exec($cmd, $output, $code);
@@ -73,7 +112,7 @@ try {
     // Hold the lock the scripts must respect. The lock of the real database
     // is held too: belt and braces in case a script did not pick up DB_NAME.
     $got = (int) $holder->query("SELECT GET_LOCK(CONCAT('pinakes_maintenance_', DATABASE()), 0)")->fetch_row()[0];
-    $realName = $holder->real_escape_string('pinakes_maintenance_' . (string) ($env['DB_NAME'] ?? ''));
+    $realName = $holder->real_escape_string('pinakes_maintenance_' . (string) ($dotenv['DB_NAME'] ?? ''));
     $gotReal = (int) $holder->query("SELECT GET_LOCK('{$realName}', 0)")->fetch_row()[0];
     if ($got !== 1) {
         throw new RuntimeException('could not take the sandbox maintenance lock');
@@ -92,6 +131,16 @@ try {
     $check(!str_contains($run['out'], 'Maintenance completed:') && !str_contains($run['out'], 'Total database actions'), 'it does not report a completed run with zero counters');
     $check(stripos($run['out'], 'skipped') !== false, 'it says the run was skipped');
     $check($run['code'] === 0, 'exit code 0: a skipped run is not a failure (got ' . $run['code'] . ')');
+    $showOnFailure($run, $failedBefore);
+
+    // Monitoring that runs the script with --json reads the result block: a
+    // skipped run must still print it, saying it was skipped and why.
+    $failedBefore = $failed;
+    $run = $runCron('full-maintenance.php', '--json');
+    $jsonPart = strstr($run['out'], '--- JSON OUTPUT ---');
+    $decoded = $jsonPart === false ? null : json_decode(trim(substr($jsonPart, strlen('--- JSON OUTPUT ---'))), true);
+    $check(is_array($decoded) && ($decoded['skipped'] ?? null) === true && ($decoded['reason'] ?? '') !== '', 'with --json a skipped run still prints the result, with skipped and reason');
+    $check($run['code'] === 0 && !str_contains($run['out'], 'Warning'), 'exit code 0 and no warning with --json');
     $showOnFailure($run, $failedBefore);
 
     // -----------------------------------------------------------------------

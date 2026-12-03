@@ -25,15 +25,14 @@ mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 // config/settings.php (used by code that opens its own connection, such as
 // SessionRoleRevalidator) reads the DB_* variables public/index.php loads from
 // .env; on the command line nothing has loaded them.
-foreach (preg_split('/\r?\n/', (string) @file_get_contents($flowsRoot . '/.env')) ?: [] as $flowsLine) {
-    $flowsLine = trim($flowsLine);
-    if ($flowsLine === '' || $flowsLine[0] === '#' || !str_contains($flowsLine, '=')) {
-        continue;
-    }
-    [$flowsKey, $flowsValue] = explode('=', $flowsLine, 2);
-    $flowsKey = trim($flowsKey);
+// Decoded with the same dotenv parser public/index.php uses, so a quoted or
+// escaped value (DB_PASS="p\$ss") reaches MySQL exactly as the app sends it.
+$flowsDotenvFile = $flowsRoot . '/.env';
+$flowsDotenv = is_file($flowsDotenvFile) ? \Dotenv\Dotenv::parse((string) file_get_contents($flowsDotenvFile)) : [];
+foreach ($flowsDotenv as $flowsKey => $flowsValue) {
+    $flowsKey = (string) $flowsKey;
     if (str_starts_with($flowsKey, 'DB_') && getenv($flowsKey) === false) {
-        $flowsValue = trim(trim($flowsValue), "\"'");
+        $flowsValue = (string) $flowsValue;
         putenv("{$flowsKey}={$flowsValue}");
         $_ENV[$flowsKey] = $flowsValue;
     }
@@ -159,7 +158,17 @@ function flowsSandbox(string $tag, array $tables): array
         exit(1);
     }
     $base = preg_replace('/[^A-Za-z0-9_]/', '', $s['base']);
-    $name = substr($base . '_fd' . preg_replace('/[^a-z0-9]/', '', strtolower($tag)), 0, 64);
+    $suffix = '_fd' . preg_replace('/[^a-z0-9]/', '', strtolower($tag));
+    $name = $base . $suffix;
+    // The sandbox is emptied row by row below and dropped at the end: it must
+    // never resolve to a real database. A name that does not fit MySQL's 64
+    // characters is refused instead of truncated (truncating could cut the
+    // whole suffix off and land on the source database itself).
+    $real = array_map('strtolower', array_filter([$s['base'], $s['envName'], $base], static fn (string $n): bool => $n !== ''));
+    if ($suffix === '_fd' || strlen($name) > 64 || in_array(strtolower($name), $real, true)) {
+        fwrite(STDERR, "FAIL: refusing sandbox name '{$name}' (too long, tag-less or a real database)\n");
+        exit(1);
+    }
 
     $admin = hardeningSandboxConnect('');
     $admin->query("CREATE DATABASE IF NOT EXISTS `{$name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
@@ -178,7 +187,7 @@ function flowsSandbox(string $tag, array $tables): array
     $db->query('SET FOREIGN_KEY_CHECKS = 1');
     if (in_array('system_settings', $tables, true)) {
         // Outgoing mail goes to a closed local port: the attempt is made (and
-        // logged by EmailService as "Failed to send email to <address>"),
+        // logged by EmailService as "Failed to send email to <tag>", see EmailService::logTag()),
         // nothing leaves the machine.
         $db->query("INSERT INTO system_settings (category, setting_key, setting_value) VALUES
             ('email', 'type', 'smtp'), ('email', 'smtp_host', '127.0.0.1'), ('email', 'smtp_port', '1'),

@@ -25,6 +25,9 @@ declare(strict_types=1);
  *   4 reader's reservation UserActionsController::reserve()
  *   5 pickup               LoanApprovalController::confirmPickup(), suspended meanwhile
  *   6 due date extension   PrestitiController::update(), suspended meanwhile
+ *   7 desk reactivation    ReservationsAdminController::update(), the reservation limit
+ *   8 pickup               confirmPickup(), a charge over the debt threshold meanwhile
+ *   9 pickup               confirmPickup(), the debt paid meanwhile
  *
  * Fresh isolated schema (SettingsReview25 harness: real controllers, two
  * real MySQL sessions, production triggers); creates and drops its own
@@ -36,6 +39,7 @@ declare(strict_types=1);
 
 use App\Controllers\LoanApprovalController;
 use App\Controllers\PrestitiController;
+use App\Controllers\ReservationsAdminController;
 use App\Controllers\UserActionsController;
 use App\Support\ConfigStore;
 use App\Support\LibraryCalendar;
@@ -278,6 +282,73 @@ $cases['6 extension: a reader suspended while the desk saved does not get more d
     ]), new Response(), $t->db, $loan);
     SettingsReview25::check($suspended, 'The suspension must commit during the save');
     SettingsReview25::eq($t->due($loan), $t->day(5), 'The due date is not extended for a suspended reader: ' . json_encode(frplQuery($response)));
+};
+
+$cases['7 desk reactivation: the reservation limit counts the one the reader queued meanwhile'] = static function (SettingsReview25 $t): void {
+    $type = $t->type(14);
+    $t->db->query("UPDATE tipologie_lettore SET max_prenotazioni=1 WHERE id={$type}");
+    $reader = $t->patron('standard', $type);
+    $mine = $t->book();
+    $t->loan($mine, $t->day(5), ['reader' => $t->secondReader, 'start' => $t->day(-2)]);
+    $theirs = $t->book();
+    $t->loan($theirs, $t->day(5), ['reader' => $t->secondReader, 'start' => $t->day(-2)]);
+    // The reader's cancelled reservation on $mine, which the desk reactivates.
+    $t->db->query("INSERT INTO prenotazioni (libro_id,utente_id,data_prenotazione,data_inizio_richiesta,data_fine_richiesta,data_scadenza_prenotazione,stato,queue_position)
+        VALUES ({$mine['id']},{$reader},'{$t->today} 00:00:00','{$t->day(10)}','{$t->day(20)}','{$t->day(20)} 23:59:59','annullata',NULL)");
+    $reservation = (int) $t->db->insert_id;
+    // The reader's own reserve() on $theirs holds the reader's row until it
+    // commits: here it releases it just before the desk asks for it.
+    $committed = false;
+    $hookError = '';
+    $t->db->beforeUserLock = static function () use ($t, $theirs, $reader, &$committed, &$hookError): void {
+        try {
+            $t->other->query("INSERT INTO prenotazioni (libro_id,utente_id,data_inizio_richiesta,data_fine_richiesta,data_scadenza_prenotazione,stato,queue_position)
+                VALUES ({$theirs['id']},{$reader},'{$t->day(10)}','{$t->day(20)}','{$t->day(20)} 23:59:59','attiva',1)");
+            $committed = true;
+        } catch (Throwable $e) {
+            $hookError = $e->getMessage();
+        }
+    };
+    $t->asAdmin();
+    $response = (new ReservationsAdminController())->update($t->request('/admin/reservations/update/' . $reservation, [
+        'stato' => 'attiva', 'data_prenotazione' => $t->today,
+        'data_inizio_richiesta' => $t->day(10), 'data_fine_richiesta' => $t->day(20),
+    ]), new Response(), $t->db, $reservation);
+    SettingsReview25::check($committed, 'The competing reservation must commit before the patron lock' . ($hookError !== '' ? " (it could not: {$hookError})" : ''));
+    SettingsReview25::eq((int) $t->scalar("SELECT COUNT(*) FROM prenotazioni WHERE utente_id={$reader} AND stato='attiva'"), 1, 'A limit of one reservation leaves the reader with one');
+    SettingsReview25::eq($t->scalar("SELECT stato FROM prenotazioni WHERE id={$reservation}"), 'annullata', 'The reservation is not reactivated');
+    SettingsReview25::eq(frplQuery($response)['error'] ?? null, 'reservation_limit_reached', 'The desk is told why');
+};
+
+/** A pickup with a debt threshold of 1.00, the ledger moved by the other session while the desk waited. */
+$frplPickupWithLedgerMove = static function (SettingsReview25 $t, string $before, string $meanwhile): Psr\Http\Message\ResponseInterface {
+    $t->saveLoans(['debt_block_threshold' => '1.00', 'feature_automatic_fines' => '0']);
+    if ($before !== '') {
+        $t->db->query("INSERT INTO movimenti_lettore (utente_id,tipo,importo,descrizione) VALUES ({$t->reader},{$before})");
+    }
+    $book = $t->book();
+    $loan = $t->loan($book, $t->day(14), ['start' => $t->today, 'status' => 'da_ritirare']);
+    $moved = false;
+    $t->db->beforeUserLock = static function () use ($t, $meanwhile, &$moved): void {
+        $t->other->query("INSERT INTO movimenti_lettore (utente_id,tipo,importo,descrizione) VALUES ({$t->reader},{$meanwhile})");
+        $moved = true;
+    };
+    $t->asAdmin();
+    $response = (new LoanApprovalController())->confirmPickup($t->request('/admin/loans/confirm-pickup', ['loan_id' => $loan]), new Response(), $t->db);
+    SettingsReview25::check($moved, 'The ledger movement must commit before the patron lock');
+    return $response->withHeader('X-Loan-State', (string) $t->scalar("SELECT stato FROM prestiti WHERE id={$loan}"));
+};
+
+$cases['8 pickup: a charge over the debt threshold recorded while the desk waited blocks the hand-off'] = static function (SettingsReview25 $t) use ($frplPickupWithLedgerMove): void {
+    $response = $frplPickupWithLedgerMove($t, '', "'addebito_manuale',5.00,'Review charge'");
+    SettingsReview25::eq($response->getHeaderLine('X-Loan-State'), 'da_ritirare', 'The copy is not handed to a reader over the debt threshold');
+    SettingsReview25::check(str_contains((string) $response->getBody(), json_encode(\App\Support\LoanEligibility::errorMessage('debt_block'), JSON_UNESCAPED_UNICODE)) || $response->getStatusCode() === 403,
+        'The desk is told about the debt: ' . (string) $response->getBody());
+};
+
+$cases['9 pickup: a debt paid while the desk waited no longer blocks the hand-off'] = static function (SettingsReview25 $t) use ($frplPickupWithLedgerMove): void {
+    $response = $frplPickupWithLedgerMove($t, "'addebito_manuale',5.00,'Review charge'", "'pagamento',-5.00,'Review payment'");
+    SettingsReview25::eq($response->getHeaderLine('X-Loan-State'), 'in_corso', 'The copy is handed over once the debt is paid: ' . (string) $response->getBody());
 };
 
 if (realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? '')) !== __FILE__) {

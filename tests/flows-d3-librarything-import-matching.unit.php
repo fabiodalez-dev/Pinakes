@@ -192,6 +192,24 @@ foreach ($rows as $line) {
 $result = $import($edited);
 $t->check(($book($otherId)['isbn13'] ?? null) === $isbn13(7) && $result['updated'] === 1 && $countMine() === $before, 'an identifier added in the file lands on the same book (matched by id + title)', json_encode($result));
 
+// ── 4b. Book Id of a book without identifiers, title changed in the file ─────
+// The operator exports, fixes a typo in the title of a book that has no
+// ISBN/EAN, re-imports. The Book Id is the only key, the title no longer
+// confirms it: updating could overwrite an unrelated book, inserting would
+// silently duplicate this one. The row is refused and reported instead.
+$t->section('4b. same Book Id, different title, no identifiers');
+[$bareId, $bareTitle] = $mkBook('NoIdentifiers');
+$before = $countMine();
+$result = $import([$row(['Book Id' => $bareId, 'Title' => "{$prefix} Typo fixed in the sheet", 'Primary Author' => $author])]);
+$t->check($countMine() === $before, 'no second copy of the book is created', $countMine() . ' after, ' . $before . ' before');
+$t->check($result['imported'] === 0 && $result['updated'] === 0, 'nothing is counted as created or updated', json_encode($result));
+$refusal = (string) ($result['errors'][0]['message'] ?? '');
+$t->check(count($result['errors']) === 1 && str_contains($refusal, (string) $bareId), 'the row is listed among the errors, naming the Book Id', json_encode($result['errors']));
+$t->check(($book($bareId)['titolo'] ?? '') === $bareTitle, 'the catalogue book keeps its title');
+// Same id, same title (case and spacing aside): still the round trip, updated.
+$result = $import([$row(['Book Id' => $bareId, 'Title' => '  ' . mb_strtoupper($bareTitle) . ' ', 'Primary Author' => $author, 'Publication' => 'Edited publisher info'])]);
+$t->check($result['updated'] === 1 && $result['imported'] === 0 && $result['errors'] === [] && $countMine() === $before, 'same Book Id and same title still updates the book', json_encode($result));
+
 // ── 5. plugin administration is for administrators ───────────────────────────
 $t->section('5. /admin/plugins/librarything as staff');
 $installedBefore = LibraryThingInstaller::isInstalled($db);

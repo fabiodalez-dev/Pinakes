@@ -96,7 +96,8 @@ session-based admin endpoints.
 ### Enabling the API
 
 1. The setting `api.enabled` must equal `'1'` (Admin → Settings → API tab).
-   If disabled, **every** `/api/public/*` request returns `403`.
+   If disabled, **every** `/api/public/*` request returns `403` (or `429`
+   once the per-IP limit below is reached: the limit is checked first).
 2. Create an API key (Admin → Settings → Advanced → API Keys). The full key is
    shown **once**, right after creation: copy it then. Only a SHA-256 of the key
    and its first 8 characters are stored (`api_keys.key_hash` /
@@ -214,10 +215,53 @@ there is no replacement field, the notes stay on the admin book page.
 - `400 Bad Request`: no search parameter supplied
 - `401 Unauthorized`: missing or invalid API key
 - `403 Forbidden`: API disabled (`api.enabled != '1'`)
+- `429 Too Many Requests`: more than 60 requests in the current minute from the same client address (see below)
 - `500 Internal Server Error`: unhandled error (logged via `SecureLogger`)
 - `503 Service Unavailable`: the API key could not be checked (database error during the lookup; logged)
 
 **Error shape** (public API): `{ "error": "<message>", "status": <code> }`.
+The `429` is the one exception, see below.
+
+### Rate limit (since 0.9.7)
+
+`GET /api/public/books/search` accepts at most **60 requests per minute per
+client address** (`App\Middleware\RateLimitMiddleware(60, 60, 'public_api_search')`
+in `app/Routes/web.php`).
+
+- **Who is counted.** The client address is the direct peer (`REMOTE_ADDR`),
+  or the address forwarded by a proxy listed as trusted (`ClientIpResolver`);
+  a forwarding header from any other host is ignored. IPv4 addresses are
+  counted one by one; IPv6 clients share one counter per `/64` network. The
+  counter is per address, not per key: several integrations calling from the
+  same server share the 60 requests, and one integration spread over several
+  addresses gets 60 for each.
+- **The window.** It opens with the first request and lasts 60 seconds from
+  that moment; then the counter starts again from zero. Every request inside
+  the window is counted, the refused ones included, so retrying in a loop does
+  not get through sooner.
+- **Checked before the key.** The limit is the outermost check: a client over
+  the limit gets `429` whatever it sends, including with a valid key, a wrong
+  key or with the API disabled (where it would otherwise get `401`/`403`).
+  This is deliberate: someone trying keys is slowed down before any key lookup.
+- **The response.** Status `429`, headers `Content-Type: application/json` and
+  `Retry-After: 60` (always the full window length in seconds, not the time
+  left in it), and the generic body of the rate-limit middleware, which does
+  **not** follow the public API error shape (no `status` field). The two
+  strings go through the translation layer, so on a German, French or Danish
+  installation they arrive translated; match on the status code, never on the
+  text:
+
+```http
+HTTP/1.1 429 Too Many Requests
+Content-Type: application/json
+Retry-After: 60
+
+{"error":"Too many requests","message":"Rate limit exceeded. Please try again later."}
+```
+
+An integration that needs more (for example looking up a long list of ISBNs
+one by one) should pace its calls to one per second, or wait `Retry-After`
+seconds whenever it receives a `429` and then resume.
 
 ---
 
@@ -832,7 +876,9 @@ log are identical; the audit source is the web's (`manual`, `approval`,
 > **Implementation note**: Rate limiting is enforced by
 > `App\Middleware\RateLimitMiddleware`, applied per-route. The DataTables
 > endpoints `/api/prestiti` and `/api/utenti` are limited to **30
-> requests/minute**. The illustrative per-category limits and
+> requests/minute**; the Public API search to **60 requests/minute per client
+> address**, checked before the API key (exact behaviour and 429 response in
+> [Public API › Rate limit](#rate-limit-since-097)). The illustrative per-category limits and
 > `X-RateLimit-*` headers below are indicative guidance, not a global
 > guarantee for every endpoint.
 

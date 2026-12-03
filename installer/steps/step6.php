@@ -45,15 +45,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // ABORT rather than silently persist the password in cleartext.
             $smtpPasswordStored = $smtpPassword;
             if ($smtpPassword !== '') {
-                // The .env the wizard wrote is the source on a fresh install: its
-                // keys are in the installer's config, not in $_ENV (index.php
-                // exports them for a reinstall only). The process environment
-                // stays as a fallback for containers that inject the key.
+                // Same key, in the same order, as the application will use to
+                // decrypt it (SettingsEncryption, after public/index.php's
+                // immutable Dotenv): a value the process environment already
+                // has wins (a container that injects the key), the .env fills
+                // in what is missing. On a fresh install the .env the wizard
+                // wrote is the only source: its keys are in the installer's
+                // config, not in $_ENV (index.php exports them for a reinstall
+                // only).
                 $encKeyRaw = '';
                 foreach (['PLUGIN_ENCRYPTION_KEY', 'APP_KEY'] as $encKeyName) {
-                    $encKeyRaw = $installer->getEnvValue($encKeyName);
+                    $encKeyRaw = (string) ($_ENV[$encKeyName] ?? (getenv($encKeyName) ?: ''));
                     if ($encKeyRaw === '') {
-                        $encKeyRaw = (string) ($_ENV[$encKeyName] ?? (getenv($encKeyName) ?: ''));
+                        $encKeyRaw = $installer->getEnvValue($encKeyName);
                     }
                     if ($encKeyRaw !== '') {
                         break;
