@@ -17,6 +17,10 @@ declare(strict_types=1);
  *   C. What the login wall needs stays reachable.
  *   D. A language added by the administrator keeps its own login route open
  *      (the redirect target must never be refused: that is a redirect loop).
+ *   E. A subfolder install whose base path holds a percent-encoded character
+ *      (APP_CANONICAL_URL=https://example.org/biblioteca%20test): the request
+ *      path is decoded once, so the base path must be compared in the same
+ *      form, or the prefix is not stripped and even /login is refused.
  *
  * No database needed. Run: php tests/private-mode-prefix-bypass.unit.php
  */
@@ -62,6 +66,25 @@ $reaches = static function (string $path) use ($middleware, $factory, $handler):
     $response = $middleware->process($factory->createServerRequest('GET', $path), $handler);
     return $response->getStatusCode() === 204 && $handler->calls === $before + 1;
 };
+
+// Section E runs in a child process: HtmlHelper::getBasePath() caches the base
+// path for the whole process, so each base path needs its own.
+if (getenv('PK_PM_BASEPATH_CHILD') === '1') {
+    $base = (string) getenv('PK_PM_BASEPATH_REQUEST_PREFIX');
+    $check(\App\Support\HtmlHelper::getBasePath() !== '', 'the base path is set (' . \App\Support\HtmlHelper::getBasePath() . ')');
+    $check($reaches($base . '/login'), "{$base}/login reaches the application");
+    $check($reaches($base . '/assets/main.css'), "{$base}/assets/main.css reaches the application");
+    foreach (['/x/y/42', '/login/x/42', '/assets/x/%34%32', '/admin/dashboard'] as $tail) {
+        $check(!$reaches($base . $tail), "{$base}{$tail} does not reach the application");
+    }
+    // Decodes to the literal "/biblioteca%20test/x/y/42": a router whose base
+    // path is the literal encoded string routes it as /x/y/42.
+    $check(!$reaches('/biblioteca%2520test/x/y/42'), '/biblioteca%2520test/x/y/42 does not reach the application');
+    // A look-alike folder is not the base path.
+    $check(!$reaches('/biblioteca%20testx/x/y/42'), '/biblioteca%20testx/x/y/42 does not reach the application');
+    echo "\n{$passed} passed, {$failed} failed\n";
+    exit($failed === 0 ? 0 : 1);
+}
 
 $authRoutes = [];
 foreach (['login', 'logout', 'register', 'register_success', 'verify_email', 'forgot_password', 'reset_password'] as $key) {
@@ -189,6 +212,25 @@ if ($spanishLogin === '' || in_array($spanishLogin, $authRoutes, true)) {
 }
 $languages->setValue(null, $previous[0]);
 $loaded->setValue(null, $previous[1]);
+
+// ---------------------------------------------------------------------------
+echo "E. A base path with a percent-encoded character\n";
+// ---------------------------------------------------------------------------
+foreach ([
+    'https://example.org/biblioteca%20test',  // as the installer writes it
+    'https://example.org/biblioteca test',    // decoded, as SCRIPT_NAME gives it
+] as $canonical) {
+    $cmd = 'PK_PM_BASEPATH_CHILD=1 PK_PM_BASEPATH_REQUEST_PREFIX=' . escapeshellarg('/biblioteca%20test')
+        . ' APP_CANONICAL_URL=' . escapeshellarg($canonical)
+        . ' ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' 2>&1';
+    $out = [];
+    $code = 1;
+    exec($cmd, $out, $code);
+    foreach ($out as $line) {
+        echo '    ' . $line . "\n";
+    }
+    $check($code === 0, "base path from {$canonical}: every check passed");
+}
 
 echo "\n{$passed} passed, {$failed} failed\n";
 exit($failed === 0 ? 0 : 1);

@@ -42,3 +42,17 @@ ac4fcabc00953f3fd5f5c9d59fe5fb5da7f744cb:tests/schema-integrity.spec.js:generic-
 # the test pastes into Settings > Advanced (0.9.0 stack)
 8c61149bae9b82a4582337fc4220cd8b0968f3cb:tests/seo-site-verification.spec.js:generic-api-key:23
 8c61149bae9b82a4582337fc4220cd8b0968f3cb:tests/seo-site-verification.spec.js:generic-api-key:24
+#
+# Flows review 0.9.7 (PR #552 and its review/flows-0.9.7-part* split): made-up
+# test passwords (Passw0rd-limit, Passw0rd-mlimit, Passw0rd-probe) and a fake
+# Google Books key (AIzaTestKey123) the new unit tests seed into sandboxes
+1cbb349a39b2bf3b49878d69278c3b3d0d50de1b:tests/flows-d1-sessions-credentials.unit.php:generic-api-key:241
+257b698d307bec99eacf19ad28d93952ab336900:tests/flows-d1-login-account-limit.unit.php:generic-api-key:69
+257b698d307bec99eacf19ad28d93952ab336900:tests/flows-d1-sessions-credentials.unit.php:generic-api-key:241
+257b698d307bec99eacf19ad28d93952ab336900:tests/plugin-settings-save-failure-reported.unit.php:generic-api-key:188
+257b698d307bec99eacf19ad28d93952ab336900:tests/plugin-settings-save-failure-reported.unit.php:generic-api-key:214
+3137ef985a4ba8eaad1d1e3ba6be57bdaf99be8b:tests/mobile-api-login-account-limit.unit.php:generic-api-key:59
+64ef5e9529c339ac002134e233c8b52bee1672dc:tests/flows-d1-login-account-limit.unit.php:generic-api-key:69
+741abb73a1b6a36f48ef218f2a84f44cd710de60:tests/plugin-settings-save-failure-reported.unit.php:generic-api-key:186
+741abb73a1b6a36f48ef218f2a84f44cd710de60:tests/plugin-settings-save-failure-reported.unit.php:generic-api-key:212
+e4625d56879984c56fd2e2a7121d3751fab93c95:tests/mobile-api-login-account-limit.unit.php:generic-api-key:59

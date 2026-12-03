@@ -42,6 +42,9 @@ declare(strict_types=1);
  *   G. Symbolic links the operator put in a restored directory (a plugin
  *      linked into storage/plugins) are still there after the rollback,
  *      whether the directory was swapped by rename or restored in place.
+ *   H. A directory that cannot be renamed, on a disk with room for only one
+ *      copy of it: the staged copy is deleted BEFORE the in-place restore
+ *      starts, so the in-place copy has the room the staged copy took.
  *
  * No database needed. Run: php tests/flows-d5-updater-rollback-files.unit.php
  */
@@ -54,6 +57,17 @@ namespace App\Support {
             $fromHit = $fromHit || str_ends_with(str_replace('\\', '/', $from), (string) $needle);
         }
         $into = $GLOBALS['pkFailCopyInto'] ?? null;
+        // A disk with room for ONE copy of storage/plugins: writing into the
+        // directory fails while a staged copy of it still takes the space.
+        $diskOf = $GLOBALS['pkDiskFullWhileStagedIn'] ?? null;
+        if (is_string($diskOf) && str_starts_with(str_replace('\\', '/', $to), $diskOf . '/plugins/')) {
+            $staged = glob($diskOf . '/.plugins.rollback-*') ?: [];
+            $GLOBALS['pkInPlaceCopiesWithStaging'] = ($GLOBALS['pkInPlaceCopiesWithStaging'] ?? 0) + ($staged === [] ? 0 : 1);
+            if ($staged !== []) {
+                @trigger_error('copy(): write failed: No space left on device', E_USER_WARNING);
+                return false;
+            }
+        }
         if ($fromHit || (is_string($into) && str_contains(str_replace('\\', '/', $to), $into))) {
             // What a full disk does: a warning and false.
             @trigger_error('copy(): write failed: No space left on device', E_USER_WARNING);
@@ -504,10 +518,42 @@ namespace {
             $check(@file_get_contents($external . '/linked-plugin/plugin.json') === 'external plugin', "{$how}: what the link points to is untouched");
             $check(@file_get_contents($root . '/storage/plugins/z39-server/plugin.json') === 'old bundled plugin', "{$how}: the directory itself is back to the old version");
         }
+
+        // -------------------------------------------------------------------
+        echo "H. Unrenameable directory, room for one copy: staging goes first\n";
+        // -------------------------------------------------------------------
+        $root = $mkRoot('h');
+        $before = $tree($root);
+        $updater = $mkUpdater($root);
+        $backup = (string) $call($updater, 'backupAppFiles');
+        $applyUpdate($root);
+        // The update deleted a file the old version had: restoring it needs
+        // room, which the staged copy is still taking if it is removed late.
+        unlink($root . '/storage/plugins/z39-server/src/S.php');
+        $GLOBALS['pkFailRenameOf'] = ['/storage/plugins'];
+        $GLOBALS['pkDiskFullWhileStagedIn'] = $root . '/storage';
+        $GLOBALS['pkInPlaceCopiesWithStaging'] = 0;
+        $thrown = null;
+        try {
+            $call($updater, 'restoreAppFiles', [$backup]);
+        } catch (\Throwable $e) {
+            $thrown = $e;
+        } finally {
+            $GLOBALS['pkFailRenameOf'] = [];
+            $GLOBALS['pkDiskFullWhileStagedIn'] = null;
+        }
+        $after = $tree($root);
+        $check($GLOBALS['pkInPlaceCopiesWithStaging'] === 0, 'no file is written in place while the staged copy still exists (' . $GLOBALS['pkInPlaceCopiesWithStaging'] . ' did)');
+        $check($thrown === null, 'the rollback completes without error' . ($thrown === null ? '' : ' — ' . substr($thrown->getMessage(), 0, 160)));
+        $check(($after['storage/plugins/z39-server/src/S.php'] ?? null) === 'old bundled plugin class', 'the file the update deleted is back');
+        $check($after === $before, 'the whole tree is byte-identical to the one before the update');
+        $leftovers = array_filter(array_keys($after), static fn (string $p): bool => str_contains($p, '.rollback-') || str_contains($p, '.replaced-'));
+        $check($leftovers === [], 'no staging directory is left behind');
     } finally {
         $GLOBALS['pkFailCopyOf'] = null;
         $GLOBALS['pkFailCopyInto'] = null;
         $GLOBALS['pkFailRenameOf'] = [];
+        $GLOBALS['pkDiskFullWhileStagedIn'] = null;
         if (is_dir($tmpRoot)) {
             $rm($tmpRoot);
         }

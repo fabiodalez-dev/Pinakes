@@ -22,6 +22,9 @@ declare(strict_types=1);
  *   f. The client address is the one ClientIpResolver resolves: a forwarding
  *      header from an untrusted peer does not open a fresh counter, and an
  *      IPv6 client is counted on its /64.
+ *   g. Under mod_php (apache2handler) the redirect that queues the holder's
+ *      mail carries Content-Length + Connection: close, so the browser has
+ *      its answer before the mail is sent; the mail goes out in the flush.
  *
  * Real AuthController against a disposable database holding copies of the
  * tables involved; outgoing mail goes to a closed local port.
@@ -96,6 +99,7 @@ $attempt = static function (string $email, string $pwd, string $remoteAddr, arra
         'location' => $response->getHeaderLine('Location'),
         'status' => $response->getStatusCode(),
         'user' => (int) ($_SESSION['user']['id'] ?? 0),
+        'headers' => $response->getHeaders(),
     ];
 };
 $refusedAsWrong = static fn (array $r): bool => $r['user'] === 0 && str_contains($r['location'], 'error=invalid_credentials');
@@ -200,6 +204,28 @@ try {
     flowsCheck($refusedAsLimited($r), 'f.2 IPv6 addresses of one /64 share the pair counter', json_encode($r));
     $r = $attempt($email5, $password, '2001:db8:' . substr($run, 0, 4) . ':2::1');
     flowsCheck($r['user'] === $fourth, 'f.3 another /64 is another address');
+
+    // ─────────────────────────────────────────────────────────────────────
+    flowsSection('g. Under mod_php the alarm does not hold the answer back');
+    // ─────────────────────────────────────────────────────────────────────
+    \App\Support\AfterResponse::useSapiForTests('apache2handler');
+    try {
+        $late = flowsUser($db, "lim{$run}h", 'standard', ['password' => $hash]);
+        $email6 = (string) (flowsUserRow($db, $late)['email'] ?? '');
+        for ($i = 1; $i <= 4; $i++) {
+            $r = $attempt($email6, 'wrong', $ip(70 + $i));
+        }
+        flowsCheck(!isset($r['headers']['Content-Length']) && !isset($r['headers']['Connection']) && \App\Support\AfterResponse::pending() === 0,
+            'g.1 a failure that queues nothing is answered as before', json_encode($r['headers']));
+        $r = $attempt($email6, 'wrong', $ip(75));
+        flowsCheck(\App\Support\AfterResponse::pending() === 1 && $mailsTo($email6) === 0, 'g.2 the fifth distinct address queues the mail, not sent yet', 'pending=' . \App\Support\AfterResponse::pending() . ' mails=' . $mailsTo($email6));
+        flowsCheck($refusedAsWrong($r) && ($r['headers']['Content-Length'] ?? null) === ['0'] && ($r['headers']['Connection'] ?? null) === ['close'],
+            'g.3 the redirect carries Content-Length: 0 and Connection: close', json_encode($r['headers']));
+        \App\Support\AfterResponse::flush();
+        flowsCheck($mailsTo($email6) === 1, 'g.4 the flush after the answer sends the mail', 'mails=' . $mailsTo($email6));
+    } finally {
+        \App\Support\AfterResponse::useSapiForTests(null);
+    }
 } catch (Throwable $e) {
     flowsCheck(false, 'uncaught ' . get_class($e) . ': ' . $e->getMessage() . ' @ ' . basename($e->getFile()) . ':' . $e->getLine());
 } finally {

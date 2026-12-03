@@ -53,6 +53,7 @@ $t->onCleanup(static function () use ($db, $like, &$files): void {
         $db->query("DELETE FROM libri WHERE id IN ({$in})");
     }
     $db->query("DELETE FROM autori WHERE nome LIKE '{$like}'");
+    $db->query("DELETE FROM editori WHERE nome LIKE '{$like}'");
     $db->query("DELETE FROM import_logs WHERE file_name LIKE '{$like}'");
     foreach ($files as $file) {
         if (is_file($file)) {
@@ -101,7 +102,7 @@ $row = static function (array $fields) use (&$headerLine): string {
     }
     return implode("\t", $cells);
 };
-/** @return array{imported:int, updated:int, errors:list<array<string,mixed>>} */
+/** @return array{imported:int, updated:int, errors:list<array<string,mixed>>, authors_created:int, publishers_created:int, history:?array<string,int>} */
 $import = static function (array $rows) use ($controller, $factory, $db, $staging, $prefix, &$headerLine, &$files, $t): array {
     $t->ensureDir($staging);
     $name = strtolower($prefix) . '_' . bin2hex(random_bytes(4)) . '.tsv';
@@ -134,7 +135,15 @@ $import = static function (array $rows) use ($controller, $factory, $db, $stagin
         $start = $next;
     }
     $state = $_SESSION['librarything_import'] ?? [];
-    return ['imported' => (int) ($state['imported'] ?? -1), 'updated' => (int) ($state['updated'] ?? -1), 'errors' => array_values((array) ($state['errors'] ?? []))];
+    $history = $db->query("SELECT authors_created, publishers_created FROM import_logs WHERE file_name = '" . $db->real_escape_string($prefix . ' ' . $name) . "' ORDER BY id DESC LIMIT 1")->fetch_assoc();
+    return [
+        'imported' => (int) ($state['imported'] ?? -1),
+        'updated' => (int) ($state['updated'] ?? -1),
+        'errors' => array_values((array) ($state['errors'] ?? [])),
+        'authors_created' => (int) ($state['authors_created'] ?? -1),
+        'publishers_created' => (int) ($state['publishers_created'] ?? -1),
+        'history' => is_array($history) ? array_map('intval', $history) : null,
+    ];
 };
 
 $exportMine(); // learn the header layout
@@ -209,6 +218,26 @@ $t->check(($book($bareId)['titolo'] ?? '') === $bareTitle, 'the catalogue book k
 // Same id, same title (case and spacing aside): still the round trip, updated.
 $result = $import([$row(['Book Id' => $bareId, 'Title' => '  ' . mb_strtoupper($bareTitle) . ' ', 'Primary Author' => $author, 'Publication' => 'Edited publisher info'])]);
 $t->check($result['updated'] === 1 && $result['imported'] === 0 && $result['errors'] === [] && $countMine() === $before, 'same Book Id and same title still updates the book', json_encode($result));
+
+// ── 4c. a refused row creates nothing and counts nothing ─────────────────────
+// The row names a publisher (and an author) the catalogue does not have yet,
+// then upsertBook() refuses it (same Book Id, another title). The publisher
+// INSERT is rolled back with the row: the report and the import history must
+// not announce a publisher (or an author) that does not exist.
+$t->section('4c. a refused row with a new publisher');
+$newPublisher = "{$prefix} Brand new publisher";
+$newAuthor = "{$prefix} Brand new author";
+$result = $import([$row(['Book Id' => $bareId, 'Title' => "{$prefix} Another title again", 'Primary Author' => $newAuthor, 'Publication' => $newPublisher])]);
+$publisherRows = (int) $t->scalar("SELECT COUNT(*) FROM editori WHERE nome = '" . $db->real_escape_string($newPublisher) . "'");
+$t->check(count($result['errors']) === 1 && $result['imported'] === 0 && $result['updated'] === 0, 'the row is refused', json_encode($result));
+$t->check($publisherRows === 0, 'the publisher is not in the catalogue', $publisherRows . ' rows');
+$t->check($result['publishers_created'] === 0 && $result['authors_created'] === 0, 'the report announces no new publisher and no new author', json_encode($result));
+$t->check(($result['history']['publishers_created'] ?? -1) === 0 && ($result['history']['authors_created'] ?? -1) === 0, 'neither does the import history', json_encode($result['history']));
+// The same publisher on an accepted row: created once, counted once.
+$result = $import([$row(['Book Id' => '', 'Title' => "{$prefix} Accepted with new publisher", 'Primary Author' => $newAuthor, 'Publication' => $newPublisher])]);
+$publisherRows = (int) $t->scalar("SELECT COUNT(*) FROM editori WHERE nome = '" . $db->real_escape_string($newPublisher) . "'");
+$t->check($result['imported'] === 1 && $publisherRows === 1 && $result['publishers_created'] === 1 && $result['authors_created'] === 1, 'an accepted row still counts the publisher and the author it created', json_encode($result) . " / {$publisherRows} rows");
+$t->check(($result['history']['publishers_created'] ?? -1) === 1, 'and the history records it', json_encode($result['history']));
 
 // ── 5. plugin administration is for administrators ───────────────────────────
 $t->section('5. /admin/plugins/librarything as staff');

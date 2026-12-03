@@ -60,5 +60,19 @@ $index = (string) file_get_contents(__DIR__ . '/../public/index.php');
 $check(str_contains($index, 'MaintenanceGate::allows('), 'index.php calls MaintenanceGate::allows()');
 $check(!str_contains($index, 'strpos($requestUri, $path) === 0'), 'the inline prefix match is gone');
 
+echo "D. The base path of a subfolder install is removed in either spelling\n";
+// HtmlHelper::getBasePath() gives the folder encoded (from APP_CANONICAL_URL)
+// or decoded (from SCRIPT_NAME); REQUEST_URI is always the raw, encoded form.
+foreach (['/biblioteca%20test', '/biblioteca test'] as $base) {
+    $check(MaintenanceGate::stripBasePath('/biblioteca%20test/login', $base) === '/login', "'{$base}': /biblioteca%20test/login becomes /login");
+    $check(MaintenanceGate::allows(MaintenanceGate::stripBasePath('/biblioteca%20test/login', $base), $auth), "'{$base}': the login passes during maintenance");
+    $check(MaintenanceGate::stripBasePath('/biblioteca%20test', $base) === '/', "'{$base}': the bare base path is /");
+    $check(MaintenanceGate::stripBasePath('/biblioteca%20test/x/%34%32', $base) === '/x/%34%32', "'{$base}': the rest keeps its encoding (decoded once, by allows())");
+    $check(!MaintenanceGate::allows(MaintenanceGate::stripBasePath('/biblioteca%20test/x/%34%32', $base), $auth), "'{$base}': the catalogue shape is still held");
+    $check(MaintenanceGate::stripBasePath('/biblioteca%20testx/login', $base) === '/biblioteca%20testx/login', "'{$base}': a longer folder name is not cut");
+}
+$check(MaintenanceGate::stripBasePath('/biblioteca/login', '/biblioteca') === '/login', 'a plain base path is removed');
+$check(MaintenanceGate::stripBasePath('/login', '') === '/login', 'no base path: unchanged');
+
 echo "\n{$passed} passed, {$failed} failed\n";
 exit($failed === 0 ? 0 : 1);
