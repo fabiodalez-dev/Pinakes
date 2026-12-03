@@ -167,7 +167,7 @@ try {
         for ($i = 1; $i <= 4; $i++) {
             $r = $app($emailF, 'wrong', $ip(70 + $i));
         }
-        flowsCheck(!isset($r[2]['Connection']) && \App\Support\AfterResponse::pending() === 0, 'f.1 a failure that queues nothing is answered as before', json_encode($r[2]));
+        flowsCheck(($r[2]['Connection'] ?? null) === ['close'] && \App\Support\AfterResponse::pending() === 0, 'f.1 a failure that queues nothing carries the same delimiting headers (no hint that a notice was queued)', json_encode($r[2]));
         $r = $app($emailF, 'wrong', $ip(75));
         flowsCheck(\App\Support\AfterResponse::pending() === 1 && $mailsTo($emailF) === 0, 'f.2 the fifth distinct address queues the mail, not sent yet', 'pending=' . \App\Support\AfterResponse::pending());
         flowsCheck($wrong($r) && ($r[2]['Content-Length'] ?? null) === [(string) $r[3]] && ($r[2]['Connection'] ?? null) === ['close'],
