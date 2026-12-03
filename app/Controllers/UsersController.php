@@ -686,6 +686,17 @@ class UsersController
                 if ($patronTypeId !== $originalPatronType) {
                     \App\Support\PatronTypeAssignment::save($db, $id, $patronTypeId);
                 }
+                if ($stato !== 'attivo') {
+                    // A pending email-verification link must not re-activate
+                    // an account saved in a non-active state (companion to
+                    // the token-bound write in RegistrationController::
+                    // verifyEmail). In this transaction: it is part of the
+                    // edit, and the edit is undone if it cannot be done.
+                    $clearVerify = $db->prepare('UPDATE utenti SET token_verifica_email = NULL, data_token_verifica = NULL WHERE id = ?');
+                    $clearVerify->bind_param('i', $id);
+                    $clearVerify->execute();
+                    $clearVerify->close();
+                }
                 if ($deactivatedNow) {
                     // The pending reset link goes with the rest: the values
                     // bound above were decided on the stale read.
@@ -730,22 +741,6 @@ class UsersController
             $_SESSION['locale'] = $locale;
             $_SESSION['user']['locale'] = $locale;
             \App\Support\I18n::setLocale($locale);
-        }
-
-        // Hardening: when an admin sets a non-active state, invalidate any
-        // pending email-verification token so a stale verification link cannot
-        // silently re-activate a suspended/expired account (companion to the
-        // email_verificata gate in RegistrationController::verifyEmail). Best
-        // effort — a failure here must never break the successful edit.
-        if ($stato !== 'attivo') {
-            try {
-                $clr = $db->prepare("UPDATE utenti SET token_verifica_email = NULL, data_token_verifica = NULL WHERE id = ?");
-                $clr->bind_param('i', $id);
-                $clr->execute();
-                $clr->close();
-            } catch (\Throwable $e) {
-                \App\Support\SecureLogger::error('[Users] verify-token clear failed for user ' . $id . ' (errno ' . (int) $e->getCode() . ')');
-            }
         }
 
         // Audit logging for critical actions

@@ -1488,26 +1488,35 @@ class LibraryThingImportController
     }
 
     /**
-     * Whether the row and the catalogue book both carry an identifier of the
-     * same kind (ISBN-13, ISBN-10, EAN) with different values: another
-     * edition, which the Book Id + title fallback must not take for this one
-     * (the update would replace its ISBN and metadata). Compared without
-     * hyphens and spaces.
+     * Whether the row and the catalogue book both carry identifiers and none
+     * of them is shared: another edition, which the Book Id + title fallback
+     * must not take for this one (the update would replace its ISBN and
+     * metadata). ISBN-10, ISBN-13 and EAN are compared in one form, the
+     * 13-digit one (an ISBN-10 is converted), so "9780441172719" on the book
+     * and "0441172717" on the row are the same book.
      *
      * @param array<string, mixed> $book
      * @param array<string, mixed> $data
      */
     private static function conflictingIdentifiers(array $book, array $data): bool
     {
-        $norm = static fn (mixed $v): string => strtoupper((string) preg_replace('/[^0-9Xx]/', '', (string) $v));
-        foreach (['isbn13', 'isbn10', 'ean'] as $column) {
-            $mine = $norm($book[$column] ?? '');
-            $theirs = $norm($data[$column] ?? '');
-            if ($mine !== '' && $theirs !== '' && $mine !== $theirs) {
-                return true;
+        $identities = static function (array $r): array {
+            $out = [];
+            foreach (['isbn13', 'isbn10', 'ean'] as $column) {
+                $v = strtoupper((string) preg_replace('/[^0-9Xx]/', '', (string) ($r[$column] ?? '')));
+                if ($v === '') {
+                    continue;
+                }
+                if (strlen($v) === 10) {
+                    $v = \App\Support\IsbnFormatter::isbn10ToIsbn13($v) ?? $v;
+                }
+                $out[$v] = true;
             }
-        }
-        return false;
+            return $out;
+        };
+        $mine = $identities($book);
+        $theirs = $identities($data);
+        return $mine !== [] && $theirs !== [] && array_intersect_key($mine, $theirs) === [];
     }
 
     /** Titles compared the way a reader would: entities, case and spacing aside. */

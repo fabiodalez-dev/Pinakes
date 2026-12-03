@@ -248,6 +248,37 @@ $t->check($result['updated'] === 0 && $result['imported'] === 1 && $countMine() 
 $result = $import([$row(['Book Id' => $editionId, 'Title' => $editionTitle, 'Primary Author' => $author, 'ISBNs' => '[' . $isbn13(5) . ']'])]);
 $t->check($result['updated'] === 1 && $result['imported'] === 0, 'the same ISBN still updates it', json_encode($result));
 
+// ── 4e. the same comparison across ISBN-10 and ISBN-13 ───────────────────────
+// The local book has only an ISBN-13, the row only an ISBN-10. They are
+// compared in one form: an ISBN-10 of another edition does not let the
+// fallback take the local book; the ISBN-10 of the same book does.
+$t->section('4e. ISBN-10 on the row, ISBN-13 on the book');
+/** A valid 978 ISBN-13 and its ISBN-10, from nine digits of this run. */
+$pair = static function (string $nine): array {
+    $sum10 = 0;
+    for ($i = 0; $i < 9; $i++) {
+        $sum10 += (int) $nine[$i] * (10 - $i);
+    }
+    $c10 = (11 - $sum10 % 11) % 11;
+    $isbn10 = $nine . ($c10 === 10 ? 'X' : (string) $c10);
+    $base = '978' . $nine;
+    $sum13 = 0;
+    for ($i = 0; $i < 12; $i++) {
+        $sum13 += (int) $base[$i] * ($i % 2 === 0 ? 1 : 3);
+    }
+    return [$base . (string) ((10 - $sum13 % 10) % 10), $isbn10];
+};
+[$local13] = $pair('9' . substr($digits, 0, 8));
+[, $other10] = $pair('8' . substr($digits, 0, 8));
+[, $same10] = $pair('9' . substr($digits, 0, 8));
+[$crossId, $crossTitle] = $mkBook('CrossFormat', ['isbn13' => $local13]);
+$before = $countMine();
+$result = $import([$row(['Book Id' => $crossId, 'Title' => $crossTitle, 'Primary Author' => $author, 'ISBNs' => '[' . $other10 . ']'])]);
+$t->check(($book($crossId)['isbn13'] ?? '') === $local13, 'an ISBN-10 of another edition leaves the local book alone', (string) ($book($crossId)['isbn13'] ?? 'NULL'));
+$t->check($result['updated'] === 0 && $result['imported'] === 1 && $countMine() === $before + 1, '… and is imported as a new book', json_encode($result));
+$result = $import([$row(['Book Id' => $crossId, 'Title' => $crossTitle, 'Primary Author' => $author, 'ISBNs' => '[' . $same10 . ']'])]);
+$t->check($result['updated'] === 1 && $result['imported'] === 0, 'the ISBN-10 of the same book still updates it', json_encode($result));
+
 // ── 4c. a refused row creates nothing and counts nothing ─────────────────────
 // The row names a publisher (and an author) the catalogue does not have yet,
 // then upsertBook() refuses it (same Book Id, another title). The publisher

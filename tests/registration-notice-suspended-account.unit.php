@@ -21,6 +21,9 @@ declare(strict_types=1);
  *      had and that was still valid keeps working;
  *   F. when the mail goes out (a local fake SMTP server accepts it), the new
  *      link replaces the old one.
+ *   G. the administrator suspends the account (clearing its token) after
+ *      verifyEmail() has read the token and before it writes: the link must
+ *      not activate the account — the write is bound to the token it read.
  *
  * In every case the visitor sees nothing different: send() is deferred after
  * the response and the registration answer is the same
@@ -162,6 +165,45 @@ try {
             proc_close($server);
         }
     }
+
+    flowsSection('G. Suspended between the token read and the activation');
+    $raced = flowsUser($db, 'g1-race', 'standard', ['stato' => 'sospeso', 'email_verificata' => '0']);
+    $raceToken = 'tok-race-' . bin2hex(random_bytes(4));
+    $db->query("UPDATE utenti SET token_verifica_email = '{$raceToken}', data_token_verifica = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 DAY) WHERE id = {$raced}");
+    $s = hardeningDbSettings();
+    $useSocket = $s['socket'] !== '' && file_exists($s['socket']);
+    $racing = new class (
+        $useSocket ? 'localhost' : ($s['host'] !== '' ? $s['host'] : '127.0.0.1'),
+        $s['user'],
+        $s['pass'],
+        $sandbox['name'],
+        $useSocket ? 0 : $s['port'],
+        $useSocket ? $s['socket'] : null
+    ) extends mysqli {
+        public ?Closure $beforeActivation = null;
+        public function prepare(string $query): mysqli_stmt|false
+        {
+            if ($this->beforeActivation !== null && preg_match('/^\s*UPDATE\s+utenti\s+SET\s+(stato|email_verificata)\b/i', $query) === 1) {
+                $hook = $this->beforeActivation;
+                $this->beforeActivation = null;
+                $hook();
+            }
+            return parent::prepare($query);
+        }
+    };
+    $racing->set_charset('utf8mb4');
+    // What the administrator's suspension does to a pending registration:
+    // the account stays 'sospeso' and its verification token is cleared.
+    $racing->beforeActivation = static function () use ($db, $raced): void {
+        $db->query("UPDATE utenti SET token_verifica_email = NULL, data_token_verifica = NULL WHERE id = {$raced}");
+    };
+    $r = \App\Support\ConfigStore::usingConnection($racing, static fn () => (new RegistrationController())->verifyEmail(
+        flowsRequest('GET', '/verifica-email', [], [], ['token' => $raceToken]), new SlimResponse(), $racing));
+    $row = flowsUserRow($db, $raced) ?? [];
+    flowsCheck(($row['stato'] ?? '') === 'sospeso', 'G.1 the account stays suspended', (string) ($row['stato'] ?? '') . ' ' . $r->getHeaderLine('Location'));
+    flowsCheck((int) ($row['email_verificata'] ?? 0) === 0, 'G.2 and unverified');
+    flowsCheck(!str_contains($r->getHeaderLine('Location'), 'verified=1'), 'G.3 the holder is not told the address was verified', $r->getHeaderLine('Location'));
+    $racing->close();
 } finally {
     ($sandbox['drop'])();
     @unlink((string) $errorLog);
