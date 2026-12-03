@@ -1491,7 +1491,7 @@ class LibraryThingImportController
      * Whether the row and the catalogue book both carry identifiers and none
      * of them is shared: another edition, which the Book Id + title fallback
      * must not take for this one (the update would replace its ISBN and
-     * metadata). ISBN-10, ISBN-13 and EAN are compared in one form, the
+     * metadata). ISBN-10, ISBN-13 and a numeric EAN are compared in one form, the
      * 13-digit one (an ISBN-10 is converted), so "9780441172719" on the book
      * and "0441172717" on the row are the same book.
      *
@@ -1503,14 +1503,22 @@ class LibraryThingImportController
         $identities = static function (array $r): array {
             $out = [];
             foreach (['isbn13', 'isbn10', 'ean'] as $column) {
-                $v = strtoupper((string) preg_replace('/[^0-9Xx]/', '', (string) ($r[$column] ?? '')));
-                if ($v === '') {
+                $raw = strtoupper(trim((string) ($r[$column] ?? '')));
+                if ($raw === '') {
                     continue;
                 }
-                if (strlen($v) === 10) {
-                    $v = \App\Support\IsbnFormatter::isbn10ToIsbn13($v) ?? $v;
+                // Only an ISBN-10 or an all-digit EAN/UPC (8, 12, 13 or 14
+                // digits, spaces and hyphens aside) is reduced to digits; any
+                // other code (an inventory barcode such as "INV-A1") stays
+                // as typed, so two different codes never become one key.
+                $compact = (string) preg_replace('/[\s\-]+/', '', $raw);
+                if (preg_match('/^\d{9}[\dX]$/', $compact) === 1) {
+                    $out['n:' . (\App\Support\IsbnFormatter::isbn10ToIsbn13($compact) ?? $compact)] = true;
+                } elseif (preg_match('/^(\d{8}|\d{12,14})$/', $compact) === 1) {
+                    $out['n:' . $compact] = true;
+                } else {
+                    $out['s:' . $raw] = true;
                 }
-                $out[$v] = true;
             }
             return $out;
         };
