@@ -601,7 +601,10 @@ document.getElementById('contact-form').addEventListener('submit', function(e) {
                 return;
             }
             const src = slot.getAttribute('data-map-src') || '';
-            if (src.indexOf('https://') !== 0) {
+            // Scheme compared case-insensitively, like MapEmbed::isSafeHttpsUrl()
+            // on the server (HTTPS://... is stored as typed); the URL itself
+            // is used as it is.
+            if (src.slice(0, 8).toLowerCase() !== 'https://') {
                 return;
             }
             const iframe = document.createElement('iframe');

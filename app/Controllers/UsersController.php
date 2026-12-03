@@ -571,7 +571,7 @@ class UsersController
 
             // bcrypt truncates at 72 BYTES, so this limit is deliberately byte-based.
             if (strlen($newPassword) > 72) {
-                $_SESSION['error_message'] = __('La password non può superare i 72 caratteri.');
+                $_SESSION['error_message'] = __('La password non può superare i 72 byte: le lettere accentate e i simboli ne occupano più di uno.');
                 return $response->withHeader('Location', url('/admin/users/edit/' . $id . '?error=password_too_long'))->withStatus(302);
             }
 
@@ -608,8 +608,10 @@ class UsersController
         // an administrator who cannot sign in today is not part of that set,
         // so changing it is never held back. (Saved as 'attivo', the account
         // is also marked verified, a few lines above.)
-        $leavesAdmins = ($original['tipo_utente'] ?? '') === 'admin' && AuthController::canSignIn($original)
-            && ($role !== 'admin' || $stato !== 'attivo');
+        // Decided inside the transaction on the row as it is under lock: the
+        // read above can be stale (a concurrent edit may have promoted this
+        // account and demoted the other administrator since).
+        $leavesAdminsSet = $role !== 'admin' || $stato !== 'attivo';
 
         $types = str_repeat('s', 15) . 'i' . str_repeat('s', 2) . 'iii';
 
@@ -662,9 +664,17 @@ class UsersController
             // email reset do (CredentialRevoker). Only the browser of an operator
             // editing their own account keeps its session.
             $selfEdit = $currentUserId === $id;
-            \App\Support\DbAtomic::run($db, static function () use ($stmt, $db, $id, $patronTypeId, $originalPatronType, $passwordChanged, $selfEdit, $deactivated, $leavesAdmins): void {
-                if ($leavesAdmins && !self::anotherActiveAdminExists($db, $id)) {
-                    throw new \DomainException(self::LAST_ADMIN);
+            \App\Support\DbAtomic::run($db, static function () use ($stmt, $db, $id, $patronTypeId, $originalPatronType, $passwordChanged, $selfEdit, $deactivated, $leavesAdminsSet): void {
+                if ($leavesAdminsSet) {
+                    $lock = $db->prepare('SELECT tipo_utente, stato, email_verificata FROM utenti WHERE id = ? FOR UPDATE');
+                    $lock->bind_param('i', $id);
+                    $lock->execute();
+                    $current = $lock->get_result()->fetch_assoc();
+                    $lock->close();
+                    if (is_array($current) && ($current['tipo_utente'] ?? '') === 'admin' && AuthController::canSignIn($current)
+                        && !self::anotherActiveAdminExists($db, $id)) {
+                        throw new \DomainException(self::LAST_ADMIN);
+                    }
                 }
                 $stmt->execute();
                 if ($patronTypeId !== $originalPatronType) {
@@ -1642,7 +1652,7 @@ class UsersController
             'phone_too_long' => __('Numero di telefono troppo lungo'),
             'invalid_date' => __('Data non valida.'),
             'password_too_short' => __('La password deve essere lunga almeno 8 caratteri.'),
-            'password_too_long' => __('La password non può superare i 72 caratteri.'),
+            'password_too_long' => __('La password non può superare i 72 byte: le lettere accentate e i simboli ne occupano più di uno.'),
             'password_needs_upper_lower_number' => __('La password deve contenere almeno una lettera maiuscola, una minuscola e un numero.'),
             default => __('Controlla i dati inseriti: un valore non è valido o è troppo lungo.'),
         };

@@ -238,6 +238,23 @@ class ReservationsAdminController
             $utenteId = (int) $libroResult['utente_id'];
             $oldStato = (string) $libroResult['stato'];
 
+            // The patron's row is locked HERE, right after the reservation and
+            // before this transaction's first plain read (the audit snapshot
+            // below), as approveLoan() does. Under REPEATABLE READ that first
+            // plain read creates the snapshot: taken before this lock, the
+            // reservation-limit count further down would not see a reservation
+            // the reader queued (and committed) while this edit waited for the
+            // lock, and both would pass the limit. Taken after the duplicate
+            // checks, their gap locks on the reader's reservations also made a
+            // concurrent reserve() of the same reader wait on this edit while
+            // this edit waited on it. Book -> reservation -> patron is the
+            // order of the other circulation paths.
+            $userLockStmt = $db->prepare('SELECT id FROM utenti WHERE id = ? FOR UPDATE');
+            $userLockStmt->bind_param('i', $utenteId);
+            $userLockStmt->execute();
+            $userLockStmt->get_result();
+            $userLockStmt->close();
+
             // Borrower scope on the write (Permissions::mayActOnBorrower): a
             // custom role edits reservations of reader accounts only. index()
             // and editForm() apply the same scope in SQL; answer as if absent.
@@ -319,14 +336,8 @@ class ReservationsAdminController
                 }
                 $dupLoanStmt->close();
 
-                // Keep the canonical book -> commitments -> user lock order used
-                // by the approval paths, then apply the shared patron gate.
-                $userLockStmt = $db->prepare('SELECT id FROM utenti WHERE id = ? FOR UPDATE');
-                $userLockStmt->bind_param('i', $utenteId);
-                $userLockStmt->execute();
-                $userLockStmt->close();
-                // Locking read: the audit snapshot above already created this
-                // transaction's read view.
+                // The shared patron gate, under the patron lock taken above.
+                // Locking read, as in the other gates that hold that lock.
                 $eligibilityError = \App\Support\LoanEligibility::checkUser($db, $utenteId, true);
                 if ($eligibilityError !== null) {
                     $db->rollback();

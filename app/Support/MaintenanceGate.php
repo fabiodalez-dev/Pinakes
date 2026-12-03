@@ -13,15 +13,29 @@ namespace App\Support;
  */
 final class MaintenanceGate
 {
+    /** web.php's canonical book route, `/{authorSlug}/{bookSlug}/{id}`. */
+    private const CATALOGUE_CATCH_ALL = '#^/[^/]+/[^/]+/\d+/?$#';
+
     /**
      * @param string       $requestUri REQUEST_URI with the base path already removed
      * @param list<string> $authRoutes the install's localised login/logout routes
      */
     public static function allows(string $requestUri, array $authRoutes = []): bool
     {
-        $path = (string) parse_url($requestUri, PHP_URL_PATH);
-        if ($path === '') {
-            $path = '/';
+        // Judged in the form the router matches: Slim's RouteResolver decodes
+        // the path once (rawurldecode), so /assets/x/%34%32 reaches the book
+        // route as /assets/x/42.
+        $path = rawurldecode((string) parse_url($requestUri, PHP_URL_PATH));
+        if ($path === '' || $path[0] !== '/') {
+            $path = '/' . ltrim($path, '/');
+        }
+
+        // The catalogue's catch-all `/{authorSlug}/{bookSlug}/{id}` answers
+        // under any two first segments, the allowed prefixes below included
+        // (/admin/updates/42, /assets/x/42): such a path never passes. No
+        // update endpoint or static file has that shape.
+        if (preg_match(self::CATALOGUE_CATCH_ALL, $path) === 1) {
+            return false;
         }
 
         // The update UI and its endpoints: an administrator drives the update
@@ -31,7 +45,7 @@ final class MaintenanceGate
         }
         // Static files; when one is missing the request falls through to the
         // application, where nothing but a 404 answers under /assets/.
-        if (str_starts_with($path, '/assets/') && preg_match('#^/[^/]+/[^/]+/\d+/?$#', $path) !== 1) {
+        if (str_starts_with($path, '/assets/')) {
             return true;
         }
 

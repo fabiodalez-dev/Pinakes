@@ -344,7 +344,7 @@
             'custom_field_invalid' => __('Controlla i campi personalizzati: un valore inserito non è valido.'),
             'password_mismatch' => __('Le password non coincidono.'),
             'password_too_short' => __('La password deve essere lunga almeno 8 caratteri.'),
-            'password_too_long' => __('La password non può superare i 72 caratteri.'),
+            'password_too_long' => __('La password non può superare i 72 byte: le lettere accentate e i simboli ne occupano più di uno.'),
             'wrong_current_password' => __('La password attuale non è corretta.'),
             'password_needs_upper_lower_number' => __('La password deve contenere maiuscole, minuscole e numeri.'),
             'server' => __('Errore del server. Riprova più tardi.'),

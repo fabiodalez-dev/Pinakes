@@ -118,10 +118,22 @@ final class RegistrationAttemptNotice
     /** Lifetime of a verification link, as at registration (RegistrationController). */
     private const VERIFY_TOKEN_SECONDS = 86400;
 
-    /** The id of the account on $email when its address was never verified, else null. */
+    /**
+     * The id of the account on $email when it is a registration still in
+     * progress (never verified, awaiting verification), else null.
+     *
+     * Only a suspended account that still holds a verification token
+     * qualifies: an expired link keeps the column set, while the
+     * administrator's suspension (UsersController::update) and "deletion"
+     * (UsersController::delete) clear it on purpose so no link can
+     * reactivate the account. Minting one here would undo that. An active,
+     * unverified account was approved with its own activation link, which an
+     * anonymous visitor must not be able to replace. Those holders get the
+     * ordinary notice instead; the visitor's answer is the same either way.
+     */
     private static function unverifiedAccountId(\mysqli $db, string $email): ?int
     {
-        $stmt = $db->prepare('SELECT id FROM utenti WHERE email = ? AND email_verificata = 0 LIMIT 1');
+        $stmt = $db->prepare("SELECT id FROM utenti WHERE email = ? AND email_verificata = 0 AND stato = 'sospeso' AND token_verifica_email IS NOT NULL LIMIT 1");
         $stmt->bind_param('s', $email);
         $stmt->execute();
         $row = $stmt->get_result()->fetch_row();
@@ -135,14 +147,28 @@ final class RegistrationAttemptNotice
      * same email, in the holder's language, a new signup receives). The
      * account's state is not touched: verifying still leads to approval where
      * the library requires it.
+     *
+     * The mail reads the token from the row, so it is written first. When the
+     * mail does not go out (no trusted host for the link, a transport error)
+     * and the link the holder already has was still valid, that link is put
+     * back: otherwise it would stop working with no new one to replace it. An
+     * expired link is not restored: it opened nothing anyway.
      */
     private static function resendVerification(\mysqli $db, int $userId): bool
     {
+        $read = $db->prepare('SELECT token_verifica_email, data_token_verifica FROM utenti WHERE id = ?');
+        $read->bind_param('i', $userId);
+        $read->execute();
+        $previous = $read->get_result()->fetch_assoc();
+        $read->close();
+        $previousToken = is_array($previous) && is_string($previous['token_verifica_email'] ?? null) ? $previous['token_verifica_email'] : null;
+        $previousExpiry = is_array($previous) && is_string($previous['data_token_verifica'] ?? null) ? $previous['data_token_verifica'] : null;
+
         $token = bin2hex(random_bytes(24));
         // Stored in UTC and compared with NOW() under time_zone '+00:00', as
         // RegistrationController::verifyEmail() does.
         $expires = gmdate('Y-m-d H:i:s', time() + self::VERIFY_TOKEN_SECONDS);
-        $stmt = $db->prepare('UPDATE utenti SET token_verifica_email = ?, data_token_verifica = ? WHERE id = ? AND email_verificata = 0');
+        $stmt = $db->prepare('UPDATE utenti SET token_verifica_email = ?, data_token_verifica = ? WHERE id = ? AND email_verificata = 0 AND stato = \'sospeso\' AND token_verifica_email IS NOT NULL');
         $stmt->bind_param('ssi', $token, $expires, $userId);
         $stmt->execute();
         $changed = $stmt->affected_rows === 1;
@@ -151,7 +177,20 @@ final class RegistrationAttemptNotice
             return false;
         }
 
-        return (new NotificationService($db))->sendUserRegistrationPending($userId);
+        $sent = false;
+        try {
+            $sent = (new NotificationService($db))->sendUserRegistrationPending($userId);
+            return $sent;
+        } finally {
+            if (!$sent && $previousToken !== null && $previousExpiry !== null && $previousExpiry > gmdate('Y-m-d H:i:s')) {
+                // Only while the row still holds the token written above: a
+                // verification or a newer attempt since then is left alone.
+                $restore = $db->prepare('UPDATE utenti SET token_verifica_email = ?, data_token_verifica = ? WHERE id = ? AND token_verifica_email = ?');
+                $restore->bind_param('ssis', $previousToken, $previousExpiry, $userId, $token);
+                $restore->execute();
+                $restore->close();
+            }
+        }
     }
 
     /**

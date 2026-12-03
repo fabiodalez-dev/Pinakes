@@ -190,9 +190,22 @@ class PrivateModeMiddleware implements MiddlewareInterface
         return (new SlimResponse(302))->withHeader('Location', $loginUrl);
     }
 
-    /** Strip the base path (subfolder installs) so comparisons are absolute. */
+    /**
+     * The path as the router will match it, without the base path (subfolder
+     * installs) so comparisons are absolute.
+     *
+     * PSR-7 keeps the percent-encoding; Slim's RouteResolver decodes the path
+     * once (rawurldecode) before dispatching. Every rule here is judged on
+     * that same decoded form: on the raw one, /assets/x/%34%32 or
+     * /language/x%2F42 would pass a prefix or single-segment rule and then
+     * reach the book catch-all as /assets/x/42 or /language/x/42.
+     */
     private function normalizePath(string $path): string
     {
+        $path = rawurldecode($path);
+        if ($path === '' || $path[0] !== '/') {
+            $path = '/' . $path;
+        }
         $basePath = HtmlHelper::getBasePath();
         if ($basePath !== '' && $basePath !== '/' && str_starts_with($path, $basePath)) {
             $path = substr($path, strlen($basePath));
@@ -202,6 +215,15 @@ class PrivateModeMiddleware implements MiddlewareInterface
 
     private function isAllowed(string $path): bool
     {
+        // Before every allow rule: a path the catalogue's catch-all answers
+        // is never let through, whatever prefix it starts with. No allowed
+        // endpoint has that shape (API routes with an id have four segments,
+        // e.g. /api/v1/catalog/books/42), while /api/v1/42 or /login/x/42
+        // would reach the book controller and its redirect names the book.
+        if (preg_match(self::CATALOGUE_CATCH_ALL, $path) === 1) {
+            return false;
+        }
+
         if (in_array($path, self::SELF_AUTHENTICATING_PATHS, true)) {
             return true;
         }
@@ -235,11 +257,8 @@ class PrivateModeMiddleware implements MiddlewareInterface
             return true;
         }
 
-        // Static assets and the installer: directories, except where the
-        // catalogue's catch-all route would answer instead of a file.
-        if (preg_match(self::CATALOGUE_CATCH_ALL, $path) === 1) {
-            return false;
-        }
+        // Static assets and the installer: directories (the catch-all shape
+        // was refused at the top).
         foreach (self::ALLOWED_PREFIXES as $prefix) {
             if (str_starts_with($path, $prefix)) {
                 return true;

@@ -59,13 +59,20 @@ class Updater
         // so a rollback that left them at the new version would run new cron
         // jobs, scripts and plugins against the old app/.
         'cron', 'scripts', 'storage/plugins',
+        // Shipped by the release package and overwritten by copyDirectory()
+        // as well: the CLI, the Dewey data the classification reads, and the
+        // installer copy served from public/.
+        'bin', 'data', 'public/installer',
     ];
 
     /**
      * Single files an update replaces outside APP_BACKUP_DIRS: the two front
-     * controllers. version.json is copied aside separately (see backupAppFiles()).
+     * controllers, and the two .htaccess files the package ships outside a
+     * preserved path (the root one routes every request of an installation
+     * whose document root is the installation root). version.json is copied
+     * aside separately (see backupAppFiles()).
      */
-    private const APP_BACKUP_FILES = ['index.php', 'public/index.php'];
+    private const APP_BACKUP_FILES = ['index.php', 'public/index.php', '.htaccess', 'storage/.htaccess'];
 
     /**
      * Size above which the write probe switches from streaming every byte to
@@ -3228,10 +3235,17 @@ class Updater
             $destFile = $this->rootPath . '/' . $file;
             // Copy aside, then rename over: the front controller is never
             // missing or half-written, not even for one request.
+            // When the staged copy cannot be written either, overwrite the
+            // file directly: a front controller left at the new version next
+            // to an old app/ is worse than a write that is not atomic.
             $stagingFile = dirname($destFile) . '/.' . basename($destFile) . '.rollback-' . bin2hex(random_bytes(4));
-            if (!@copy($sourceFile, $stagingFile) || !@rename($stagingFile, $destFile)) {
-                $cause = $this->describeWriteFailure($destFile);
+            $staged = @copy($sourceFile, $stagingFile) && @rename($stagingFile, $destFile);
+            if (!$staged) {
                 @unlink($stagingFile);
+                $staged = @copy($sourceFile, $destFile);
+            }
+            if (!$staged) {
+                $cause = $this->describeWriteFailure($destFile);
                 $failures[] = $file . ': ' . $cause;
                 $this->debugLog('ERROR', 'Rollback: file non ripristinato', ['file' => $file, 'error' => $cause]);
             }
@@ -3259,8 +3273,8 @@ class Updater
     /**
      * Put one directory back from its rollback copy: staged next to the
      * destination and swapped in with rename(), or written in place when the
-     * destination cannot be renamed. Throws when neither works; a failure of
-     * the staging copy leaves the destination untouched.
+     * destination cannot be renamed or the staged copy cannot be written.
+     * Throws only when the in-place restore fails too.
      */
     private function restoreDirectory(string $sourcePath, string $destPath): void
     {
@@ -3273,8 +3287,19 @@ class Updater
         try {
             $this->copyDirectoryRecursive($sourcePath, $stagingPath);
         } catch (\Throwable $e) {
+            // The staged copy needs room for a SECOND copy of the directory
+            // (vendor/ is ~50 MB), which a nearly full disk, the usual reason
+            // a rollback runs at all, does not have. Overwriting in place
+            // needs almost none: same files, same sizes. Leaving the directory
+            // at the new version next to an old app/ is the one outcome that
+            // is certainly broken, so fall back instead of giving up.
             $this->deleteDirectory($stagingPath);
-            throw $e;
+            $this->debugLog('WARNING', 'Rollback: copia di staging non riuscita, ripristino sul posto', [
+                'dest' => $destPath,
+                'error' => $e->getMessage(),
+            ]);
+            $this->restoreDirectoryInPlace($sourcePath, $destPath);
+            return;
         }
 
         $hadDest = is_dir($destPath);
@@ -3284,6 +3309,7 @@ class Updater
         } elseif (@rename($destPath, $replacedPath)) {
             if (@rename($stagingPath, $destPath)) {
                 $swapped = true;
+                $this->carryOverSymlinks($replacedPath, $destPath);
                 $this->deleteDirectory($replacedPath);
             } else {
                 // Put the directory back where it was before trying in place.
@@ -3299,6 +3325,42 @@ class Updater
                 $this->restoreDirectoryInPlace($sourcePath, $destPath);
             } finally {
                 $this->deleteDirectory($stagingPath);
+            }
+        }
+    }
+
+    /**
+     * Put back, in a directory just swapped in from the rollback copy, the
+     * symbolic links the replaced directory held (a plugin linked into
+     * storage/plugins, say). The rollback copy never contains links, so
+     * without this a rollback by rename dropped them while one in place
+     * (restoreDirectoryInPlace()) kept them. A link is recreated only where
+     * the restored tree has nothing at that path and its parent exists; a
+     * link that cannot be recreated is logged, it does not fail the rollback.
+     */
+    private function carryOverSymlinks(string $fromPath, string $toPath): void
+    {
+        $fromPath = rtrim(str_replace('\\', '/', $fromPath), '/');
+        $toPath = rtrim(str_replace('\\', '/', $toPath), '/');
+        if (!is_dir($fromPath)) {
+            return;
+        }
+        $iterator = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($fromPath, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::SELF_FIRST
+        );
+        foreach ($iterator as $item) {
+            if (!$item->isLink()) {
+                continue;
+            }
+            $relative = substr(str_replace('\\', '/', $item->getPathname()), strlen($fromPath) + 1);
+            $target = $toPath . '/' . $relative;
+            $linkTo = @readlink($item->getPathname());
+            if ($linkTo === false || file_exists($target) || is_link($target) || !is_dir(dirname($target))) {
+                continue;
+            }
+            if (!@symlink($linkTo, $target)) {
+                $this->debugLog('WARNING', 'Rollback: link simbolico non ripristinato', ['path' => $relative, 'target' => $linkTo]);
             }
         }
     }
@@ -4210,14 +4272,15 @@ class Updater
                                         // 1068: Multiple primary key defined
                                         // 1022: Duplicate key (constraint already exists)
                                         // 1826: Duplicate foreign key constraint
-                                        // 1146: Table doesn't exist (DROP TABLE IF NOT EXISTS workaround)
-                                        $ignorableErrors = [1060, 1061, 1050, 1091, 1068, 1022, 1826, 1146];
+                                        // 1146: Table doesn't exist — only for a DROP, see
+                                        //       isIgnorableMigrationError()
+                                        $ignorable = self::isIgnorableMigrationError($sqlErrno, $statement);
                                         // I trigger sono difesa-in-profondità: le stesse regole
                                         // sono applicate a livello applicativo. Un loro fallimento
                                         // (es. privilegio TRIGGER mancante) NON deve far fallire la
                                         // migrazione — log e prosegui, come fa l'installer.
                                         $isTriggerStmt = (bool) preg_match('/^\s*(CREATE|DROP)\s+TRIGGER/i', $statement);
-                                        if (!in_array($sqlErrno, $ignorableErrors, true) && !$isTriggerStmt) {
+                                        if (!$ignorable && !$isTriggerStmt) {
                                             $this->debugLog('ERROR', 'Errore SQL critico', [
                                                 'errno' => $sqlErrno,
                                                 'error' => $sqlError,
@@ -4227,12 +4290,12 @@ class Updater
                                                 sprintf(__('Errore SQL durante migrazione %s: %s'), $filename, $sqlError)
                                             );
                                         }
-                                        if ($isTriggerStmt && !in_array($sqlErrno, $ignorableErrors, true)) {
+                                        if ($isTriggerStmt && !$ignorable) {
                                             $this->debugLog('WARNING', 'Trigger non applicato (non fatale)', [
                                                 'errno' => $sqlErrno,
                                                 'error' => $sqlError
                                             ]);
-                                        } elseif (in_array($sqlErrno, $ignorableErrors, true)) {
+                                        } elseif ($ignorable) {
                                             $this->debugLog('DEBUG', 'Errore SQL ignorabile (oggetto già esistente)', [
                                                 'errno' => $sqlErrno,
                                                 'error' => $sqlError
@@ -4305,27 +4368,12 @@ class Updater
                 }
             }
 
-            // 0.9.7 (flows review): two repairs of settings an existing
-            // installation already holds, which SQL cannot do because both
-            // values are (or must become) encrypted with the application key.
-            //  - the reCAPTCHA secret saved in clear text by earlier releases
-            //    is encrypted, as a save of Settings › Contacts now does;
-            //  - the SRU server's two switches (server_enabled / enable_server)
-            //    are brought to the state the endpoint is actually in, so the
-            //    admin page shows it and can turn it off.
-            // Not gated on a version: each is a no-op once its state is right.
-            // Non-fatal, like the backfills above: the migrations are already
-            // committed, and both leave the installation working as it was.
-            foreach ([
-                'reCAPTCHA secret encryption' => static fn (mysqli $db): bool => RecaptchaSecretEncryptionBackfill::run($db),
-                'SRU server switch alignment' => static fn (mysqli $db): bool => Z39ServerSwitchBackfill::run($db),
-            ] as $backfillLabel => $backfill) {
-                try {
-                    if (!$backfill($this->db)) {
-                        $this->debugLog('WARNING', $backfillLabel . ' deferred; it will retry on the next upgrade run');
-                    }
-                } catch (\Throwable $e) {
-                    $this->debugLog('WARNING', $backfillLabel . ' failed; it will retry on the next upgrade run', ['error' => $e->getMessage()]);
+            // 0.9.7 (flows review): repairs of settings an existing
+            // installation already holds, which SQL cannot do. One list,
+            // shared with scripts/manual-upgrade.php, see runSettingsBackfills().
+            foreach (self::runSettingsBackfills($this->db) as $backfillLabel => $problem) {
+                if ($problem !== '') {
+                    $this->debugLog('WARNING', $backfillLabel . ' ' . $problem . '; it will retry on the next upgrade run');
                 }
             }
 
@@ -4423,6 +4471,75 @@ class Updater
                 'error' => $e->getMessage(),
             ]);
         }
+    }
+
+    /**
+     * Repairs of settings an existing installation already holds, run after
+     * the migrations by EVERY upgrade path: Updater::runMigrations() (admin
+     * panel and Docker) and scripts/manual-upgrade.php. One list, so the two
+     * paths cannot drift apart. SQL cannot do these because the values are (or
+     * must become) encrypted with the application key:
+     *  - the reCAPTCHA secret saved in clear text by earlier releases is
+     *    encrypted, as a save of Settings › Contacts now does;
+     *  - the SRU server's two switches (server_enabled / enable_server) are
+     *    brought to the state the endpoint is actually in, so the admin page
+     *    shows it and can turn it off.
+     * Not gated on a version: each is a no-op once its state is right.
+     * Non-fatal: the migrations are already committed, and each leaves the
+     * installation working as it was; the next upgrade run retries.
+     *
+     * @return array<string, string> label => '' when it completed, otherwise
+     *                               why it did not ('deferred' or the error)
+     */
+    public static function runSettingsBackfills(mysqli $db): array
+    {
+        $backfills = [
+            'reCAPTCHA secret encryption' => static fn (mysqli $db): bool => RecaptchaSecretEncryptionBackfill::run($db),
+            'SRU server switch alignment' => static fn (mysqli $db): bool => Z39ServerSwitchBackfill::run($db),
+        ];
+        $outcome = [];
+        foreach ($backfills as $label => $backfill) {
+            try {
+                $outcome[$label] = $backfill($db) ? '' : 'deferred';
+            } catch (\Throwable $e) {
+                $outcome[$label] = 'failed: ' . $e->getMessage();
+            }
+        }
+        return $outcome;
+    }
+
+    /**
+     * Whether a failed migration statement may be skipped: the object it
+     * creates is already there, or the object it drops is already gone, so the
+     * schema is the one the statement wanted. A missing table (1146) qualifies
+     * only for a statement that DROPS something (DROP INDEX ... ON t,
+     * ALTER TABLE t DROP ...): an UPDATE, INSERT or ALTER ... ADD on a missing
+     * table did not do its work, and recording the migration as run would
+     * hide that for good.
+     */
+    private static function isIgnorableMigrationError(int $errno, string $statement): bool
+    {
+        if (in_array($errno, [1060, 1061, 1050, 1091, 1068, 1022, 1826], true)) {
+            return true;
+        }
+        if ($errno !== 1146) {
+            return false;
+        }
+        $sql = (string) preg_replace('~^(\s+|--[^\n]*\n|/\*.*?\*/)+~s', '', $statement);
+        if (preg_match('/^DROP\s/i', $sql) === 1) {
+            return true;
+        }
+        // ALTER TABLE t DROP ...: every clause must be a DROP.
+        if (preg_match('/^ALTER\s+(?:IGNORE\s+)?TABLE\s+[`\w.]+\s+(.*)$/is', $sql, $m) === 1) {
+            $clauses = array_map('trim', explode(',', rtrim(trim($m[1]), ';')));
+            foreach ($clauses as $clause) {
+                if (preg_match('/^DROP\s/i', $clause) !== 1) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return false;
     }
 
     /**
@@ -6043,6 +6160,13 @@ class Updater
                         'sql' => substr($sql, 0, 100),
                         'error' => $sqlResult['error']
                     ]);
+                    // Non-fatal (the update is committed) but it must reach the
+                    // caller as a warning: before queryCapturingError() this
+                    // error was thrown to the catch below, which did the same.
+                    // The following statements still run, as before.
+                    $result['success'] = false;
+                    $sqlFailure = sprintf(__('Patch post-installazione: SQL non applicato: %s'), (string) $sqlResult['error']);
+                    $result['error'] = $result['error'] === null ? $sqlFailure : $result['error'] . ' | ' . $sqlFailure;
                 }
             }
             $result['sql'] = $executedSql;
@@ -6150,8 +6274,7 @@ class Updater
 
         if ($result === false) {
             // Allow certain ignorable errors (same as migrations)
-            $ignorableErrors = [1060, 1061, 1050, 1091, 1068, 1022, 1826, 1146];
-            if (in_array($sqlErrno, $ignorableErrors, true)) {
+            if (self::isIgnorableMigrationError($sqlErrno, $sql)) {
                 return ['success' => true, 'error' => null];
             }
             return ['success' => false, 'error' => $sqlError];

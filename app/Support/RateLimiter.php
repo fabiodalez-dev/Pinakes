@@ -139,10 +139,23 @@ class RateLimiter
      * collation, so 'Admin@x ', 'admin@x' and 'ädmin@x' reach the same
      * account: keying on the raw string would hand an attacker a fresh,
      * empty counter for every spelling of one victim's email.
+     *
+     * With $db the key is the collation weight of the address under the
+     * collation of utenti.email itself, so two spellings share a counter
+     * exactly when the login matches them to the same account ('ß' = 'ss'
+     * included, ext-intl or not). Without $db, or when that query fails, a PHP
+     * approximation is used: case, surrounding spaces and (with ext-intl)
+     * accents.
      */
-    public static function accountKey(string $account): string
+    public static function accountKey(string $account, ?\mysqli $db = null): string
     {
         $account = trim($account);
+        if ($db !== null) {
+            $weight = self::collationWeight($db, mb_strtolower($account, 'UTF-8'));
+            if ($weight !== null) {
+                return hash('sha256', 'w:' . $weight);
+            }
+        }
         if (class_exists(\Normalizer::class)) {
             $decomposed = \Normalizer::normalize($account, \Normalizer::FORM_KD);
             if (is_string($decomposed)) {
@@ -150,6 +163,45 @@ class RateLimiter
             }
         }
         return hash('sha256', mb_strtolower($account, 'UTF-8'));
+    }
+
+    /** @var array<string, array{0: string, 1: string}|false> charset and collation of utenti.email, per connection */
+    private static array $emailCollation = [];
+
+    /**
+     * Hex collation weight of $value under the charset and collation of
+     * utenti.email, or null when it cannot be computed.
+     */
+    private static function collationWeight(\mysqli $db, string $value): ?string
+    {
+        try {
+            $conn = spl_object_hash($db);
+            if (!array_key_exists($conn, self::$emailCollation)) {
+                $res = $db->query("SELECT CHARACTER_SET_NAME, COLLATION_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'utenti' AND COLUMN_NAME = 'email'");
+                $row = $res instanceof \mysqli_result ? $res->fetch_row() : null;
+                self::$emailCollation[$conn] = is_array($row)
+                    && preg_match('/^[a-z0-9_]+$/', (string) $row[0]) === 1
+                    && preg_match('/^[a-z0-9_]+$/', (string) $row[1]) === 1
+                    ? [(string) $row[0], (string) $row[1]]
+                    : false;
+            }
+            $collation = self::$emailCollation[$conn];
+            if ($collation === false) {
+                return null;
+            }
+            [$charset, $name] = $collation;
+            $stmt = $db->prepare("SELECT HEX(WEIGHT_STRING(CONVERT(? USING {$charset}) COLLATE {$name}))");
+            if ($stmt === false) {
+                return null;
+            }
+            $stmt->bind_param('s', $value);
+            $stmt->execute();
+            $row = $stmt->get_result()->fetch_row();
+            $stmt->close();
+            return is_array($row) && is_string($row[0]) && $row[0] !== '' ? $row[0] : null;
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     /**

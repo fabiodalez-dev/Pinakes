@@ -11,7 +11,11 @@ $catalogRoute = $catalogRoute ?? route_path('catalog');
 // Texts follow App\Support\HomeTexts: what CMS → Homepage shows is what this shows.
 $heroButtonText = \App\Support\HomeTexts::label($heroData, 'hero', 'button_text');
 $heroButtonPath = trim((string)($heroData['button_link'] ?? ''));
-$heroButtonLink = $heroButtonPath !== '' ? url($heroButtonPath) : $catalogRoute;
+// mailto:/tel: links (accepted by CmsController::updateHome) are printed as
+// written: through url() they would become a path of this site.
+$heroButtonLink = $heroButtonPath === ''
+    ? $catalogRoute
+    : (preg_match('/^(mailto|tel):/i', $heroButtonPath) ? $heroButtonPath : url($heroButtonPath));
 $latestBooksText = trim((string)($homeContent['latest_books_title']['title'] ?? ''));
 $latestBooksText = $latestBooksText !== '' ? $latestBooksText : __('Ultimi Arrivi');
 // The H1 cannot be blank: an empty title falls back to the default as the form says.

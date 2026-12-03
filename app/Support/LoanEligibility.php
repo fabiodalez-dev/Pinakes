@@ -41,7 +41,8 @@ class LoanEligibility
      * for the patron's row lock, for instance) still looks active. A locking
      * read returns the latest committed row whatever the snapshot, and keeps
      * the row until commit, so the state cannot change under the write that
-     * follows. Outside a transaction it would only wait behind a writer.
+     * follows. The debt balance is read the same way. Outside a transaction it
+     * would only wait behind a writer.
      *
      * @return string|null Codice errore ('user_not_found', 'user_suspended',
      *                     'card_expired', 'debt_block') oppure null se l'utente è idoneo.
@@ -66,7 +67,10 @@ class LoanEligibility
         }
 
         // Debt block (plan §7): threshold of the patron type, else the global one.
-        $debt = (new \App\Services\CirculationPolicy($db))->debtBlockError($userId);
+        // Under $lockingRead the balance is a locking read too: a charge or a
+        // payment committed while the caller waited for the patron's lock
+        // (ledger writers take the same lock) must count.
+        $debt = (new \App\Services\CirculationPolicy($db))->debtBlockError($userId, $lockingRead);
         if ($debt !== null) {
             return $debt;
         }

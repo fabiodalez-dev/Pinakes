@@ -386,7 +386,7 @@ final class CirculationPolicy
      * reaches it through LoanEligibility::checkUser(), and its SQL twin is
      * LoanEligibility::debtBlockSql() (the queue selection).
      */
-    public function debtBlockError(int $userId): ?string
+    public function debtBlockError(int $userId, bool $lockingRead = false): ?string
     {
         // No ledger table (code deployed before its migration) or fines off: no
         // balance, no block. A failed probe throws: an error must not admit the patron.
@@ -399,7 +399,9 @@ final class CirculationPolicy
         }
         // debtBalanceCents(): legacy penalties the upgrade did not convert yet
         // count too, until the backfill completes.
-        return PatronLedger::forDb($this->db)->debtBalanceCents($userId) > $threshold ? 'debt_block' : null;
+        // $lockingRead: the caller holds the patron's row lock in a transaction
+        // whose snapshot is older (PatronLedger::debtBalanceCents()).
+        return PatronLedger::forDb($this->db)->debtBalanceCents($userId, $lockingRead) > $threshold ? 'debt_block' : null;
     }
 
     /**
