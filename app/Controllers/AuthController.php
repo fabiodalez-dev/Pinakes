@@ -79,8 +79,8 @@ class AuthController
         // account is even looked up, and keyed on the submitted address, so an
         // email that has no account is answered exactly like one that has.
         $clientIp = \App\Middleware\RateLimitMiddleware::clientIp($request);
-        $accountKey = RateLimiter::accountKey((string) $email);
-        $pairKey = 'login_pair:' . $accountKey . ':' . RateLimiter::clientKey($clientIp);
+        $accountKey = RateLimiter::accountKey((string) $email, $db);
+        $pairKey = self::loginPairKey($accountKey, $clientIp);
         if ($email !== '' && RateLimiter::isLimited($pairKey, self::PAIR_MAX_FAILURES, self::PAIR_WINDOW_SECONDS, false)) {
             Log::security('login.pair_rate_limited', ['ip' => $clientIp]);
             return \App\Middleware\RateLimitMiddleware::limitedResponse($request, self::PAIR_WINDOW_SECONDS);
@@ -292,17 +292,17 @@ class AuthController
      * pair is refused: the same account stays reachable from any other
      * address, so nobody can lock an owner out by guessing. Starting value.
      */
-    private const PAIR_MAX_FAILURES = 5;
+    public const PAIR_MAX_FAILURES = 5;
     /** Window of the pair counter, in seconds (15 minutes). Starting value. */
-    private const PAIR_WINDOW_SECONDS = 900;
+    public const PAIR_WINDOW_SECONDS = 900;
     /**
      * Distinct client addresses failing on one existing account within the
      * alert window before its holder is mailed and the security log gets a
      * line. An alarm, never a lock. Starting value.
      */
-    private const ALERT_DISTINCT_ADDRESSES = 5;
+    public const ALERT_DISTINCT_ADDRESSES = 5;
     /** Window of the alert, in seconds (1 hour): also at most one alert per window. Starting value. */
-    private const ALERT_WINDOW_SECONDS = 3600;
+    public const ALERT_WINDOW_SECONDS = 3600;
 
     /**
      * Count one failed sign-in: on the account + address pair, and, the first
@@ -311,9 +311,12 @@ class AuthController
      * account exists or not; only the alert itself needs a real account, and
      * it is sent after the answer has gone out.
      *
+     * Shared with the app's sign-in (mobile-api AuthController::login()), so
+     * both channels move the same counters.
+     *
      * @param array<string, mixed>|null $account the row of the account, null when the email has none
      */
-    private function countFailure(mysqli $db, string $pairKey, string $accountKey, string $clientIp, ?array $account): void
+    public static function countFailure(mysqli $db, string $pairKey, string $accountKey, string $clientIp, ?array $account): void
     {
         RateLimiter::isLimited($pairKey, self::PAIR_MAX_FAILURES, self::PAIR_WINDOW_SECONDS);
 
@@ -352,6 +355,16 @@ class AuthController
      * three are held together by a test (flows-d1-sessions-credentials, A5.18),
      * so a condition added to the form and not here turns that test red.
      */
+    /**
+     * Key of the per account + address failure counter. $accountKey is
+     * RateLimiter::accountKey($email, $db). The web form and the app's sign-in
+     * use the same key, so changing channel gives no fresh budget.
+     */
+    public static function loginPairKey(string $accountKey, string $clientIp): string
+    {
+        return 'login_pair:' . $accountKey . ':' . RateLimiter::clientKey($clientIp);
+    }
+
     public const CAN_SIGN_IN_SQL = "stato = 'attivo' AND email_verificata = 1";
 
     /**

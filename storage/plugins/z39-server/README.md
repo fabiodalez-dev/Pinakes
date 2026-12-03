@@ -360,6 +360,8 @@ Il plugin implementa le seguenti misure di sicurezza secondo le best practice OW
 ### 1. Rate Limiting
 Protegge contro attacchi DoS limitando il numero di richieste per IP.
 
+Il limite è una stima a finestra scorrevole, non un conteggio esatto. Le richieste si contano in finestre fisse (una riga per IP e finestra, condivisa da tutti i processi PHP perché sta nel database); una richiesta passa se `richieste della finestra corrente + richieste della finestra precedente × (parte della finestra precedente ancora dentro l'ultima ora)` non supera `rate_limit_requests`. Così una raffica a cavallo tra due finestre non raddoppia il budget, come succedeva con il contatore a finestra fissa. La stima suppone che le richieste della finestra precedente fossero distribuite in modo uniforme: se erano tutte all'inizio, in un intervallo lungo quanto la finestra ne possono passare fino a circa il doppio del limite, nel caso peggiore. Un conteggio esatto richiederebbe una riga per richiesta; per un endpoint di catalogo pubblico ho scelto la stima, che costa una riga per IP e finestra.
+
 ### 2. Input Validation
 Tutti gli input sono sanitizzati e validati prima dell'elaborazione.
 
@@ -390,7 +392,7 @@ Traccia tutte le richieste SRU:
 - Errori
 
 #### z39_rate_limits
-Traccia i limiti di rate per IP (contatore a finestra fissa, una riga per IP e finestra):
+Traccia i limiti di rate per IP (una riga per IP e finestra fissa; il limite pesa anche la finestra precedente, vedi "Rate Limiting"):
 - Indirizzo IP (`sbn|<ip>` per la ricerca `/api/sbn/search`, che ha un limite separato dall'endpoint SRU)
 - Numero richieste
 - Finestra temporale: `window_start` è l'inizio della finestra di conteggio, in UTC
@@ -464,7 +466,7 @@ CREATE INDEX idx_libri_autori ON libri_autori(libro_id, autore_id);
 ### Limiti e Considerazioni
 
 - Massimo 100 record per richiesta (configurabile)
-- Rate limiting default: 100 richieste/ora per IP
+- Rate limiting default: 100 richieste/ora per IP, stimate a finestra scorrevole (nel caso peggiore fino a circa il doppio in un'ora, vedi "Rate Limiting")
 - Le query con molte condizioni OR possono essere più lente
 - Le ricerche `cql.anywhere` scansionano molti campi e possono essere più lente
 

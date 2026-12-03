@@ -11,12 +11,16 @@ declare(strict_types=1);
  * notification, password reset and book-club email silently went through
  * PHP mail() until the Email tab was saved once from the admin.
  * And an SMTP server configured with "no encryption" got the literal string
- * 'none' as SMTPSecure with opportunistic STARTTLS left on.
+ * 'none' as SMTPSecure.
  *
  *   A. Rows as step 6 writes them (driver_mode=smtp, no type), pointing at
  *      Mailpit: a real EmailService::sendEmail() reaches Mailpit.
- *   B. smtp_security=none with a username: the mailer has no encryption and
- *      does not upgrade to STARTTLS on its own; tls/ssl are passed through.
+ *   B. smtp_security=none: no forced encryption (SMTPSecure ''). With a
+ *      username PHPMailer still upgrades to STARTTLS when the server offers
+ *      it, so the password never crosses the network in clear and a server
+ *      that refuses AUTH before STARTTLS (usual on 587) keeps accepting mail
+ *      after an upgrade; an auth-less relay (no username) is not upgraded.
+ *      tls/ssl are passed through.
  *   C. The REAL installer/steps/step6.php stores email.type next to
  *      email.driver_mode (smtp -> smtp, phpmailer -> mail, mail -> mail).
  *
@@ -38,26 +42,34 @@ $check = static function (bool $cond, string $label) use (&$failed, &$passed): v
     else       { $failed++; echo "  FAIL $label\n"; }
 };
 
+// .env decoded by the application's own parser (quotes, escapes), then the
+// E2E_DB_* overrides first, as the other suites resolve them.
+$dotenv = is_file($ROOT . '/.env') ? Dotenv\Dotenv::parse((string) file_get_contents($ROOT . '/.env')) : [];
 $env = [];
-foreach (file($ROOT . '/.env') ?: [] as $line) {
-    if (preg_match('/^([A-Z_]+)=(.*)$/', trim($line), $m)) {
-        $env[$m[1]] = trim($m[2], "\"'");
-    }
+foreach (['HOST', 'USER', 'PASS', 'NAME', 'PORT', 'SOCKET'] as $part) {
+    $override = getenv('E2E_DB_' . $part);
+    $env['DB_' . $part] = $override !== false && $override !== '' ? $override : (string) ($dotenv['DB_' . $part] ?? '');
 }
 $connect = static function (?string $database) use ($env): mysqli {
     $db = new mysqli(
-        $env['DB_HOST'] ?? 'localhost',
-        $env['DB_USER'] ?? '',
-        $env['DB_PASS'] ?? '',
+        $env['DB_HOST'] !== '' ? $env['DB_HOST'] : 'localhost',
+        $env['DB_USER'],
+        $env['DB_PASS'],
         $database,
-        (int) ($env['DB_PORT'] ?? 3306),
-        ($env['DB_SOCKET'] ?? '') !== '' ? $env['DB_SOCKET'] : null
+        (int) ($env['DB_PORT'] !== '' ? $env['DB_PORT'] : 3306),
+        $env['DB_SOCKET'] !== '' ? $env['DB_SOCKET'] : null
     );
     $db->set_charset('utf8mb4');
     return $db;
 };
 
-$sandbox = (string) (getenv('E2E_DB_NAME') ?: ($env['DB_NAME'] ?? 'pinakes_test')) . '_d5mail';
+$sandbox = ($env['DB_NAME'] !== '' ? $env['DB_NAME'] : 'pinakes_test') . '_d5mail';
+// Never the configured database: the sandbox is dropped and recreated.
+$realNames = array_map('strtolower', array_filter([$env['DB_NAME'], (string) ($dotenv['DB_NAME'] ?? '')]));
+if (preg_match('/^[A-Za-z0-9_]{1,64}$/', $sandbox) !== 1 || in_array(strtolower($sandbox), $realNames, true)) {
+    fwrite(STDERR, "refusing sandbox database name '{$sandbox}'\n");
+    exit(1);
+}
 $admin = $connect(null);
 $admin->query("DROP DATABASE IF EXISTS `{$sandbox}`");
 $admin->query("CREATE DATABASE `{$sandbox}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
@@ -152,14 +164,20 @@ try {
     $check($mailerOf(new EmailService($db))->Mailer === 'smtp', 'a legacy install with only type=smtp still uses SMTP');
 
     // -----------------------------------------------------------------------
-    echo "B. smtp_security=none means no encryption at all\n";
+    echo "B. smtp_security=none: no forced encryption, STARTTLS still protects the login\n";
     // -----------------------------------------------------------------------
-    $seed(['driver_mode' => 'smtp', 'smtp_host' => 'smtp.pinakes-d5.test', 'smtp_port' => '25',
+    $seed(['driver_mode' => 'smtp', 'smtp_host' => 'smtp.pinakes-d5.test', 'smtp_port' => '587',
         'smtp_username' => 'mailer', 'smtp_password' => 'x', 'smtp_security' => 'none']);
     $mailer = $mailerOf(new EmailService($db));
-    $check($mailer->SMTPSecure === '', "SMTPSecure is '' (got " . var_export($mailer->SMTPSecure, true) . ')');
-    $check($mailer->SMTPAutoTLS === false, 'opportunistic STARTTLS is off');
-    $check($mailer->SMTPAuth === true && $mailer->Username === 'mailer', 'authentication is still used');
+    $check($mailer->SMTPSecure === '', "none + username: SMTPSecure is '' (got " . var_export($mailer->SMTPSecure, true) . ')');
+    $check($mailer->SMTPAutoTLS === true, 'none + username: opportunistic STARTTLS is on (AUTH never goes in clear when the server offers TLS)');
+    $check($mailer->SMTPAuth === true && $mailer->Username === 'mailer', 'none + username: authentication is still used');
+
+    $seed(['driver_mode' => 'smtp', 'smtp_host' => '127.0.0.1', 'smtp_port' => '1025',
+        'smtp_username' => '', 'smtp_password' => '', 'smtp_security' => 'none']);
+    $mailer = $mailerOf(new EmailService($db));
+    $check($mailer->SMTPSecure === '' && $mailer->SMTPAutoTLS === false && $mailer->SMTPAuth === false,
+        'none without username (auth-less relay): no encryption, no STARTTLS upgrade, no AUTH');
 
     foreach (['tls' => 'tls', 'ssl' => 'ssl', 'TLS' => 'tls'] as $stored => $expected) {
         $seed(['driver_mode' => 'smtp', 'smtp_host' => 'smtp.pinakes-d5.test', 'smtp_username' => 'mailer',
@@ -167,6 +185,9 @@ try {
         $mailer = $mailerOf(new EmailService($db));
         $check($mailer->SMTPSecure === $expected, "smtp_security={$stored} -> SMTPSecure={$expected}");
     }
+    $seed(['driver_mode' => 'smtp', 'smtp_host' => '127.0.0.1', 'smtp_username' => '', 'smtp_security' => 'tls']);
+    $mailer = $mailerOf(new EmailService($db));
+    $check($mailer->SMTPSecure === 'tls' && $mailer->SMTPAuth === false, 'tls without username: explicit STARTTLS, no AUTH');
 } finally {
     $db->close();
     $admin->query("DROP DATABASE IF EXISTS `{$sandbox}`");

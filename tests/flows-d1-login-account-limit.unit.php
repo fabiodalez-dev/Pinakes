@@ -63,7 +63,7 @@ $logLines = static function (string ...$needles) use ($appLog, $appLogStart): in
     }
     return $count;
 };
-$mailsTo = static fn (string $email): int => substr_count((string) file_get_contents((string) $errorLog), "Failed to send email to {$email}");
+$mailsTo = static fn (string $email): int => substr_count((string) file_get_contents((string) $errorLog), 'Failed to send email to ' . \App\Support\EmailService::logTag($email));
 
 $loginRoute = RouteTranslator::route('login');
 $password = 'Passw0rd-limit';

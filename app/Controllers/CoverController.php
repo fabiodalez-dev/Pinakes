@@ -81,10 +81,7 @@ class CoverController
         try {
             [$imageData] = $this->downloadCover($initialUrl);
         } catch (\RuntimeException $e) {
-            // Log detailed error internally but don't expose to client
-            error_log("Cover download failed: " . $e->getMessage());
-            $response->getBody()->write(json_encode(['error' => __('Errore nel download della copertina.')]));
-            return $response->withHeader('Content-Type', 'application/json')->withStatus(502);
+            return $this->downloadErrorResponse($response, $e);
         }
 
         if (strlen($imageData) > 5 * 1024 * 1024) {
@@ -327,6 +324,24 @@ class CoverController
     }
 
     /**
+     * The answer of download() to a failed transfer: a cover over the size
+     * limit (cut off while it was arriving) is the caller's file, 400 naming
+     * the limit as before the limit moved into the transfer; anything else is
+     * the remote side or the network, 502 with a generic message.
+     */
+    private function downloadErrorResponse(Response $response, \RuntimeException $e): Response
+    {
+        if ($e instanceof \OverflowException) {
+            $response->getBody()->write((string) json_encode(['error' => __('File troppo grande. Dimensione massima 5MB.')]));
+            return $response->withHeader('Content-Type', 'application/json')->withStatus(400);
+        }
+        // Log detailed error internally but don't expose to client
+        error_log("Cover download failed: " . $e->getMessage());
+        $response->getBody()->write((string) json_encode(['error' => __('Errore nel download della copertina.')]));
+        return $response->withHeader('Content-Type', 'application/json')->withStatus(502);
+    }
+
+    /**
      * Download remote cover following safe redirects.
      *
      * @return array{0:string,1:string}
@@ -406,7 +421,9 @@ class CoverController
         $rawResponse = curl_exec($ch);
         if (!is_string($rawResponse)) {
             if (in_array(curl_errno($ch), [CURLE_FILESIZE_EXCEEDED, CURLE_ABORTED_BY_CALLBACK], true)) {
-                throw new \RuntimeException(__('File troppo grande. Dimensione massima 5MB.'));
+                // OverflowException (a RuntimeException): download() tells it
+                // from a network failure; other callers see the same message.
+                throw new \OverflowException(__('File troppo grande. Dimensione massima 5MB.'));
             }
             $err = curl_error($ch) ?: 'Errore sconosciuto';
             /* curl_close(): no-op since PHP 8.0, deprecated 8.5 */

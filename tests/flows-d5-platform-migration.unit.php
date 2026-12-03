@@ -38,11 +38,18 @@ $check = static function (bool $cond, string $label) use (&$failed, &$passed): v
     else       { $failed++; echo "  FAIL $label\n"; }
 };
 
-$env = Dotenv\Dotenv::parse((string) file_get_contents($ROOT . '/.env'));
-$socket = (string) ($env['DB_SOCKET'] ?? '');
+$dotenv = Dotenv\Dotenv::parse((string) file_get_contents($ROOT . '/.env'));
+// E2E_DB_* first, then .env: the resolution the other suites use
+// (hardeningDbSettings() in tests/helpers/hardening-sandbox-db.php).
+$env = [];
+foreach (['HOST', 'USER', 'PASS', 'NAME', 'PORT', 'SOCKET'] as $part) {
+    $override = getenv('E2E_DB_' . $part);
+    $env['DB_' . $part] = $override !== false && $override !== '' ? $override : (string) ($dotenv['DB_' . $part] ?? '');
+}
+$socket = $env['DB_SOCKET'];
 $connect = static function (?string $database) use ($env, $socket): mysqli {
-    $db = new mysqli($env['DB_HOST'] ?? 'localhost', $env['DB_USER'] ?? '', $env['DB_PASS'] ?? '', $database,
-        (int) ($env['DB_PORT'] ?? 3306), $socket !== '' ? $socket : null);
+    $db = new mysqli($env['DB_HOST'] !== '' ? $env['DB_HOST'] : 'localhost', $env['DB_USER'], $env['DB_PASS'], $database,
+        (int) ($env['DB_PORT'] !== '' ? $env['DB_PORT'] : 3306), $socket !== '' ? $socket : null);
     $db->set_charset('utf8mb4');
     return $db;
 };
@@ -65,7 +72,13 @@ $statements = $splitter->invoke($updaterRef->newInstanceWithoutConstructor(), $m
 
 $texts = require $ROOT . '/config/default_texts.php';
 
-$sandbox = (string) (getenv('E2E_DB_NAME') ?: ($env['DB_NAME'] ?? 'pinakes_test')) . '_d5mig';
+$sandbox = ($env['DB_NAME'] !== '' ? $env['DB_NAME'] : 'pinakes_test') . '_d5mig';
+// Never the configured database: the sandbox is dropped and recreated.
+$realNames = array_map('strtolower', array_filter([$env['DB_NAME'], (string) ($dotenv['DB_NAME'] ?? '')]));
+if (preg_match('/^[A-Za-z0-9_]{1,64}$/', $sandbox) !== 1 || in_array(strtolower($sandbox), $realNames, true)) {
+    fwrite(STDERR, "refusing sandbox database name '{$sandbox}'\n");
+    exit(1);
+}
 $admin = $connect(null);
 $admin->query("DROP DATABASE IF EXISTS `{$sandbox}`");
 $admin->query("CREATE DATABASE `{$sandbox}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
@@ -100,7 +113,8 @@ try {
     /** @return array<string, ?string> "category.key" => value */
     $dump = static function () use ($db): array {
         $out = [];
-        foreach ($db->query('SELECT category, setting_key, setting_value FROM system_settings ORDER BY category, setting_key')->fetch_all(MYSQLI_NUM) as $r) {
+        // The run-once marker of the entity repair (section C) is bookkeeping.
+        foreach ($db->query("SELECT category, setting_key, setting_value FROM system_settings WHERE NOT (category = 'app' AND setting_key = 'installer_entities_decoded') ORDER BY category, setting_key")->fetch_all(MYSQLI_NUM) as $r) {
             $out[$r[0] . '.' . $r[1]] = $r[2];
         }
         return $out;
@@ -193,6 +207,12 @@ try {
         if ($row[0] === 'cookie_banner' && $row[1] === 'accept_all_text') {
             $row[2] = 'Accetta tutti!';
         }
+        // Differs from the default by a trailing space only: an edit, kept.
+        // utf8mb4_bin pads spaces and would call it equal.
+        if ($row[0] === 'contacts' && $row[1] === 'page_content') {
+            $row[2] .= ' ';
+            $trailingEdit = $row[2];
+        }
     }
     unset($row);
     $seed(array_merge($bystanders, [['app', 'locale', 'de_DE']], $edited));
@@ -201,6 +221,10 @@ try {
     $expected = $germanDump;
     $expected['contacts.page_title'] = 'Schreiben Sie uns';
     $expected['cookie_banner.accept_all_text'] = 'Accetta tutti!';
+    $check(isset($trailingEdit) && ($after['contacts.page_content'] ?? null) === $trailingEdit, 'a text that differs from the default by a trailing space is kept');
+    if (isset($trailingEdit)) {
+        $expected['contacts.page_content'] = $trailingEdit;
+    }
     $got = array_intersect_key($after, $germanDump);
     $check($got === $expected, 'every untouched Italian default is now German (' . count(array_diff_assoc($got, $expected)) . ' differences)');
     $check($after['contacts.page_title'] === 'Schreiben Sie uns' && $after['cookie_banner.accept_all_text'] === 'Accetta tutti!', 'texts the administrator edited are kept, even one still in Italian');
@@ -221,6 +245,33 @@ try {
     $before = $dump();
     $migrate();
     $check($dump() === $before, 'installation without a stored language: nothing is rewritten');
+
+    // -----------------------------------------------------------------------
+    echo "\nC. names the old installer stored with HTML entities\n";
+    // Before 0.9.7 the installer passed the library name and the sender name
+    // through htmlspecialchars(ENT_QUOTES) before saving them: every page and
+    // mail escapes them again and showed "dell&#039;Orto".
+    $seed(array_merge(array_filter($bystanders, static fn (array $r): bool => $r[1] !== 'name'), [
+        ['app', 'name', 'Biblioteca dell&#039;Orto &amp; &quot;Amici&quot;'],
+        ['email', 'from_name', 'Biblioteca dell&#039;Orto'],
+        ['email', 'smtp_username', 'user&amp;x'],
+    ]));
+    $migrate();
+    $after = $dump();
+    $check(($after['app.name'] ?? null) === 'Biblioteca dell\'Orto & "Amici"', 'C1 the library name is decoded (' . ($after['app.name'] ?? 'null') . ')');
+    $check(($after['email.from_name'] ?? null) === "Biblioteca dell'Orto", 'C2 the sender name is decoded');
+    $check(($after['email.smtp_username'] ?? null) === 'user&amp;x', 'C3 other settings are left alone');
+    $check(($after['email.from_email'] ?? null) === 'no-reply@example.org', 'C4 bystanders untouched');
+    $migrate();
+    $check($dump() === $after, 'C5 a second run changes nothing');
+    $db->query("UPDATE system_settings SET setting_value = 'Tom &amp;amp; Jerry' WHERE category = 'app' AND setting_key = 'name'");
+    $migrate();
+    $check(($dump()['app.name'] ?? null) === 'Tom &amp;amp; Jerry', 'C6 a name saved after the repair is never decoded again');
+    $seed(array_merge($bystanders, [['email', 'from_name', 'Plain & simple']]));
+    $before = $dump();
+    $migrate();
+    $after = $dump();
+    $check($after === $before, 'C7 names without entities are not touched');
 } finally {
     $db->close();
     $admin->query("DROP DATABASE IF EXISTS `{$sandbox}`");

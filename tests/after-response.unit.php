@@ -22,6 +22,10 @@ declare(strict_types=1);
  *      runs (no buffer, no session left inside it).
  *   G. FPM (finisher seam): client aborts are already ignored and the session
  *      closed when the finisher runs; finalize() changes nothing there.
+ *   H. CGI (cgi-fcgi: mod_fcgid, IIS; plain cgi) and the built-in server
+ *      (cli-server) have no finish call either: they get the mod_php path,
+ *      so a registration does not pay the mail work inside the answer there.
+ *      Plain cli (no client) still runs the work at once.
  *
  * No database. Run: php tests/after-response.unit.php
  */
@@ -208,6 +212,35 @@ AfterResponse::flush();
 $check($abortInFinisher === 1 && $sessionInFinisher === PHP_SESSION_NONE, 'G. the finisher runs with client aborts ignored and the session closed');
 AfterResponse::useFinisherForTests(null);
 ignore_user_abort(false);
+
+echo "H. CGI and the built-in server end the answer by its length\n";
+foreach (['cgi-fcgi', 'cgi', 'cli-server'] as $sapi) {
+    $trace = [];
+    AfterResponse::useSapiForTests($sapi, static function (string $step) use (&$trace): void {
+        $trace[] = $step;
+    });
+    $check(AfterResponse::isDeferring() === true, "H. {$sapi}: isDeferring() is true");
+    $ranAt = null;
+    AfterResponse::defer(static function () use (&$trace, &$ranAt): void {
+        $trace[] = 'run';
+        $ranAt = count($trace);
+    });
+    $check($ranAt === null && AfterResponse::pending() === 1, "H. {$sapi}: defer() queues instead of running inside the answer");
+    $fin = AfterResponse::finalize((new Response())->withHeader('Location', '/done')->withStatus(302));
+    $check($fin->getHeaderLine('Content-Length') === '0' && $fin->getHeaderLine('Connection') === 'close', "H. {$sapi}: finalize() sets Content-Length and Connection: close");
+    ob_start();
+    AfterResponse::flush();
+    $check($trace === ['ignore_user_abort', 'session_close', 'ob_end', 'flush', 'run'], "H. {$sapi}: the answer is flushed before the work (" . implode(',', $trace) . ')');
+    AfterResponse::useSapiForTests(null);
+    ignore_user_abort(false);
+}
+AfterResponse::useSapiForTests('cli');
+$ran = false;
+AfterResponse::defer(static function () use (&$ran): void {
+    $ran = true;
+});
+$check($ran === true && AfterResponse::isDeferring() === false, 'H. plain cli: no client, the work runs at once');
+AfterResponse::useSapiForTests(null);
 
 echo PHP_EOL . ($failed === 0 ? "ALL {$passed} PASS" : "{$failed} FAIL, {$passed} PASS") . PHP_EOL;
 exit($failed === 0 ? 0 : 1);

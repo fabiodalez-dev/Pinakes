@@ -21,6 +21,19 @@ declare(strict_types=1);
  *      and the error names the file.
  *   D. reapplyTriggers() survives a failing statement and applies the others.
  *   E. executePostInstallSql(): ignorable => success, real error => failure.
+ *   F. runMigrations() runs the 0.9.7 settings backfills.
+ *   G. A missing table (1146) is ignorable only for a DROP: dropping something
+ *      from a table that is not there leaves the schema as wanted, while an
+ *      UPDATE / INSERT / ALTER ... ADD on it means the migration did NOT do
+ *      its work: the upgrade fails and the migration is not recorded (also
+ *      through executePostInstallSql()).
+ *   H. scripts/manual-upgrade.php applies the same rule to the same
+ *      statements (its function is loaded from the script's source).
+ *   I. applyPostInstallPatch(): a post-install patch whose SQL really fails
+ *      (1064) is reported (success=false, the SQL error in the result), so the
+ *      update shows a warning; a patch with only ignorable errors stays a
+ *      success. The release lookup and the download are replaced through the
+ *      class's protected seams; the digest check is the real one.
  *
  * Needs a user allowed to create the sandbox database (E2E_MIG_DB, default
  * derived from DB_NAME). Run: php tests/updater-strict-mysqli-ignorable-errors.unit.php
@@ -31,11 +44,20 @@ require dirname(__DIR__) . '/vendor/autoload.php';
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 
 $root = dirname(__DIR__);
-$env = Dotenv\Dotenv::parse((string) file_get_contents($root . '/.env'));
-$socket = getenv('E2E_DB_SOCKET') ?: ($env['DB_SOCKET'] ?? null);
-$sandbox = getenv('E2E_MIG_DB') ?: preg_replace('/^fabiodal_biblioteca_/', 'fabiodal_', (string) $env['DB_NAME']) . '_updstrict';
-if (preg_match('/^[A-Za-z0-9_]+$/', $sandbox) !== 1) {
-    fwrite(STDERR, "invalid sandbox name\n");
+$dotenv = Dotenv\Dotenv::parse((string) file_get_contents($root . '/.env'));
+// E2E_DB_* first, then .env: the resolution the other suites use.
+$cfg = static function (string $part) use ($dotenv): string {
+    $override = getenv('E2E_DB_' . $part);
+    return $override !== false && $override !== '' ? $override : (string) ($dotenv['DB_' . $part] ?? '');
+};
+$socket = $cfg('SOCKET') !== '' ? $cfg('SOCKET') : null;
+$configuredDb = $cfg('NAME');
+$sandbox = getenv('E2E_MIG_DB') ?: preg_replace('/^fabiodal_biblioteca_/', 'fabiodal_', $configuredDb) . '_updstrict';
+// The sandbox is dropped, recreated and dropped again: refuse any name that is
+// the application's database (E2E_DB_NAME or the .env DB_NAME) before a DROP.
+$realNames = array_map('strtolower', array_filter([$configuredDb, (string) ($dotenv['DB_NAME'] ?? '')]));
+if (preg_match('/^[A-Za-z0-9_]{1,64}$/', $sandbox) !== 1 || in_array(strtolower($sandbox), $realNames, true)) {
+    fwrite(STDERR, "refusing sandbox database name '{$sandbox}': invalid, or the configured database\n");
     exit(1);
 }
 
@@ -50,16 +72,16 @@ $tmpRoot = sys_get_temp_dir() . '/pk_updstrict_' . bin2hex(random_bytes(5));
 $migrations = $tmpRoot . '/installer/database/migrations';
 mkdir($migrations, 0700, true);
 
-$host = $env['DB_HOST'] ?? 'localhost';
-$port = (int) ($env['DB_PORT'] ?? 3306);
-$admin = new mysqli($host, $env['DB_USER'], $env['DB_PASS'] ?? '', '', $port, $socket);
+$host = $cfg('HOST') !== '' ? $cfg('HOST') : 'localhost';
+$port = (int) ($cfg('PORT') !== '' ? $cfg('PORT') : 3306);
+$admin = new mysqli($host, $cfg('USER'), $cfg('PASS'), '', $port, $socket);
 $admin->query("DROP DATABASE IF EXISTS `{$sandbox}`");
 $admin->query("CREATE DATABASE `{$sandbox}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
 
 $exit = 1;
 $db = null;
 try {
-    $db = new mysqli($host, $env['DB_USER'], $env['DB_PASS'] ?? '', $sandbox, $port, $socket);
+    $db = new mysqli($host, $cfg('USER'), $cfg('PASS'), $sandbox, $port, $socket);
     $db->set_charset('utf8mb4');
     $db->query('CREATE TABLE pk_strict_t (id INT PRIMARY KEY, a INT NULL, KEY idx_a (a)) ENGINE=InnoDB');
 
@@ -224,6 +246,99 @@ try {
             $_ENV['PLUGIN_ENCRYPTION_KEY'] = $keyBefore;
         }
     }
+
+    // -----------------------------------------------------------------------
+    echo "G. A missing table is ignorable only when the statement drops something\n";
+    // -----------------------------------------------------------------------
+    file_put_contents($migrations . '/migrate_0.0.6.sql', implode("\n", [
+        'ALTER TABLE pk_never_created DROP COLUMN old_col;',      // 1146 on a DROP
+        'DROP INDEX idx_old ON pk_never_created;',                // 1146 on a DROP
+        'ALTER TABLE pk_strict_t ADD COLUMN after_missing_drop INT NULL;',
+        '',
+    ]));
+    $result = $updater->runMigrations('0.0.5', '0.0.6');
+    $check(($result['success'] ?? null) === true && $recorded('0.0.6') && $hasColumn('after_missing_drop'),
+        'DROP on a missing table: the migration completes (error: ' . var_export($result['error'] ?? null, true) . ')');
+
+    foreach ([
+        '0.0.7' => 'UPDATE pk_never_created SET a = 1;',
+        '0.0.8' => "INSERT INTO pk_never_created (a) VALUES (1);",
+        '0.0.9' => 'ALTER TABLE pk_never_created ADD COLUMN b INT NULL;',
+    ] as $version => $statement) {
+        $file = $migrations . '/migrate_' . $version . '.sql';
+        file_put_contents($file, $statement . "\nALTER TABLE pk_strict_t ADD COLUMN after_{$version[4]} INT NULL;\n");
+        $result = $updater->runMigrations('0.0.6', $version);
+        $verb = strtok($statement, ' ');
+        $check(($result['success'] ?? null) === false && !$recorded($version) && !$hasColumn('after_' . $version[4]),
+            "{$verb} on a missing table fails the upgrade and is not recorded (error: " . var_export($result['error'] ?? null, true) . ')');
+        unlink($file);
+    }
+    $r = $call('UPDATE pk_never_created SET a = 1');
+    $check($r['success'] === false, 'executePostInstallSql(): UPDATE on a missing table is a failure');
+    $r = $call('DROP INDEX idx_old ON pk_never_created');
+    $check($r['success'] === true, 'executePostInstallSql(): DROP on a missing table is a success');
+
+    // -----------------------------------------------------------------------
+    echo "H. The standalone upgrader skips the same errors, and only those\n";
+    // -----------------------------------------------------------------------
+    $source = (string) file_get_contents($root . '/scripts/manual-upgrade.php');
+    $from = strpos($source, '// MIGRATION ERRORS');
+    $to = strpos($source, '// POST-UPGRADE SETTINGS BACKFILLS');
+    $cliRule = null;
+    if ($from !== false && $to !== false && $to > $from) {
+        $fixture = tempnam(sys_get_temp_dir(), 'mu_ignorable_');
+        file_put_contents($fixture, "<?php\nnamespace ManualUpgradeIgnorable;\n" . substr($source, $from, $to - $from));
+        require $fixture;
+        unlink($fixture);
+        $cliRule = function_exists('ManualUpgradeIgnorable\\migrationErrorIsIgnorable') ? 'ManualUpgradeIgnorable\\migrationErrorIsIgnorable' : null;
+    }
+    $check($cliRule !== null, 'manual-upgrade.php has its migration-error rule');
+    foreach ([
+        [1146, 'ALTER TABLE pk_never_created DROP COLUMN old_col', true],
+        [1146, "-- comment\nDROP INDEX idx_old ON pk_never_created", true],
+        [1146, 'UPDATE pk_never_created SET a = 1', false],
+        [1146, 'INSERT INTO pk_never_created (a) VALUES (1)', false],
+        [1146, 'ALTER TABLE pk_never_created ADD COLUMN b INT NULL', false],
+        [1146, 'ALTER TABLE pk_never_created DROP COLUMN a, ADD COLUMN b INT', false],
+        [1060, 'ALTER TABLE pk_strict_t ADD COLUMN a INT NULL', true],
+        [1054, 'UPDATE pk_strict_t SET no_such_column = 1', false],
+    ] as [$errno, $statement, $expected]) {
+        $verdict = $cliRule === null ? null : $cliRule($errno, $statement);
+        $check($verdict === $expected, sprintf('CLI: %d on "%s" is %s', $errno, strtok($statement, "\n") === '-- comment' ? 'DROP INDEX (after a comment)' : $statement, $expected ? 'skipped' : 'fatal'));
+    }
+
+    // -----------------------------------------------------------------------
+    echo "I. A post-install patch whose SQL fails is reported\n";
+    // -----------------------------------------------------------------------
+    $patchUpdater = static function (string $patchPhp) use ($db, $tmpRoot): \App\Support\Updater {
+        $u = new class ($db) extends \App\Support\Updater {
+            public string $patchPhp = '';
+            protected function getReleaseByVersion(string $version): ?array
+            {
+                return ['assets' => [[
+                    'name' => 'post-install-patch.php',
+                    'browser_download_url' => 'https://example.invalid/post-install-patch.php',
+                    'digest' => 'sha256:' . hash('sha256', $this->patchPhp),
+                ]]];
+            }
+            protected function downloadPatchFile(string $url): ?string
+            {
+                return $this->patchPhp;
+            }
+        };
+        $u->patchPhp = $patchPhp;
+        $prop = new ReflectionProperty(\App\Support\Updater::class, 'rootPath');
+        $prop->setValue($u, $tmpRoot);
+        return $u;
+    };
+    @mkdir($tmpRoot . '/storage/tmp', 0775, true);
+    $r = $patchUpdater("<?php return ['sql' => ['THIS IS NOT SQL AT ALL', 'ALTER TABLE pk_strict_t ADD COLUMN post_patch_ok INT NULL']];")
+        ->applyPostInstallPatch('9.9.9');
+    $check(($r['success'] ?? null) === false, 'a failing patch statement makes the result a failure (the update shows a warning)');
+    $check(is_string($r['error'] ?? null) && stripos((string) $r['error'], 'syntax') !== false, 'the result carries the SQL error (' . var_export($r['error'] ?? null, true) . ')');
+    $check($hasColumn('post_patch_ok'), 'the statements after it still ran');
+    $r = $patchUpdater("<?php return ['sql' => ['ALTER TABLE pk_strict_t ADD COLUMN a INT NULL']];")->applyPostInstallPatch('9.9.9');
+    $check(($r['success'] ?? null) === true && ($r['error'] ?? null) === null, 'a patch with only an ignorable error (1060) is still a success');
 
     $exit = $failed === 0 ? 0 : 1;
 } catch (\Throwable $e) {

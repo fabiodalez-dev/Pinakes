@@ -19,9 +19,14 @@ declare(strict_types=1);
  * installation root. copy() is shadowed in the App\Support namespace so a
  * write failure can be injected at a chosen file.
  *
- *   A. backup -> "update" -> rollback: every replaced path is the old one.
- *   B. A restore copy that fails: the exception surfaces, the destination
- *      still holds every file it had, nothing is left half-restored.
+ *   A. backup -> "update" -> rollback: every replaced path is the old one,
+ *      including the root .htaccess, storage/.htaccess, bin/, data/ and
+ *      public/installer/ that the release package also ships.
+ *   B. The copy staged next to a directory cannot be written (no room for a
+ *      SECOND copy of vendor/ on a nearly full disk): the rollback falls back
+ *      to overwriting in place and the old version is there all the same.
+ *      When even the in-place copy fails, the failure is reported, no file
+ *      is missing and the backup is kept for a retry.
  *   C. A rollback copy written by the PREVIOUS version (six directories and
  *      version.json, nothing else) is still restored without error; what it
  *      does not contain is left as it is.
@@ -30,9 +35,13 @@ declare(strict_types=1);
  *      backup, and nothing else is affected.
  *   E. A directory whose restore really fails does not stop the rollback:
  *      the following directories, both front controllers and version.json
- *      are still restored, and ONE exception at the end names what failed.
+ *      are still restored, ONE exception at the end names what failed, and
+ *      the directory that failed has lost no file.
  *   F. A file with ".." inside its NAME (a..b.json) is backed up and
  *      restored; only a ".." path SEGMENT is a traversal.
+ *   G. Symbolic links the operator put in a restored directory (a plugin
+ *      linked into storage/plugins) are still there after the rollback,
+ *      whether the directory was swapped by rename or restored in place.
  *
  * No database needed. Run: php tests/flows-d5-updater-rollback-files.unit.php
  */
@@ -40,8 +49,12 @@ declare(strict_types=1);
 namespace App\Support {
     function copy(string $from, string $to, $context = null): bool
     {
-        $needle = $GLOBALS['pkFailCopyOf'] ?? null;
-        if (is_string($needle) && str_ends_with(str_replace('\\', '/', $from), $needle)) {
+        $fromHit = false;
+        foreach ((array) ($GLOBALS['pkFailCopyOf'] ?? []) as $needle) {
+            $fromHit = $fromHit || str_ends_with(str_replace('\\', '/', $from), (string) $needle);
+        }
+        $into = $GLOBALS['pkFailCopyInto'] ?? null;
+        if ($fromHit || (is_string($into) && str_contains(str_replace('\\', '/', $to), $into))) {
             // What a full disk does: a warning and false.
             @trigger_error('copy(): write failed: No space left on device', E_USER_WARNING);
             return false;
@@ -136,6 +149,11 @@ namespace {
         'storage/plugins/z39-server/plugin.json' => 'old bundled plugin',
         'storage/plugins/z39-server/src/S.php'   => 'old bundled plugin class',
         'storage/plugins/my-own/plugin.json'     => 'user plugin',
+        '.htaccess'                         => 'old root htaccess',
+        'storage/.htaccess'                 => 'old storage htaccess',
+        'bin/pinakes'                       => 'old bin',
+        'data/dewey/levels.json'            => 'old dewey data',
+        'public/installer/index.php'        => 'old public installer',
         'version.json'                      => '{"version":"1.0.0"}',
     ];
     /** What copyDirectory() + updateBundledPlugins() do to the tree. */
@@ -192,6 +210,11 @@ namespace {
             'app/Support/A.php'                        => 'app/',
             'vendor/autoload.php'                      => 'vendor/',
             'version.json'                             => 'version.json',
+            '.htaccess'                                => 'the root .htaccess',
+            'storage/.htaccess'                        => 'storage/.htaccess',
+            'bin/pinakes'                              => 'bin/',
+            'data/dewey/levels.json'                   => 'data/',
+            'public/installer/index.php'               => 'public/installer/',
         ] as $relative => $label) {
             $check(($after[$relative] ?? null) === $oldFiles[$relative], "{$label} is back to the old version");
         }
@@ -204,15 +227,48 @@ namespace {
         $check($leftovers === [], 'no staging directory is left behind');
 
         // -------------------------------------------------------------------
-        echo "B. A restore copy that fails does not destroy the destination\n";
+        echo "B. No room for the staged copy: the rollback restores in place\n";
         // -------------------------------------------------------------------
         $root = $mkRoot('b');
+        $before = $tree($root);
+        $updater = $mkUpdater($root);
+        $backup = (string) $call($updater, 'backupAppFiles');
+        $applyUpdate($root);
+
+        // Every copy written NEXT TO a destination (".<dir>.rollback-*", also
+        // the front controllers' staging file) fails, as on a disk with no
+        // room for a second vendor/; overwriting the files in place works.
+        $GLOBALS['pkFailCopyInto'] = '.rollback-';
+        $thrown = null;
+        try {
+            $call($updater, 'restoreAppFiles', [$backup]);
+        } catch (\Throwable $e) {
+            $thrown = $e;
+        } finally {
+            $GLOBALS['pkFailCopyInto'] = null;
+        }
+        $after = $tree($root);
+        $check($thrown === null, 'the rollback completes without error' . ($thrown === null ? '' : ' — ' . substr($thrown->getMessage(), 0, 120)));
+        foreach ([
+            'app/Support/A.php'          => 'app/',
+            'vendor/autoload.php'        => 'vendor/',
+            'public/assets/main.css'     => 'public/assets',
+            'public/index.php'           => 'the front controller',
+            'index.php'                  => 'the root index.php',
+            'version.json'               => 'version.json',
+        ] as $relative => $label) {
+            $check(($after[$relative] ?? null) === $oldFiles[$relative], "{$label} is back to the old version");
+        }
+        $check($after === $before, 'the whole tree is byte-identical to the one before the update');
+        $leftovers = array_filter(array_keys($after), static fn (string $p): bool => str_contains($p, '.rollback-') || str_contains($p, '.replaced-'));
+        $check($leftovers === [], 'the partial staged copy was cleaned up');
+
+        // B2. The disk is really full: even the in-place overwrite fails.
+        $root = $mkRoot('b2');
         $updater = $mkUpdater($root);
         $backup = (string) $call($updater, 'backupAppFiles');
         $applyUpdate($root);
         $updated = $tree($root);
-
-        // The disk fills up while app/ is being copied back.
         $GLOBALS['pkFailCopyOf'] = '/app/Support/B.php';
         $thrown = null;
         try {
@@ -224,10 +280,9 @@ namespace {
         }
         $after = $tree($root);
         $check($thrown !== null, 'the failed rollback is reported');
-        $appBefore = array_filter($updated, static fn (string $p): bool => str_starts_with($p, 'app/'), ARRAY_FILTER_USE_KEY);
-        $appAfter = array_filter($after, static fn (string $p): bool => str_starts_with($p, 'app/'), ARRAY_FILTER_USE_KEY);
-        $check(count($appAfter) === count($appBefore) && count($appAfter) === 4, 'app/ still has every file (' . count($appAfter) . ' of ' . count($appBefore) . ')');
-        $check($appAfter === $appBefore, 'app/ is exactly as it was before the rollback attempt');
+        $appBefore = array_keys(array_filter($updated, static fn (string $p): bool => str_starts_with($p, 'app/'), ARRAY_FILTER_USE_KEY));
+        $appAfter = array_keys(array_filter($after, static fn (string $p): bool => str_starts_with($p, 'app/'), ARRAY_FILTER_USE_KEY));
+        $check(array_diff($appBefore, $appAfter) === [], 'no file of app/ is missing (' . count($appAfter) . ' of ' . count($appBefore) . ')');
         $leftovers = array_filter(array_keys($after), static fn (string $p): bool => str_contains($p, '.rollback-') || str_contains($p, '.replaced-'));
         $check($leftovers === [], 'the partial copy was cleaned up');
         $check(is_dir($backup) && is_file($backup . '/app/Support/A.php'), 'the backup is still there for a manual restore');
@@ -235,7 +290,8 @@ namespace {
         // A second attempt, with room on the disk, completes the rollback.
         $call($updater, 'restoreAppFiles', [$backup]);
         $final = $tree($root);
-        $check(($final['app/Support/B.php'] ?? null) === 'old B' && ($final['public/index.php'] ?? null) === 'old front controller', 'a retry completes the rollback');
+        $check(($final['app/Support/B.php'] ?? null) === 'old B' && ($final['public/index.php'] ?? null) === 'old front controller'
+            && !isset($final['app/Support/NewInThisRelease.php']), 'a retry completes the rollback');
 
         // -------------------------------------------------------------------
         echo "C. A rollback copy made by the previous version still restores\n";
@@ -314,6 +370,7 @@ namespace {
         $updater = $mkUpdater($root);
         $backup = (string) $call($updater, 'backupAppFiles');
         $applyUpdate($root);
+        $updated = $tree($root);
         // app/ is the FIRST directory of the list: everything else comes after it.
         $GLOBALS['pkFailCopyOf'] = '/app/Support/B.php';
         $thrown = null;
@@ -338,15 +395,16 @@ namespace {
         ] as $relative => $label) {
             $check(($after[$relative] ?? null) === $oldFiles[$relative], "{$label} is still restored");
         }
-        $check(($after['app/Support/A.php'] ?? null) === 'NEW A' && isset($after['app/Support/NewInThisRelease.php']), 'the directory that failed is left whole, as it was');
+        $appBefore = array_keys(array_filter($updated, static fn (string $p): bool => str_starts_with($p, 'app/'), ARRAY_FILTER_USE_KEY));
+        $appAfter = array_keys(array_filter($after, static fn (string $p): bool => str_starts_with($p, 'app/'), ARRAY_FILTER_USE_KEY));
+        $check($appBefore !== [] && array_diff($appBefore, $appAfter) === [], 'the directory that failed has lost no file (' . count($appAfter) . ' of ' . count($appBefore) . ')');
 
         // Two failures: both are reported, in one exception.
         $root = $mkRoot('e2');
         $updater = $mkUpdater($root);
         $backup = (string) $call($updater, 'backupAppFiles');
         $applyUpdate($root);
-        $GLOBALS['pkFailCopyOf'] = '/Support/B.php';
-        $GLOBALS['pkFailRenameOf'] = ['/public/index.php'];
+        $GLOBALS['pkFailCopyOf'] = ['/Support/B.php', '/public/index.php'];
         $thrown = null;
         try {
             $call($updater, 'restoreAppFiles', [$backup]);
@@ -359,6 +417,23 @@ namespace {
         $after = $tree($root);
         $check($thrown !== null && str_contains($thrown->getMessage(), 'app') && str_contains($thrown->getMessage(), 'public/index.php'), 'two failures are listed in the same exception');
         $check(($after['index.php'] ?? null) === 'old root index' && ($after['version.json'] ?? null) === $oldFiles['version.json'], 'and what follows them is restored all the same');
+
+        // A front controller that cannot be renamed over is overwritten instead.
+        $root = $mkRoot('e3');
+        $updater = $mkUpdater($root);
+        $backup = (string) $call($updater, 'backupAppFiles');
+        $applyUpdate($root);
+        $GLOBALS['pkFailRenameOf'] = ['/public/index.php'];
+        $thrown = null;
+        try {
+            $call($updater, 'restoreAppFiles', [$backup]);
+        } catch (\Throwable $e) {
+            $thrown = $e;
+        } finally {
+            $GLOBALS['pkFailRenameOf'] = [];
+        }
+        $after = $tree($root);
+        $check($thrown === null && ($after['public/index.php'] ?? null) === 'old front controller', 'a front controller that cannot be renamed over is still restored');
 
         // -------------------------------------------------------------------
         echo "F. \"..\" inside a file name is not a path traversal\n";
@@ -397,8 +472,41 @@ namespace {
         $ask = static fn (string $path): ?bool => $isTraversal === null ? null : (bool) $isTraversal->invoke(null, $path);
         $check($ask('../public/index.php') === true && $ask('app/../../etc/passwd') === true && $ask('app\\..\\x.php') === true && $ask('..') === true, 'a real ".." segment is still refused (also with backslashes)');
         $check($ask('data/a..b.json') === false && $ask('notes..old.txt') === false && $ask('v1...final/x') === false, 'names that merely contain dots are accepted');
+
+        // -------------------------------------------------------------------
+        echo "G. Symbolic links in a restored directory survive the rollback\n";
+        // -------------------------------------------------------------------
+        foreach (['swapped by rename' => [], 'restored in place' => ['/storage/plugins']] as $how => $refuseRename) {
+            $root = $mkRoot('g' . count($refuseRename));
+            // A plugin kept outside the installation and linked in, and a
+            // linked file inside a bundled plugin.
+            $external = $tmpRoot . '/external-' . count($refuseRename);
+            $write($external, ['linked-plugin/plugin.json' => 'external plugin']);
+            symlink($external . '/linked-plugin', $root . '/storage/plugins/linked-plugin');
+            symlink($external . '/linked-plugin/plugin.json', $root . '/storage/plugins/z39-server/extra.json');
+            $updater = $mkUpdater($root);
+            $backup = (string) $call($updater, 'backupAppFiles');
+            $applyUpdate($root);
+            $GLOBALS['pkFailRenameOf'] = $refuseRename;
+            $thrown = null;
+            try {
+                $call($updater, 'restoreAppFiles', [$backup]);
+            } catch (\Throwable $e) {
+                $thrown = $e;
+            } finally {
+                $GLOBALS['pkFailRenameOf'] = [];
+            }
+            $link = $root . '/storage/plugins/linked-plugin';
+            $fileLink = $root . '/storage/plugins/z39-server/extra.json';
+            $check($thrown === null, "{$how}: the rollback completes" . ($thrown === null ? '' : ' — ' . $thrown->getMessage()));
+            $check(is_link($link) && readlink($link) === $external . '/linked-plugin', "{$how}: the linked plugin directory is still a link to the same place");
+            $check(is_link($fileLink) && readlink($fileLink) === $external . '/linked-plugin/plugin.json', "{$how}: a linked file inside a restored plugin is still there");
+            $check(@file_get_contents($external . '/linked-plugin/plugin.json') === 'external plugin', "{$how}: what the link points to is untouched");
+            $check(@file_get_contents($root . '/storage/plugins/z39-server/plugin.json') === 'old bundled plugin', "{$how}: the directory itself is back to the old version");
+        }
     } finally {
         $GLOBALS['pkFailCopyOf'] = null;
+        $GLOBALS['pkFailCopyInto'] = null;
         $GLOBALS['pkFailRenameOf'] = [];
         if (is_dir($tmpRoot)) {
             $rm($tmpRoot);

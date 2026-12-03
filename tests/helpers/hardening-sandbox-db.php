@@ -24,14 +24,17 @@ declare(strict_types=1);
  */
 function hardeningDbSettings(): array
 {
+    require_once dirname(__DIR__, 2) . '/vendor/autoload.php';
+    // Decoded like the application does (vlucas/phpdotenv): quotes and
+    // escapes, so a password such as "p\$ss" reaches MySQL as p$ss.
     $dotenv = [];
-    foreach (preg_split('/\r?\n/', (string) @file_get_contents(dirname(__DIR__, 2) . '/.env')) ?: [] as $line) {
-        $line = trim($line);
-        if ($line === '' || $line[0] === '#' || !str_contains($line, '=')) {
-            continue;
+    $raw = (string) @file_get_contents(dirname(__DIR__, 2) . '/.env');
+    if ($raw !== '') {
+        try {
+            $dotenv = \Dotenv\Dotenv::parse($raw);
+        } catch (\Throwable) {
+            $dotenv = [];
         }
-        [$k, $v] = explode('=', $line, 2);
-        $dotenv[trim($k)] = trim(trim($v), "\"'");
     }
     $cfg = static fn (string $e2e, string $plain): string => (string) (getenv($e2e) ?: ($dotenv[$plain] ?? ''));
     return [

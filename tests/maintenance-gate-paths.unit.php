@@ -34,13 +34,17 @@ foreach ([
     '/', '/catalogo', '/login/x/42', '/logout/x/42', '/accedi/x/42', '/esci/some-book/42',
     '/assets/x/42', '/login/anything', '/loginx', '/logout-everything', '/favicon.ico/x/42',
     '/admin/updatesx', '/admin/books', '/api/books/1/availability', '/login/x/42?next=/admin',
+    // The book catch-all /{authorSlug}/{bookSlug}/{id} answers here too.
+    '/admin/updates/42', '/admin/updates/42/', '/admin/updates/42?x=1',
+    // The router decodes the path once (rawurldecode) before matching.
+    '/assets/x/%34%32', '/admin/updates/%342', '/assets%2Fx%2F42', '/%61dmin/updates/42',
 ] as $uri) {
     $check(!MaintenanceGate::allows($uri, $auth), "{$uri} is held");
 }
 
 echo "B. Still reachable\n";
 foreach ([
-    '/admin/updates', '/admin/updates/status', '/admin/updates/maintenance/clear',
+    '/admin/updates', '/admin/updates/status', '/admin/updates/maintenance/clear', '/assets/app%20file.js', '/%61dmin/updates/status',
     '/admin/updates/backup/restore-upload', '/admin/updates?tab=backups',
     '/assets/main.css', '/assets/tinymce/tinymce.min.js', '/assets/main.css?v=0.9.7',
     '/favicon.ico', '/login', '/logout', '/login?error=private_mode', '/login/',

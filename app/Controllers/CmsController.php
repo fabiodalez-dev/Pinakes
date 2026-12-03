@@ -265,9 +265,24 @@ class CmsController
             if (empty($url)) {
                 return true; // Empty URLs are allowed
             }
+            // No control characters: browsers drop tabs and newlines inside a
+            // scheme, so `java\tscript:` would still run.
+            if (preg_match('/[\x00-\x1F\x7F]/', $url)) {
+                return false;
+            }
             // Allow only relative URLs starting with / or valid full URLs
             if (preg_match('/^\/[^\/]/', $url)) {
                 return true; // Relative URL
+            }
+            // A button that writes to or calls the library. Allow-listed by
+            // shape (an address, a phone number), so no other scheme and no
+            // entity-encoded `javascript&#58;` can pass as one; the views
+            // print these as they are instead of through url().
+            if (preg_match('/^mailto:[^\s@<>"\'&]+@[^\s@<>"\'&?]+(\?[^\s<>"\']*)?$/i', $url)) {
+                return true;
+            }
+            if (preg_match('/^tel:\+?[0-9][0-9 .\-()\/]{2,30}$/i', $url)) {
+                return true;
             }
             // filter_var() alone calls `javascript://x/%0aalert(1)` a valid URL:
             // it has a scheme, a host and a path. The link is printed on the

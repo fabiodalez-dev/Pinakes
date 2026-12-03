@@ -841,6 +841,7 @@ class SettingsController
     private function resolveContactSettings(SettingsRepository $repository): array
     {
         $config = ConfigStore::get('contacts', []);
+        $storedSecret = trim((string) $repository->get('contacts', 'recaptcha_secret_key', ''));
         return [
             'page_title' => $repository->get('contacts', 'page_title', $config['page_title'] ?? 'Contattaci'),
             'page_content' => $repository->get('contacts', 'page_content', $config['page_content'] ?? ''),
@@ -852,7 +853,13 @@ class SettingsController
             // The secret itself never travels to the view, encrypted or not:
             // the page only needs to know whether one is stored.
             'recaptcha_secret_key' => '',
-            'recaptcha_secret_set' => trim((string) $repository->get('contacts', 'recaptcha_secret_key', '')) !== '',
+            'recaptcha_secret_set' => $storedSecret !== '',
+            // Stored but not decryptable (APP_KEY / PLUGIN_ENCRYPTION_KEY
+            // changed or lost): ConfigStore fails closed and every form with
+            // reCAPTCHA refuses its submissions. The page must say so, or it
+            // only shows the key as "already set".
+            'recaptcha_secret_unreadable' => $storedSecret !== ''
+                && SettingsEncryption::decrypt($storedSecret, 'contacts', 'recaptcha_secret_key') === null,
             'notification_email' => $repository->get('contacts', 'notification_email', $config['notification_email'] ?? ''),
         ];
     }

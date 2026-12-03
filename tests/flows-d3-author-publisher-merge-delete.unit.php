@@ -160,6 +160,56 @@ $m2 = $mkAuthor('NameB');
 $r = $mergeRequest('autori', ['ids' => [$m1, $m2], 'primary_id' => $m1, 'new_name' => ['array']]);
 $t->check($r['threw'] === null && $r['status'] !== 500, 'a new_name that is not a string is not a 500', $r['threw'] ?? ('HTTP ' . $r['status']));
 
+// ── A3.5 MergeHelper: a primary_id that is not a usable id ───────────────────
+// A primary_id like [13] used to become null: the "is it in the list" check
+// was skipped and the repository picked the lowest id as survivor, deleting
+// the others for good. Anything given that is not a positive integer in the
+// selection is a 400 before any write. Absent, null and '' (an untouched form
+// field) all mean "no choice": the survivor is picked automatically.
+$t->section('A3.5 MergeHelper: an unusable primary_id is refused before any write');
+foreach (['autori' => [$mkAuthor, $authorExists], 'editori' => [$mkPublisher, $publisherExists]] as $entity => [$make, $exists]) {
+    // Each case gets its own pair: a case that wrongly merges must not make
+    // the following ones fail for a reason of its own.
+    $cases = [
+        'an array [id]' => static fn (int $high): mixed => [$high],
+        'a nested array' => static fn (int $high): mixed => ['id' => $high],
+        'text' => static fn (int $high): mixed => 'abc',
+        'digits then text' => static fn (int $high): mixed => $high . 'abc',
+        'a boolean' => static fn (int $high): mixed => true,
+        'a fraction' => static fn (int $high): mixed => $high + 0.5,
+        'zero' => static fn (int $high): mixed => 0,
+        'a negative id' => static fn (int $high): mixed => -$high,
+        'an id outside the selection' => static fn (int $high): mixed => $high + 1000000,
+    ];
+    foreach ($cases as $label => $primaryFor) {
+        foreach (['form' => false, 'JSON' => true] as $shape => $asJson) {
+            $low = $make('PrimLow');
+            $high = $make('PrimHigh');
+            $payload = ['ids' => [$low, $high], 'primary_id' => $primaryFor($high)];
+            if ($asJson) {
+                $request = $factory->createServerRequest('POST', "/api/{$entity}/merge")
+                    ->withHeader('Content-Type', 'application/json')
+                    ->withBody((new Slim\Psr7\Factory\StreamFactory())->createStream((string) json_encode($payload)));
+                $response = MergeHelper::handleMergeRequest($request, new SlimResponse(), $db, $entity);
+                $r = ['status' => $response->getStatusCode(), 'body' => json_decode((string) $response->getBody(), true)];
+            } else {
+                $r = $mergeRequest($entity, $payload);
+            }
+            $t->check($r['status'] === 400 && $exists($low) && $exists($high), "{$entity}, {$shape}: primary_id as {$label} is a 400 and both are kept", json_encode($r));
+        }
+    }
+    foreach (['absent' => [], 'null' => ['primary_id' => null], 'empty string' => ['primary_id' => '']] as $label => $extra) {
+        $a = $make('AutoA');
+        $b = $make('AutoB');
+        $r = $mergeRequest($entity, ['ids' => [$a, $b]] + $extra);
+        $t->check($r['status'] === 200 && ($r['body']['success'] ?? null) === true && $exists($a) !== $exists($b), "{$entity}: primary_id {$label} merges with an automatic survivor", json_encode($r));
+    }
+    $low = $make('StrLow');
+    $high = $make('StrHigh');
+    $r = $mergeRequest($entity, ['ids' => [$low, $high], 'primary_id' => (string) $high]);
+    $t->check($r['status'] === 200 && ($r['body']['primary_id'] ?? null) === $high && $exists($high) && !$exists($low), "{$entity}: a numeric string in the selection is honoured", json_encode($r));
+}
+
 // ── A3.4 regression: a regular merge ─────────────────────────────────────────
 $t->section('A3.4 a regular merge still moves the books');
 $keep = $mkAuthor('Keep');

@@ -1510,6 +1510,34 @@ class LibraryThingImportController
         return null;
     }
 
+    /**
+     * The row's Book Id when the row carries no ISBN/EAN at all and that id is
+     * a live book whose title differs from the row's, otherwise null. A row
+     * WITH identifiers that match nothing is a different book (a LibraryThing
+     * id that happens to equal a local one) and is created as usual.
+     */
+    private function bookIdWithAnotherTitle(\mysqli $db, array $data): ?int
+    {
+        foreach (['isbn13', 'isbn10', 'ean'] as $column) {
+            if (trim((string) ($data[$column] ?? '')) !== '') {
+                return null;
+            }
+        }
+        if (empty($data['id']) || !is_numeric($data['id'])) {
+            return null;
+        }
+        $id = (int) $data['id'];
+        $stmt = $db->prepare("SELECT titolo FROM libri WHERE id = ? AND deleted_at IS NULL LIMIT 1");
+        $stmt->bind_param('i', $id);
+        $stmt->execute();
+        $row = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
+        if (!is_array($row) || self::sameTitle((string) $row['titolo'], (string) ($data['titolo'] ?? ''))) {
+            return null;
+        }
+        return $id;
+    }
+
     private function upsertBook(\mysqli $db, array $data, ?int $editorId, ?int $genreId): array
     {
         $existingBookId = $this->findExistingBook($db, $data);
@@ -1524,6 +1552,21 @@ class LibraryThingImportController
                 __('Riga non importata: ISBN o EAN già assegnato a un altro libro del catalogo (ID %d).'),
                 $ownerId
             ));
+        }
+
+        // A row with no ISBN/EAN whose Book Id is a live book with another
+        // title: the Book Id is its only key and the title does not confirm
+        // it. Updating could overwrite an unrelated book, inserting would
+        // silently duplicate this one (an export re-imported after fixing a
+        // typo in the title). Refused and reported, like the case above.
+        if ($existingBookId === null) {
+            $conflictId = $this->bookIdWithAnotherTitle($db, $data);
+            if ($conflictId !== null) {
+                throw new \RuntimeException(sprintf(
+                    __('Riga non importata: il Book Id %d corrisponde a un libro del catalogo con un altro titolo.'),
+                    $conflictId
+                ));
+            }
         }
 
         if ($existingBookId !== null) {

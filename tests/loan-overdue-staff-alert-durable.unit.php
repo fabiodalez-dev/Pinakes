@@ -356,6 +356,39 @@ try {
         unset($mailbox->failing[$adminEmail]);
         $check($failedSend === false, 'I6 notifyAdminsOverdue() reports an e-mail no admin received');
         $check($service->notifyAdminsOverdue($loanJ) === true, 'I7 and a delivered one');
+
+        // ── L. The reader is reached, staff are not ──────────────────────
+        // The reader's notice settled the loan (flag 1) whatever became of
+        // the staff alert: with both staff channels down the loan left every
+        // later run and staff never heard of it. Now it waits in state 3
+        // ("reader notified, staff to alert"): later runs retry the staff
+        // alert only, and recalls follow it as they follow a settled loan.
+        echo "L. Staff could not be alerted, the reader was\n";
+        [$readerLId, $readerL] = $makeUser();
+        $loanL = $makeLoan($readerLId, $day(-5));
+        // Reader without an address: the one of section F (the e-mail column is unique).
+        $loanM = $makeLoan($noAddrId, $day(-5));
+        $mailbox->failing[$adminEmail] = true;
+        $db->query('RENAME TABLE admin_notifications TO admin_notifications_off');
+        try {
+            $service->sendOverdueLoanNotifications();
+        } finally {
+            $db->query('RENAME TABLE admin_notifications_off TO admin_notifications');
+            unset($mailbox->failing[$adminEmail]);
+        }
+        $check($delivered($readerL, 'loan_overdue_notification', $loanL) === 1 && $staffMails($loanL) === 0 && $notices($loanL) === 0,
+            'L1 first run: the reader is notified, neither staff channel went out');
+        $check($flag($loanL) === 3 && $flag($loanM) === 3, 'L2 both loans wait for the staff alert (state 3)', 'L=' . $flag($loanL) . ' M=' . $flag($loanM));
+        $service->sendOverdueLoanNotifications();
+        $check($staffMails($loanL) === 1 && $notices($loanL) === 1 && $staffMails($loanM) === 1,
+            'L3 next run: staff are alerted for both', 'L=' . $staffMails($loanL) . ' M=' . $staffMails($loanM));
+        $check($delivered($readerL, 'loan_overdue_notification', $loanL) === 1, 'L4 … and the reader is not notified a second time');
+        $check($flag($loanL) === 1 && $flag($loanM) === 1, 'L5 both loans are settled');
+        $service->sendOverdueLoanNotifications();
+        $check($staffMails($loanL) === 1 && $staffMails($loanM) === 1, 'L6 a further run sends nothing');
+        $db->query("UPDATE prestiti SET overdue_notification_sent = 3 WHERE id = {$loanL}");
+        $service->sendLoanRecalls();
+        $check($delivered($readerL, 'loan_recall_notification', $loanL) === 1, 'L7 a loan waiting for the staff alert still gets its recall: the reader had the first notice');
     });
 } catch (Throwable $e) {
     $fatal = $e;

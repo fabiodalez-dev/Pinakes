@@ -35,7 +35,7 @@ I18n::setLocale('it_IT');
 
 $sandbox = flowsSandbox('users', [
     'utenti', 'user_sessions', 'prestiti', 'movimenti_lettore', 'feedback', 'languages', 'system_settings',
-    'email_templates', 'email_delivery_outbox', 'registrazione_campi', 'utenti_campi_valori', 'ruoli', 'tipologie_lettore', 'libri',
+    'email_templates', 'email_delivery_outbox', 'registrazione_campi', 'utenti_campi_valori', 'ruoli', 'tipologie_lettore', 'libri', 'import_logs',
 ]);
 $db = $sandbox['db'];
 
@@ -174,21 +174,21 @@ try {
     flowsCheck(!$detailsHas($staff, 'staff', $other), 'M4.2 staff do not: the edit form would answer 403');
     flowsCheck($detailsHas($staff, 'staff', $staff), 'M4.3 staff see it on their own record, which they may edit');
 
-    /** The edit rule the list page hands to its row renderer (JSON in the page; the rows are drawn by DataTables). */
-    $listScope = static function (int $viewer, string $tipo) use ($db, $as): ?array {
+    /** Per row of the list API (what the page's row renderer draws the link from): id => can_edit. */
+    $listEditable = static function (int $viewer, string $tipo) use ($db, $as): array {
         $as($viewer, $tipo);
-        $html = (string) (new UsersController())->index(flowsRequest('GET', '/admin/users'), new SlimResponse(), $db)->getBody();
-        if (preg_match('~const userEditScope = (\{[^;]*\});~', $html, $m) !== 1) {
-            return null;
+        $response = (new \App\Controllers\UtentiApiController())->list(flowsRequest('GET', '/api/utenti', [], [], ['start' => '0', 'length' => '500']), new SlimResponse(), $db);
+        $out = [];
+        foreach ((array) (json_decode((string) $response->getBody(), true)['data'] ?? []) as $row) {
+            $out[(int) $row['id']] = $row['can_edit'] ?? null;
         }
-        $decoded = json_decode($m[1], true);
-        return is_array($decoded) ? $decoded : null;
+        return $out;
     };
-    $scope = $listScope($staff, 'staff');
-    flowsCheck($scope !== null && ($scope['all'] ?? null) === false && (int) ($scope['own'] ?? 0) === $staff,
-        'M4.4 the list tells its rows that staff edit their own account only', json_encode($scope));
-    $scope = $listScope($admin, 'admin');
-    flowsCheck($scope !== null && ($scope['all'] ?? null) === true, 'M4.5 … and that an administrator edits every row', json_encode($scope));
+    $rows = $listEditable($staff, 'staff');
+    flowsCheck(($rows[$staff] ?? null) === true && ($rows[$other] ?? null) === false && count(array_filter($rows, static fn ($v): bool => $v === true)) === 1,
+        'M4.4 the list offers staff the edit link on their own account only', json_encode([$staff => $rows[$staff] ?? null, $other => $rows[$other] ?? null]));
+    $rows = $listEditable($admin, 'admin');
+    flowsCheck($rows !== [] && !in_array(false, $rows, true) && !in_array(null, $rows, true), 'M4.5 … and an administrator on every row', json_encode($rows));
 
     // ─────────────────────────────────────────────────────────────────────
     flowsSection('M4. The "waiting for approval" box');
@@ -217,10 +217,34 @@ try {
     flowsCheck(str_contains($html, "L'invito non è partito") || str_contains($html, 'L&#039;invito non è partito'), 'M3e.0 the "invitation not sent" notice is shown');
     flowsCheck(!str_contains($html, 'invia di nuovo l') && str_contains($html, 'Password dimenticata'),
         'M3e.1 … and points to «Password dimenticata» instead of a button that is not there');
-    // The import report line is built deep inside a resumable batch step; its
-    // wording is checked in the source, there being no cheaper way to reach it.
-    $importSource = (string) file_get_contents(dirname(__DIR__) . '/app/Controllers/UserImportController.php');
-    flowsCheck(!str_contains($importSource, 'invialo di nuovo dalla scheda'), 'M3e.2 the import report no longer names that action either (source check)');
+    // The import report: a real run (upload, start with invitations, one
+    // block) whose invitation cannot go out (the sandbox SMTP is a closed
+    // port), and the line the report gives for it.
+    $adminForImport = flowsUser($db, 'm3e-admin', 'admin');
+    $as($adminForImport, 'admin');
+    $importer = new \App\Controllers\UserImportController();
+    $importCall = static function (string $action, array $json) use ($importer, $db): array {
+        $request = flowsRequest('POST', '/admin/users/import/' . $action)
+            ->withBody((new \Slim\Psr7\Factory\StreamFactory())->createStream((string) json_encode($json)));
+        $response = $importer->{$action}($request, new SlimResponse(), $db);
+        return [$response->getStatusCode(), json_decode((string) $response->getBody(), true)];
+    };
+    $importEmail = 'flows-m3e-import-' . getmypid() . '@example.invalid';
+    $csv = tempnam(sys_get_temp_dir(), 'm3eimp');
+    file_put_contents($csv, "nome;cognome;email\nFlows;Import;{$importEmail}\n");
+    $upload = $importer->upload(flowsRequest('POST', '/admin/users/import/upload')
+        ->withUploadedFiles(['csv_file' => new \Slim\Psr7\UploadedFile($csv, 'm3e.csv', 'text/csv', (int) filesize($csv), UPLOAD_ERR_OK)]), new SlimResponse(), $db);
+    $preview = json_decode((string) $upload->getBody(), true);
+    $previewId = (string) ($preview['preview_id'] ?? ($_SESSION['user_import']['preview_id'] ?? ''));
+    [$startStatus] = $importCall('start', ['preview_id' => $previewId, 'mapping' => [0 => 'nome', 1 => 'cognome', 2 => 'email'], 'send_invites' => true]);
+    [$chunkStatus, $result] = $importCall('chunk', ['preview_id' => $previewId, 'start' => 0]);
+    @unlink($csv);
+    $emailLines = array_values(array_filter((array) ($result['errors'] ?? []), static fn ($e): bool => is_array($e) && ($e['type'] ?? '') === 'email'));
+    $reportText = implode(' | ', array_map(static fn (array $e): string => (string) ($e['message'] ?? ''), $emailLines));
+    flowsCheck($upload->getStatusCode() === 200 && $startStatus === 200 && $chunkStatus === 200 && ($result['created'] ?? null) === 1 && ($result['invite_failed'] ?? null) === 1,
+        'M3e.2 an import whose invitation fails creates the reader and counts the failed invitation', json_encode([$upload->getStatusCode(), $startStatus, $chunkStatus, $result]));
+    flowsCheck($reportText !== '' && !str_contains($reportText, 'invialo di nuovo dalla scheda'),
+        'M3e.3 … and its report line does not name a "send again from the record" action', $reportText);
 } catch (Throwable $e) {
     flowsCheck(false, 'uncaught ' . get_class($e) . ': ' . $e->getMessage() . ' @ ' . basename($e->getFile()) . ':' . $e->getLine());
 } finally {

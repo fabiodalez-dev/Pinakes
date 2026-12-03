@@ -160,6 +160,11 @@ try {
     // being done by the run that holds the lock.
     if (!empty($results['skipped'])) {
         logMessage("Maintenance skipped: another maintenance run is in progress (" . $results['reason'] . ")");
+        // Monitoring reads the --json block: it gets the skip marker too.
+        if (in_array('--json', $argv ?? [], true)) {
+            echo "\n--- JSON OUTPUT ---\n";
+            echo json_encode($results, JSON_PRETTY_PRINT) . "\n";
+        }
         $db->close();
         exit(0);
     }

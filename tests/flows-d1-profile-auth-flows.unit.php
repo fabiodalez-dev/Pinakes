@@ -143,7 +143,7 @@ try {
     $newToken = (string) ($row['token_verifica_email'] ?? '');
     flowsCheck($newToken !== '' && $newToken !== 'old-token', 'M3a.1 a new verification token replaces the expired one');
     flowsCheck((string) ($row['data_token_verifica'] ?? '') > gmdate('Y-m-d H:i:s'), 'M3a.2 … valid from now', (string) ($row['data_token_verifica'] ?? ''));
-    flowsCheck(substr_count((string) file_get_contents((string) $errorLog), "Failed to send email to {$email}") === 1,
+    flowsCheck(substr_count((string) file_get_contents((string) $errorLog), 'Failed to send email to ' . \App\Support\EmailService::logTag($email)) === 1,
         'M3a.3 … and exactly one mail is attempted to the address on the account');
     $r = (new RegistrationController())->verifyEmail(flowsRequest('GET', '/verifica-email', [], [], ['token' => $newToken]), new SlimResponse(), $db);
     flowsCheck((int) (flowsUserRow($db, $unverified)['email_verificata'] ?? 0) === 1 && str_contains($r->getHeaderLine('Location'), 'verified=1'),

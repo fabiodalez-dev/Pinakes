@@ -80,10 +80,17 @@ $check = static function (bool $cond, string $label) use (&$failed, &$passed): v
     else       { $failed++; echo "  FAIL $label\n"; }
 };
 
+// .env decoded by the application's own parser (quotes, escapes: the
+// installer writes DB_PASS="p\$ss" for p$ss), then the E2E_DB_* overrides
+// first, as the other suites resolve them.
+require $ROOT . '/vendor/autoload.php';
+$dotenv = is_file($ROOT . '/.env') ? Dotenv\Dotenv::parse((string) file_get_contents($ROOT . '/.env')) : [];
 $env = [];
-foreach (file($ROOT . '/.env') ?: [] as $line) {
-    if (preg_match('/^([A-Z_]+)=(.*)$/', trim($line), $m)) {
-        $env[$m[1]] = trim($m[2], "\"'");
+foreach (['HOST', 'USER', 'PASS', 'NAME', 'PORT', 'SOCKET'] as $part) {
+    $override = getenv('E2E_DB_' . $part);
+    $value = $override !== false && $override !== '' ? $override : ($dotenv['DB_' . $part] ?? null);
+    if ($value !== null && $value !== '') {
+        $env['DB_' . $part] = (string) $value;
     }
 }
 // Socket when .env has one, host and port otherwise (CI connects over TCP).
@@ -100,7 +107,9 @@ $connect = static function (?string $database) use ($env, $socket, $dbHost, $dbP
     $db->set_charset('utf8mb4');
     return $db;
 };
-$sandboxPrefix = (string) (getenv('E2E_DB_NAME') ?: ($env['DB_NAME'] ?? 'pinakes_test')) . '_d5imp_';
+$sandboxPrefix = (string) ($env['DB_NAME'] ?? 'pinakes_test') . '_d5imp_';
+// Every sandbox is dropped and recreated: never one named like the configured database.
+$realNames = array_map('strtolower', array_filter([(string) ($env['DB_NAME'] ?? ''), (string) ($dotenv['DB_NAME'] ?? '')]));
 
 // The installer shells out to a client called `mysql`. Whether one is on the
 // PATH and can reach this server depends on the machine (a MariaDB server image
@@ -151,8 +160,11 @@ $admin = $connect(null);
  * A site directory with its own copy of the installer and a .env that reaches
  * MySQL through the socket only: host and port point at nothing.
  */
-$mkSite = static function (string $suffix, bool $slim = false) use ($tmpRoot, $ROOT, $copyDir, $env, $socket, $dbHost, $dbPort, $quote, $admin, $sandboxPrefix, &$databases): array {
+$mkSite = static function (string $suffix, bool $slim = false) use ($tmpRoot, $ROOT, $copyDir, $env, $socket, $dbHost, $dbPort, $quote, $admin, $sandboxPrefix, $realNames, &$databases): array {
     $database = $sandboxPrefix . $suffix;
+    if (preg_match('/^[A-Za-z0-9_]{1,64}$/', $database) !== 1 || in_array(strtolower($database), $realNames, true)) {
+        throw new RuntimeException("refusing sandbox database name '{$database}'");
+    }
     $admin->query("DROP DATABASE IF EXISTS `{$database}`");
     $admin->query("CREATE DATABASE `{$database}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
     $databases[] = $database;
@@ -260,7 +272,9 @@ try {
     // -----------------------------------------------------------------------
     echo "A. mysql client route" . ($socket !== '' ? " with DB_SOCKET set (host/port unusable)\n" : " over TCP\n");
     // -----------------------------------------------------------------------
-    if ($haveClient) {
+    if (!$runs('A')) {
+        echo "  (not run: --only without A)\n";
+    } elseif ($haveClient) {
         [$clientSite, $clientDb] = $mkSite('client', !$full);
         $run = $import($clientSite, 'client');
         $check($run['ok'] === true, 'schema and seed data import through the mysql client' . ($run['ok'] ? '' : ' — ' . substr((string) $run['error'], 0, 200)));
@@ -290,48 +304,56 @@ try {
     // -----------------------------------------------------------------------
     echo "C. PDO route: string literals with `--` and \";<newline>\" survive\n";
     // -----------------------------------------------------------------------
-    [$edgeSite, $edgeDb] = $mkSite('edge', true);
-    file_put_contents(
-        $edgeSite . '/installer/database/schema.sql',
-        "\nCREATE TABLE `zz_d5_edge` (\n"
-        . "  `id` int NOT NULL,\n"
-        . "  `note` varchar(100) NOT NULL DEFAULT 'a -- b',\n"
-        . "  `body` text,\n"
-        . "  PRIMARY KEY (`id`)\n"
-        . ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='x; /* y */ # z';\n",
-        FILE_APPEND
-    );
-    file_put_contents(
-        $edgeSite . '/installer/database/data_it_IT.sql',
-        "\nINSERT INTO `zz_d5_edge` (`id`, `body`) VALUES (1, 'line one;\nline two -- still text; it''s \\'quoted\\'');\n",
-        FILE_APPEND
-    );
-    $run = $import($edgeSite, 'pdo');
-    $check($run['ok'] === true, 'the import succeeds' . ($run['ok'] ? '' : ' — ' . substr((string) $run['error'], 0, 200)));
-    $db = $connect($edgeDb);
-    $hasTable = (int) $db->query("SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'zz_d5_edge'")->fetch_row()[0] === 1;
-    $check($hasTable, 'the table whose DEFAULT contains `--` exists');
-    $row = $hasTable ? $db->query('SELECT note, body FROM zz_d5_edge WHERE id = 1')->fetch_assoc() : null;
-    $check(($row['note'] ?? null) === 'a -- b', "its DEFAULT is intact: 'a -- b'");
-    $check(($row['body'] ?? null) === "line one;\nline two -- still text; it's 'quoted'", 'the seeded string with ";<newline>" is stored whole');
-    $comment = $hasTable ? (string) $db->query("SELECT TABLE_COMMENT FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'zz_d5_edge'")->fetch_row()[0] : '';
-    $check($comment === 'x; /* y */ # z', 'a table COMMENT with ; /* */ and # is intact');
-    $edgeTables = (int) $db->query('SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = "BASE TABLE"')->fetch_row()[0];
-    $db->close();
-    $check($edgeTables === 2, 'the table declared before it was created too');
+    if (!$runs('C')) {
+        echo "  (not run: --only without C)\n";
+    } else {
+        [$edgeSite, $edgeDb] = $mkSite('edge', true);
+        file_put_contents(
+            $edgeSite . '/installer/database/schema.sql',
+            "\nCREATE TABLE `zz_d5_edge` (\n"
+            . "  `id` int NOT NULL,\n"
+            . "  `note` varchar(100) NOT NULL DEFAULT 'a -- b',\n"
+            . "  `body` text,\n"
+            . "  PRIMARY KEY (`id`)\n"
+            . ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='x; /* y */ # z';\n",
+            FILE_APPEND
+        );
+        file_put_contents(
+            $edgeSite . '/installer/database/data_it_IT.sql',
+            "\nINSERT INTO `zz_d5_edge` (`id`, `body`) VALUES (1, 'line one;\nline two -- still text; it''s \\'quoted\\'');\n",
+            FILE_APPEND
+        );
+        $run = $import($edgeSite, 'pdo');
+        $check($run['ok'] === true, 'the import succeeds' . ($run['ok'] ? '' : ' — ' . substr((string) $run['error'], 0, 200)));
+        $db = $connect($edgeDb);
+        $hasTable = (int) $db->query("SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'zz_d5_edge'")->fetch_row()[0] === 1;
+        $check($hasTable, 'the table whose DEFAULT contains `--` exists');
+        $row = $hasTable ? $db->query('SELECT note, body FROM zz_d5_edge WHERE id = 1')->fetch_assoc() : null;
+        $check(($row['note'] ?? null) === 'a -- b', "its DEFAULT is intact: 'a -- b'");
+        $check(($row['body'] ?? null) === "line one;\nline two -- still text; it's 'quoted'", 'the seeded string with ";<newline>" is stored whole');
+        $comment = $hasTable ? (string) $db->query("SELECT TABLE_COMMENT FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'zz_d5_edge'")->fetch_row()[0] : '';
+        $check($comment === 'x; /* y */ # z', 'a table COMMENT with ; /* */ and # is intact');
+        $edgeTables = (int) $db->query('SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = "BASE TABLE"')->fetch_row()[0];
+        $db->close();
+        $check($edgeTables === 2, 'the table declared before it was created too');
+    }
 
     // -----------------------------------------------------------------------
     echo "D. PDO route: a failing schema statement stops the import\n";
     // -----------------------------------------------------------------------
-    [$failSite, $failDb] = $mkSite('fail', true);
-    file_put_contents(
-        $failSite . '/installer/database/schema.sql',
-        "\nINSERT INTO `zz_d5_no_such_table` (`id`) VALUES (1);\n",
-        FILE_APPEND
-    );
-    $run = $import($failSite, 'pdo');
-    $check($run['ok'] === false, 'importSchema() reports the failure instead of swallowing it');
-    $check(str_contains((string) $run['error'], 'zz_d5_no_such_table'), 'and names the statement that failed');
+    if (!$runs('D')) {
+        echo "  (not run: --only without D)\n";
+    } else {
+        [$failSite, $failDb] = $mkSite('fail', true);
+        file_put_contents(
+            $failSite . '/installer/database/schema.sql',
+            "\nINSERT INTO `zz_d5_no_such_table` (`id`) VALUES (1);\n",
+            FILE_APPEND
+        );
+        $run = $import($failSite, 'pdo');
+        $check($run['ok'] === false, 'importSchema() reports the failure instead of swallowing it');
+        $check(str_contains((string) $run['error'], 'zz_d5_no_such_table'), 'and names the statement that failed');
+    }
 } finally {
     foreach ($databases as $database) {
         $admin->query("DROP DATABASE IF EXISTS `{$database}`");

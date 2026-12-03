@@ -35,11 +35,16 @@ final class BookCirculationCheck
      * True when the title has an active loan or reservation. Fails closed: a
      * query that cannot run is treated as "in circulation" so a database hiccup
      * can never let a borrowed title be deleted.
+     *
+     * $lock = true makes both reads locking (FOR UPDATE), for a caller that
+     * holds the title's row lock inside a transaction: a plain read sees the
+     * transaction's snapshot and misses a loan or a reservation committed
+     * after it, which a locking read waits for and then sees.
      */
-    public static function hasActiveCirculation(\mysqli $db, int $bookId): bool
+    public static function hasActiveCirculation(\mysqli $db, int $bookId, bool $lock = false): bool
     {
         foreach ([self::ACTIVE_LOANS_SQL, self::ACTIVE_RESERVATIONS_SQL] as $sql) {
-            $stmt = $db->prepare($sql);
+            $stmt = $db->prepare($lock ? $sql . ' FOR UPDATE' : $sql);
             if ($stmt === false) {
                 return true;
             }

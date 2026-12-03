@@ -63,21 +63,30 @@ $check = static function (bool $cond, string $label) use (&$failed, &$passed): v
     else       { $failed++; echo "  FAIL $label\n"; }
 };
 
+// .env decoded by the application's own parser (quotes, escapes), then the
+// E2E_DB_* overrides first, as the other suites resolve them.
+$dotenv = is_file($ROOT . '/.env') ? Dotenv\Dotenv::parse((string) file_get_contents($ROOT . '/.env')) : [];
 $env = [];
-foreach (file($ROOT . '/.env') ?: [] as $line) {
-    if (preg_match('/^([A-Z_]+)=(.*)$/', trim($line), $m)) {
-        $env[$m[1]] = trim($m[2], "\"'");
-    }
+foreach (['HOST', 'USER', 'PASS', 'NAME', 'PORT', 'SOCKET'] as $part) {
+    $override = getenv('E2E_DB_' . $part);
+    $env['DB_' . $part] = $override !== false && $override !== '' ? $override : (string) ($dotenv['DB_' . $part] ?? '');
 }
-$socket = (string) ($env['DB_SOCKET'] ?? '');
-$connect = static function (?string $database) use ($env, $socket): mysqli {
-    $db = new mysqli($env['DB_HOST'] ?? 'localhost', $env['DB_USER'] ?? '', $env['DB_PASS'] ?? '', $database,
-        (int) ($env['DB_PORT'] ?? 3306), $socket !== '' ? $socket : null);
+$socket = $env['DB_SOCKET'];
+$dbHost = $env['DB_HOST'] !== '' ? $env['DB_HOST'] : 'localhost';
+$dbPort = (int) ($env['DB_PORT'] !== '' ? $env['DB_PORT'] : 3306);
+$connect = static function (?string $database) use ($env, $socket, $dbHost, $dbPort): mysqli {
+    $db = new mysqli($dbHost, $env['DB_USER'], $env['DB_PASS'], $database, $dbPort, $socket !== '' ? $socket : null);
     $db->set_charset('utf8mb4');
     return $db;
 };
 
-$sandbox = (string) (getenv('E2E_DB_NAME') ?: ($env['DB_NAME'] ?? 'pinakes_test')) . '_d5z39';
+$sandbox = ($env['DB_NAME'] !== '' ? $env['DB_NAME'] : 'pinakes_test') . '_d5z39';
+// Never the configured database: the sandbox is dropped and recreated.
+$realNames = array_map('strtolower', array_filter([$env['DB_NAME'], (string) ($dotenv['DB_NAME'] ?? '')]));
+if (preg_match('/^[A-Za-z0-9_]{1,64}$/', $sandbox) !== 1 || in_array(strtolower($sandbox), $realNames, true)) {
+    fwrite(STDERR, "refusing sandbox database name '{$sandbox}'\n");
+    exit(1);
+}
 $admin = $connect(null);
 $admin->query("DROP DATABASE IF EXISTS `{$sandbox}`");
 $admin->query("CREATE DATABASE `{$sandbox}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
@@ -101,9 +110,10 @@ try {
     );
     $pluginId = (int) $db->insert_id;
 
-    $dsn = ($socket !== '' ? "mysql:unix_socket={$socket};" : 'mysql:host=' . ($env['DB_HOST'] ?? 'localhost') . ';')
+    // Same server as $connect(): the socket, or host AND port over TCP.
+    $dsn = ($socket !== '' ? "mysql:unix_socket={$socket};" : "mysql:host={$dbHost};port={$dbPort};")
         . "dbname={$sandbox};charset=utf8mb4";
-    $pdo = new PDO($dsn, $env['DB_USER'] ?? '', $env['DB_PASS'] ?? '', [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $pdo = new PDO($dsn, $env['DB_USER'], $env['DB_PASS'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 
     $pluginManager = new PluginManager($db, new HookManager($db));
     $controller = new PluginController($pluginManager);

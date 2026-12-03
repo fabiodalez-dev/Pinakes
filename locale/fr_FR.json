@@ -9475,5 +9475,9 @@
   "Questi cookie ci aiutano a capire come i visitatori interagiscono con il sito web.": "Ces cookies nous aident à comprendre comment les visiteurs interagissent avec le site web.",
   "Questi cookie vengono utilizzati per fornire annunci personalizzati.": "Ces cookies sont utilisés pour proposer des publicités personnalisées.",
   "Impostazioni non salvate, nessuna modifica è stata applicata. Verifica che PLUGIN_ENCRYPTION_KEY o APP_KEY sia impostata nel file .env.": "Paramètres non enregistrés, aucune modification n'a été appliquée. Vérifiez que PLUGIN_ENCRYPTION_KEY ou APP_KEY est défini dans le fichier .env.",
-  "Impostazioni non salvate, nessuna modifica è stata applicata. Il dettaglio dell'errore è nel log dell'applicazione.": "Paramètres non enregistrés, aucune modification n'a été appliquée. Le détail de l'erreur se trouve dans le journal de l'application."
+  "Impostazioni non salvate, nessuna modifica è stata applicata. Il dettaglio dell'errore è nel log dell'applicazione.": "Paramètres non enregistrés, aucune modification n'a été appliquée. Le détail de l'erreur se trouve dans le journal de l'application.",
+  "La password non può superare i 72 byte: le lettere accentate e i simboli ne occupano più di uno.": "Le mot de passe ne peut pas dépasser 72 octets (bytes) : les lettres accentuées et les symboles en occupent plus d’un.",
+  "La chiave segreta reCAPTCHA salvata non è leggibile con la chiave di cifratura attuale: i moduli protetti rifiutano ogni invio. Inseriscila di nuovo.": "La clé secrète reCAPTCHA enregistrée ne peut pas être lue avec la clé de chiffrement actuelle : les formulaires protégés refusent tout envoi. Saisissez-la à nouveau.",
+  "Riga non importata: il Book Id %d corrisponde a un libro del catalogo con un altro titolo.": "Ligne non importée : le Book Id %d correspond à un livre du catalogue portant un autre titre.",
+  "Patch post-installazione: SQL non applicato: %s": "Correctif post-installation : SQL non appliqué : %s"
 }

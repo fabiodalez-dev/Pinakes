@@ -144,6 +144,16 @@ use App\Support\HtmlHelper;
             $recaptchaSecretSet = !empty($contactSettings['recaptcha_secret_set']);
           ?>
           <?php if (!empty($isAdmin)): ?>
+          <?php if (!empty($contactSettings['recaptcha_secret_unreadable'])): ?>
+          <div class="mt-1 mb-2 bg-amber-50 border border-amber-200 rounded-xl p-4" id="recaptcha-secret-unreadable" role="alert">
+            <div class="flex items-start gap-2">
+              <i class="fas fa-exclamation-triangle text-amber-600 mt-0.5" aria-hidden="true"></i>
+              <div class="text-xs text-amber-800">
+                <strong><?= __("Attenzione:") ?></strong> <?= __("La chiave segreta reCAPTCHA salvata non è leggibile con la chiave di cifratura attuale: i moduli protetti rifiutano ogni invio. Inseriscila di nuovo.") ?>
+              </div>
+            </div>
+          </div>
+          <?php endif; ?>
           <input type="password" autocomplete="off"
                  id="recaptcha_secret_key"
                  name="recaptcha_secret_key"

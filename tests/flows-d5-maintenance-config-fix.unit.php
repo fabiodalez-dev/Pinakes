@@ -42,6 +42,28 @@ $tmpRoot = sys_get_temp_dir() . '/pk_d5cfg_' . bin2hex(random_bytes(5));
 mkdir($tmpRoot, 0700, true);
 $envFile = $tmpRoot . '/.env';
 
+// The checkout's own .env must never be written by this test. Should the
+// controller stop going through envFilePath() (or the seam break), the real
+// file would be the one rewritten: keep its bytes, put them back on every
+// exit path (fatal errors included), and fail the run if they changed.
+$realEnvFile = $ROOT . '/.env';
+$realEnvBefore = is_file($realEnvFile) ? file_get_contents($realEnvFile) : null;
+$restoreRealEnv = static function () use ($realEnvFile, $realEnvBefore): bool {
+    clearstatcache(true, $realEnvFile);
+    $now = is_file($realEnvFile) ? file_get_contents($realEnvFile) : null;
+    if ($now === $realEnvBefore) {
+        return false;
+    }
+    if ($realEnvBefore === null) {
+        @unlink($realEnvFile);
+    } else {
+        file_put_contents($realEnvFile, $realEnvBefore, LOCK_EX);
+    }
+    fwrite(STDERR, "flows-d5-maintenance-config-fix: the project .env had been modified and was restored\n");
+    return true;
+};
+register_shutdown_function($restoreRealEnv);
+
 $controller = new class ($envFile) extends MaintenanceController {
     public function __construct(private string $testEnvFile)
     {
@@ -117,6 +139,8 @@ $check(!str_contains($message, $tmpRoot) && !str_contains($message, '.env non tr
 
 @unlink($envFile);
 @rmdir($tmpRoot);
+
+$check(!$restoreRealEnv(), "the project's own .env was never touched (only the copy behind envFilePath())");
 
 echo "\n$passed passed, $failed failed\n";
 exit($failed === 0 ? 0 : 1);

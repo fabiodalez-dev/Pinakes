@@ -13,6 +13,7 @@ declare(strict_types=1);
  * lines dropped, split on ';'), against a disposable database built from
  * schema.sql and seeded with the old state:
  *   - the sub-genre of the affected books becomes NULL, archived books too;
+ *   - their updated_at moves, so the change feeds keyed on it see the fix;
  *   - their genre, and every other book, are untouched (updated_at included);
  *   - a second run changes nothing and raises no error.
  *
@@ -93,6 +94,11 @@ $run();
 $r = $row($broken);
 $check($r['sottogenere_id'] === null, 'the sub-genre equal to the genre is cleared', var_export($r['sottogenere_id'], true));
 $check((int) $r['genere_id'] === $genre, 'the genre stays');
+// The change feeds keyed on libri.updated_at (ResourceSync change list, the
+// Mobile API /catalog/sync delta) must see the corrected book: its marker
+// moves, through the column's ON UPDATE CURRENT_TIMESTAMP, on the changed
+// rows only (the untouched ones below keep theirs).
+$check($r['updated_at'] !== $old && strtotime((string) $r['updated_at']) > strtotime($old), 'and its change marker (updated_at) moves', (string) $r['updated_at']);
 $r = $row($brokenArchived);
 $check($r['sottogenere_id'] === null && (int) $r['genere_id'] === $genre, 'same on an archived book');
 $check($r['deleted_at'] === '2024-05-06 07:08:09', 'which stays archived');

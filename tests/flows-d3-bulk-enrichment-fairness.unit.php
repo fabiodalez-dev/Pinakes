@@ -24,6 +24,11 @@ declare(strict_types=1);
  * resolver is private and has no public path that works without a network
  * scrape, so it is called through reflection.
  *
+ * 4. A cover downloaded for a save that then rolls back stayed in uploads as
+ *    an orphan file; and a book missing only cover and authors lost the
+ *    scraped authors when the cover download failed (nothing left to UPDATE,
+ *    early return). The scraper is injected for this section.
+ *
  * The same disposable database serves a D3-M6 check (section 0): the three
  * long-running JSON endpoints release the PHP session lock.
  *
@@ -157,6 +162,57 @@ $check($resolve->invoke($service, 'Levi, Primo') === $levi, '"Levi, Primo" is th
 $check((int) $db->query('SELECT COUNT(*) FROM autori')->fetch_row()[0] === 1, 'no second author row is created');
 $new = $resolve->invoke($service, 'Calvino, Italo');
 $check(is_int($new) && $new !== $levi && $resolve->invoke($service, 'Italo Calvino') === $new, 'an unknown author is created once, whatever the spelling');
+
+// ── 4. a failed save leaves no file behind; authors land on their own ───────
+echo PHP_EOL . '4. failed saves and books where only the authors are missing' . PHP_EOL;
+$coversDir = dirname(__DIR__) . '/public/uploads/copertine';
+$madeFiles = [];
+// A downloader that really writes a file, as CoverController::downloadFromUrl() does.
+$writingDownloader = static function (string $url) use ($coversDir, &$madeFiles): string {
+    if (!is_dir($coversDir)) {
+        mkdir($coversDir, 0755, true);
+    }
+    $name = 'd3-enrich-' . bin2hex(random_bytes(6)) . '.jpg';
+    file_put_contents($coversDir . '/' . $name, 'jpeg bytes');
+    $madeFiles[] = $coversDir . '/' . $name;
+    return '/uploads/copertine/' . $name;
+};
+$scraperFor = static fn (array $data): Closure => static fn (string $isbn): array => $data;
+try {
+    // (a) The UPDATE fails after the cover was downloaded: the transaction is
+    // rolled back, and the file nobody points at must go with it.
+    $db->query("CREATE TRIGGER d3_enrich_boom BEFORE UPDATE ON libri FOR EACH ROW BEGIN IF NEW.lingua = 'boom' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'forced failure'; END IF; END");
+    $doomed = $mkBook('Update fails', ['isbn13' => '9780000000057']);
+    $service = new BulkEnrichmentService($db, $writingDownloader, $scraperFor(['title' => 'T', 'image' => 'https://example.test/a.jpg', 'description' => 'D', 'language' => 'boom']));
+    $before = count($madeFiles);
+    $result = $service->enrichBook($doomed);
+    $file = $madeFiles[$before] ?? null;
+    $check($result['status'] === 'error' && (string) ($book($doomed)['copertina_url'] ?? '') === '', 'the failed save stores nothing', json_encode($result));
+    $check($file !== null && !is_file($file), 'and the cover file it downloaded is removed (no orphan in uploads)', (string) $file);
+    $db->query('DROP TRIGGER d3_enrich_boom');
+    // Control: the same download kept when the save commits.
+    $fine = $mkBook('Update works', ['isbn13' => '9780000000064']);
+    $service = new BulkEnrichmentService($db, $writingDownloader, $scraperFor(['title' => 'T', 'image' => 'https://example.test/b.jpg', 'description' => 'D']));
+    $result = $service->enrichBook($fine);
+    $stored = (string) ($book($fine)['copertina_url'] ?? '');
+    $check($result['status'] === 'enriched' && $stored !== '' && is_file($coversDir . '/' . basename($stored)), 'a committed save keeps its file', $stored);
+
+    // (b) Cover and authors missing, everything else present; the cover host
+    // fails. No book column can be written, but the scraped authors can.
+    $authorless = $mkBook('Only authors missing', ['isbn13' => '9780000000071', 'descrizione' => 'Already described']);
+    $service = new BulkEnrichmentService($db, static function (string $url): string {
+        throw new RuntimeException('host unreachable');
+    }, $scraperFor(['title' => 'T', 'image' => 'https://example.test/c.jpg', 'authors' => ['Natalia Ginzburg']]));
+    $result = $service->enrichBook($authorless);
+    $names = array_column($db->query("SELECT a.nome FROM libri_autori la JOIN autori a ON a.id = la.autore_id WHERE la.libro_id = {$authorless}")->fetch_all(MYSQLI_ASSOC), 'nome');
+    $check($names === ['Natalia Ginzburg'], 'the scraped author is saved although no book field changed', json_encode($names));
+    $check($result['status'] === 'enriched', 'and the book is reported as enriched, not skipped', json_encode($result));
+} finally {
+    $db->query('DROP TRIGGER IF EXISTS d3_enrich_boom');
+    foreach ($madeFiles as $f) {
+        @unlink($f);
+    }
+}
 
 $sandbox['drop']();
 echo PHP_EOL . "{$passed} passed, {$failed} failed" . PHP_EOL;

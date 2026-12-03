@@ -456,7 +456,39 @@ final class StaffBooksController
             if ($reader->row($bookId) === null) {
                 return ResponseEnvelope::error($response, 'not_found', __('Libro non trovato.'), 404);
             }
-            if (BookCirculationCheck::hasActiveCirculation($this->db, $bookId)) {
+            // Same shape as the web single and bulk deletes: the check and the
+            // archive run under the lock of the title's row, with locking
+            // reads. A loan or a reservation being created for the title holds
+            // that row through its foreign key, so it either commits first and
+            // blocks this delete, or waits and finds the title gone.
+            $outcome = 'gone';
+            $snapshot = [];
+            \App\Support\DbAtomic::run($this->db, function () use ($bookId, &$outcome, &$snapshot): void {
+                $lock = $this->db->prepare('SELECT id FROM libri WHERE id = ? AND deleted_at IS NULL FOR UPDATE');
+                if ($lock === false) {
+                    throw new \RuntimeException('lock prepare failed');
+                }
+                $lock->bind_param('i', $bookId);
+                $lock->execute();
+                $live = $lock->get_result()->fetch_row() !== null;
+                $lock->close();
+                if (!$live) {
+                    return;
+                }
+                if (BookCirculationCheck::hasActiveCirculation($this->db, $bookId, true)) {
+                    $outcome = 'blocked';
+                    return;
+                }
+                $snapshot = \App\Support\ActivityLog::loadBookSnapshot($this->db, $bookId);
+                if (!(new \App\Models\BookRepository($this->db))->delete($bookId)) {
+                    throw new \RuntimeException('book delete failed');
+                }
+                $outcome = 'deleted';
+            }, 'MobileApi.staffBookDelete');
+            if ($outcome === 'gone') {
+                return ResponseEnvelope::error($response, 'not_found', __('Libro non trovato.'), 404);
+            }
+            if ($outcome === 'blocked') {
                 return ResponseEnvelope::error(
                     $response,
                     'conflict',
@@ -464,11 +496,6 @@ final class StaffBooksController
                     409,
                     ['reason' => 'active_circulation']
                 );
-            }
-
-            $snapshot = \App\Support\ActivityLog::loadBookSnapshot($this->db, $bookId);
-            if (!(new \App\Models\BookRepository($this->db))->delete($bookId)) {
-                return ResponseEnvelope::error($response, 'internal_error', __('Errore interno.'), 500);
             }
             \App\Support\ContentCache::booksChanged();
             \App\Support\ActivityLog::recordBookEvent(

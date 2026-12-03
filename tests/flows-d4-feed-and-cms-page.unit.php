@@ -75,42 +75,64 @@ try {
     if ($own === null) {
         D4::check(false, "the installation ({$installLocale}) has an active about page to fall back to");
     } else {
+        // A language without its own about page. When every language of this
+        // database has one, the condition is made for the test: one language's
+        // about pages are hidden inside a transaction that is rolled back (and
+        // re-enabled by id afterwards, should anything have committed it).
         $other = null;
+        $fallbackCandidate = null;
         foreach (array_keys(I18n::getAvailableLocales()) as $candidate) {
-            $has = (int) $db->query("SELECT COUNT(*) FROM cms_pages WHERE locale = '" . $db->real_escape_string($candidate) . "' AND slug IN ('chi-siamo', 'about-us')")->fetch_row()[0];
-            if ($candidate !== $installLocale && $has === 0) {
+            if ($candidate === $installLocale) {
+                continue;
+            }
+            $fallbackCandidate ??= $candidate;
+            $has = (int) $db->query("SELECT COUNT(*) FROM cms_pages WHERE locale = '" . $db->real_escape_string($candidate) . "' AND is_active = 1 AND slug IN ('chi-siamo', 'about-us')")->fetch_row()[0];
+            if ($has === 0) {
                 $other = $candidate;
                 break;
             }
         }
-        if ($other === null) {
-            D4::check(false, 'an active language without its own about page exists');
-        } else {
-            $ownPage = D4::get($db, RouteTranslator::getRouteForLocale('about', $installLocale));
-            D4::check($ownPage['status'] === 200 && str_contains($ownPage['body'], htmlspecialchars($own['title'], ENT_QUOTES, 'UTF-8')), "[{$installLocale}] the about page opens in its own language", 'status ' . $ownPage['status'] . ' ' . $ownPage['error']);
-
-            I18n::setLocale($other);
-            foreach (array_unique([RouteTranslator::getRouteForLocale('about', $other), RouteTranslator::getRouteForLocale('about', $installLocale)]) as $path) {
-                $page = $follow($path);
-                D4::check($page['status'] === 200, "[{$other}] GET {$path} answers 200", 'status ' . $page['status'] . ' ' . substr($page['body'], 0, 60) . $page['error']);
-                D4::check(str_contains($page['body'], htmlspecialchars($own['title'], ENT_QUOTES, 'UTF-8')) && str_contains($page['body'], '<html'), "[{$other}] GET {$path} shows the library's page inside the site layout");
+        $hiddenIds = [];
+        $db->begin_transaction();
+        try {
+            if ($other === null && $fallbackCandidate !== null) {
+                $other = $fallbackCandidate;
+                $esc = $db->real_escape_string($other);
+                foreach ($db->query("SELECT id FROM cms_pages WHERE locale = '{$esc}' AND is_active = 1 AND slug IN ('chi-siamo', 'about-us')")->fetch_all() as [$id]) {
+                    $hiddenIds[] = (int) $id;
+                }
+                $db->query("UPDATE cms_pages SET is_active = 0 WHERE locale = '{$esc}' AND slug IN ('chi-siamo', 'about-us')");
+                echo "  --   every language has an about page here: {$other}'s is hidden for this run\n";
             }
+            if ($other === null) {
+                D4::check(false, 'a second language is available to switch to');
+            } else {
+                $ownPage = D4::get($db, RouteTranslator::getRouteForLocale('about', $installLocale));
+                D4::check($ownPage['status'] === 200 && str_contains($ownPage['body'], htmlspecialchars($own['title'], ENT_QUOTES, 'UTF-8')), "[{$installLocale}] the about page opens in its own language", 'status ' . $ownPage['status'] . ' ' . $ownPage['error']);
 
-            // -----------------------------------------------------------------
-            D4::section('C. A page that does not exist is the site 404, in the visitor\'s language');
-            // -----------------------------------------------------------------
-            // Hidden for this connection only: rolled back below, nobody else sees it.
-            $db->begin_transaction();
-            try {
+                I18n::setLocale($other);
+                foreach (array_unique([RouteTranslator::getRouteForLocale('about', $other), RouteTranslator::getRouteForLocale('about', $installLocale)]) as $path) {
+                    $page = $follow($path);
+                    D4::check($page['status'] === 200, "[{$other}] GET {$path} answers 200", 'status ' . $page['status'] . ' ' . substr($page['body'], 0, 60) . $page['error']);
+                    D4::check(str_contains($page['body'], htmlspecialchars($own['title'], ENT_QUOTES, 'UTF-8')) && str_contains($page['body'], '<html'), "[{$other}] GET {$path} shows the library's page inside the site layout");
+                }
+
+                // -------------------------------------------------------------
+                D4::section('C. A page that does not exist is the site 404, in the visitor\'s language');
+                // -------------------------------------------------------------
+                // Hidden for this connection only: rolled back below, nobody else sees it.
                 $db->query("UPDATE cms_pages SET is_active = 0 WHERE slug IN ('chi-siamo', 'about-us')");
                 $missing = $follow(RouteTranslator::getRouteForLocale('about', $other));
-                D4::check($missing['status'] === 404, 'the answer is a 404', 'status ' . $missing['status'] . ' ' . $missing['error']);
-                D4::check(str_contains($missing['body'], '<html') || $missing['error'] === 'route not found', 'it is the site\'s 404 page, not a bare line of text', substr($missing['body'], 0, 80));
+                D4::check($missing['status'] === 404 && $missing['error'] === '', 'the about route answers a 404 itself (not a missing route)', 'status ' . $missing['status'] . ' ' . $missing['error']);
+                D4::check(str_contains($missing['body'], '<html') && str_contains($missing['body'], '</html>'), 'it is the site\'s 404 page, a whole HTML document', substr($missing['body'], 0, 80));
                 D4::check(trim($missing['body']) !== 'Pagina non trovata', 'it is not the hardcoded Italian sentence');
-            } finally {
-                $db->rollback();
+                I18n::setLocale($installLocale);
             }
-            I18n::setLocale($installLocale);
+        } finally {
+            $db->rollback();
+            if ($hiddenIds !== []) {
+                $db->query('UPDATE cms_pages SET is_active = 1 WHERE id IN (' . implode(',', $hiddenIds) . ')');
+            }
         }
     }
 } finally {

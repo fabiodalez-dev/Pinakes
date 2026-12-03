@@ -88,6 +88,44 @@ foreach ($prefixes as $prefix) {
 }
 $check(!$reaches('/uploads/settings/42'), '/uploads/settings/42 does not reach the application');
 
+// The list above is written by hand. Derive the rest from the middleware's own
+// allow-lists, so a prefix added there (the self-authenticating API surfaces
+// were missed: /api/v1/42 reached the book catch-all and its 301 named the
+// author and the title) is covered without editing this test.
+$reflection = new ReflectionClass(PrivateModeMiddleware::class);
+$derived = [];
+foreach (['ALLOWED_PREFIXES', 'SELF_AUTHENTICATING_API_PREFIXES', 'ALLOWED_EXACT_PATHS', 'SELF_AUTHENTICATING_PATHS'] as $constant) {
+    $values = $reflection->getConstant($constant);
+    $check(is_array($values) && $values !== [], "PrivateModeMiddleware::{$constant} is readable");
+    foreach (is_array($values) ? $values : [] as $value) {
+        $derived[rtrim((string) $value, '/')] = true;
+    }
+}
+$check(isset($derived['/api/v1'], $derived['/api/public']), 'the derived list includes the self-authenticating API prefixes');
+foreach (array_keys($derived) as $prefix) {
+    $segments = count(array_filter(explode('/', $prefix), static fn (string $s): bool => $s !== ''));
+    // The catch-all is /{a}/{b}/{digits}: pad the allowed path to that shape.
+    $shaped = match ($segments) {
+        1 => [$prefix . '/some-book/42', $prefix . '/some-book/42/'],
+        2 => [$prefix . '/42', $prefix . '/42/'],
+        default => [],
+    };
+    foreach ($shaped as $path) {
+        $check(!$reaches($path), "{$path} (derived) does not reach the application");
+    }
+}
+
+// The router matches the percent-DECODED path (Slim's RouteResolver runs
+// rawurldecode() once), the middleware sees the encoded one: an encoded id or
+// slash must be judged in the form the router will see.
+foreach ([
+    '/assets/x/%34%32', '/assets/x/4%32', '/login/x/%34%32', '/api/v1/%34%32', '/api/public/%342',
+    '/language/x%2F42', '/language/x%2f42', '/i18n/x%2F42', '/favicon%2Fx%2F42',
+    '/%61ssets/x/42', '/assets%2Fx%2F42',
+] as $path) {
+    $check(!$reaches($path), "{$path} (percent-encoded) does not reach the application");
+}
+
 // ---------------------------------------------------------------------------
 echo "B. Paths that only share a prefix are refused\n";
 // ---------------------------------------------------------------------------
@@ -118,6 +156,11 @@ $needed = array_merge($authRoutes, [
     '/.well-known/security.txt', '/.well-known/acme-challenge/token',
     '/_e2e/flush-cache',
     '/api/v1/health', '/api/public/books/search', '/_pinakes/litespeed-purge',
+    // Real API routes with an id: their own token/key policy answers them.
+    '/api/v1', '/api/v1/openapi.json', '/api/v1/auth/login', '/api/v1/catalog/books/42',
+    '/api/v1/catalog/books/42/reviews', '/api/v1/periodicals/42', '/api/v1/me/devices/7',
+    // Encoded forms of ordinary allowed paths are still allowed once decoded.
+    '/assets/app%20file.js', '/assets/main.css', '/language/it%5FIT',
 ]);
 foreach ($needed as $path) {
     $check($reaches($path), "{$path} reaches the application");
