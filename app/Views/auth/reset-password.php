@@ -67,7 +67,7 @@ $resetPasswordRoute = route_path('reset_password');
               <?php elseif ($_GET['error'] === 'password_too_short'): ?>
                 <?= __('La password deve essere lunga almeno 8 caratteri.') ?>
               <?php elseif ($_GET['error'] === 'password_too_long'): ?>
-                <?= __('La password non può superare i 72 byte: le lettere accentate e i simboli ne occupano più di uno.') ?>
+                <?= __('La password non può superare i 72 byte: le lettere accentate e alcuni simboli ne occupano più di uno.') ?>
               <?php elseif ($_GET['error'] === 'password_needs_upper_lower_number'): ?>
                 <?= __('La password deve contenere maiuscole, minuscole e numeri.') ?>
               <?php else: ?>

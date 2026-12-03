@@ -571,7 +571,7 @@ class UsersController
 
             // bcrypt truncates at 72 BYTES, so this limit is deliberately byte-based.
             if (strlen($newPassword) > 72) {
-                $_SESSION['error_message'] = __('La password non può superare i 72 byte: le lettere accentate e i simboli ne occupano più di uno.');
+                $_SESSION['error_message'] = __('La password non può superare i 72 byte: le lettere accentate e alcuni simboli ne occupano più di uno.');
                 return $response->withHeader('Location', url('/admin/users/edit/' . $id . '?error=password_too_long'))->withStatus(302);
             }
 
@@ -1673,7 +1673,7 @@ class UsersController
             'phone_too_long' => __('Numero di telefono troppo lungo'),
             'invalid_date' => __('Data non valida.'),
             'password_too_short' => __('La password deve essere lunga almeno 8 caratteri.'),
-            'password_too_long' => __('La password non può superare i 72 byte: le lettere accentate e i simboli ne occupano più di uno.'),
+            'password_too_long' => __('La password non può superare i 72 byte: le lettere accentate e alcuni simboli ne occupano più di uno.'),
             'password_needs_upper_lower_number' => __('La password deve contenere almeno una lettera maiuscola, una minuscola e un numero.'),
             default => __('Controlla i dati inseriti: un valore non è valido o è troppo lungo.'),
         };
