@@ -61,7 +61,21 @@ $t->onCleanup(static function () use ($db, $like, &$files): void {
         }
     }
 });
-$_SESSION = ['user' => ['id' => 1, 'tipo_utente' => 'admin', 'stato' => 'attivo']];
+// The operator in the session is a real account of this run: the import
+// history references utenti.id, and a fixed id (1) need not exist in the
+// database the suite runs on (CI starts from an empty schema).
+$operatorEmail = strtolower($t->run) . '-lt-operator@example.invalid';
+$stmt = $db->prepare("INSERT INTO utenti (codice_tessera, nome, cognome, email, password, stato, tipo_utente, email_verificata) VALUES (?, 'LT', 'Operator', ?, 'x', 'attivo', 'admin', 1)");
+$operatorCard = 'LT-' . strtoupper(substr($t->run, 0, 12));
+$stmt->bind_param('ss', $operatorCard, $operatorEmail);
+$stmt->execute();
+$operatorId = (int) $db->insert_id;
+$stmt->close();
+$t->onCleanup(static function () use ($db, $operatorId): void {
+    $db->query("DELETE FROM import_logs WHERE user_id = {$operatorId}");
+    $db->query("DELETE FROM utenti WHERE id = {$operatorId}");
+});
+$_SESSION = ['user' => ['id' => $operatorId, 'tipo_utente' => 'admin', 'stato' => 'attivo']];
 $factory = new ServerRequestFactory();
 $controller = new LibraryThingImportController();
 
@@ -259,7 +273,7 @@ $t->check(LibraryThingInstaller::isInstalled($db) === $installedBefore, 'the Lib
 unset($_SESSION['user']);
 $r = $controller->showAdminPage($factory->createServerRequest('GET', '/admin/plugins/librarything'), new SlimResponse(), $db);
 $t->check($r->getStatusCode() === 403, 'no session at all: 403 too', 'HTTP ' . $r->getStatusCode());
-$_SESSION['user'] = ['id' => 1, 'tipo_utente' => 'admin', 'stato' => 'attivo'];
+$_SESSION['user'] = ['id' => $operatorId, 'tipo_utente' => 'admin', 'stato' => 'attivo'];
 $r = $controller->showAdminPage($factory->createServerRequest('GET', '/admin/plugins/librarything'), new SlimResponse(), $db);
 $t->check($r->getStatusCode() === 200, 'an administrator still gets the page', 'HTTP ' . $r->getStatusCode());
 
