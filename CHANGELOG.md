@@ -2,7 +2,7 @@
 
 Full version-by-version history for Pinakes. The README shows only the last three releases; everything older lives here.
 
-## [Unreleased]
+## [0.9.7-beta.3]
 
 - The ICS import help text no longer says that EXDATE disables a yearly recurrence: the years excluded with EXDATE or moved with RECURRENCE-ID stay open, the rest of the series repeats every year.
 - Applying the holiday presets no longer adopts a yearly closure that has excluded years, even when its name matches a former preset holiday. The rule closes its day every year, so the adoption would have lost those exceptions; the closure now stays on its own next to the rule's row.
@@ -23,6 +23,26 @@ Full version-by-version history for Pinakes. The README shows only the last thre
 - OAI-PMH: the deletion-tracking triggers are installed also for a plugin enabled after OAI-PMH. OpenURL finds a book catalogued under the other ISBN form or only by EAN. ResourceSync lists each book at its canonical URL.
 - VIAF: an ISNI written with hyphens or spaces is normalised before it is stored, reconciliation scores the candidates before it applies the limit (so the exact match is not cut out), and a negative limit is no longer an error 500.
 - API book scraper: turning the plugin off in its settings removes its scraping hooks at once, and while it is off or misconfigured it no longer changes the ISBN validation.
+
+### Flows review
+
+An end-to-end review of the application flows of 0.9.6 produced 99 findings; about a quarter were false or already fixed on the 0.9.7 branch, the rest are corrected here, each reproduced by a failing test first ([#552](https://github.com/fabiodalez-dev/Pinakes/pull/552)).
+
+- **Private mode and the maintenance page** matched their allow-lists by prefix, and the catalogue route `/{author}/{book}/{id}` answers under any first two segments: a logged-out `/login/x/42` (or `/api/v1/42`, `/assets/x/%34%32`) reached the book controller, whose redirect names the book. The catalogue shape is refused first and every path is judged decoded once, as the router does.
+- **Installer**: step 6 refused every SMTP password on a fresh install (the encryption key was looked for in the wrong place); every step has a CSRF token; the library and sender names are saved as typed.
+- **Updates**: ignorable SQL errors are really ignored under strict mysqli (a duplicate column used to fail the upgrade), a failed post-install SQL patch is reported and stops before its COMMIT, and the rollback restores the plugins, `public/index.php`, `cron/`, `scripts/`, `bin/`, `data/`, the installer and the root `.htaccess`, swapping directories instead of deleting first, falling back to an in-place restore on a mount or a full disk, keeping symlinked plugins.
+- **Accounts**: suspending or deleting an account revokes its sessions and app tokens; the last administrator who can sign in cannot be deleted, suspended or demoted, even by two concurrent edits; sessions without "remember me" end at logout. Re-registering with the address of a suspended or deleted account no longer reactivates it, and an expired verification link can be renewed by registering again.
+- **Sign-in** is limited per account + address pair (never per account, so nobody can lock a victim out), on the web and in the mobile app, with a single notice to the holder when many addresses fail; the counter follows the database collation, so accented or `ß`/`ss` spellings share it.
+- **Circulation**: per-reader limits are read after the reader is locked (two concurrent requests could pass a limit of one), a consultation-only copy is never handed to a waiting loan, the debt check reads the threshold and the balance from the same state, deleting a book from the staff app runs under the same lock as the web, and an overdue loan whose staff alert failed is retried.
+- **Catalogue**: saving a publisher no longer blanks seven of its nine fields; merging into a primary that no longer exists, or with a malformed `primary_id`, is refused before any write; the LibraryThing import no longer matches its Book Id against local ids before the ISBN nor creates duplicates, and counts only committed rows; bulk enrichment stops retrying unfindable books and stores covers locally.
+- **Public site**: the contact map waits for consent; the Public API loads its results in batches and has a rate limit of 60 requests a minute (documented in `docs/api.MD`); anonymous query strings no longer end in a 500; homepage links accept `mailto:` and `tel:`; the reCAPTCHA secret is stored encrypted and the settings page warns when it cannot be read.
+- **Mail**: SMTP chosen in the installer is used; with encryption "None" and a username STARTTLS is tried again; failed sends no longer write the address to the PHP error log.
+
+**Notes for existing installations**
+- `migrate_0.9.7-beta.3.sql` (data only, idempotent) revokes the credentials of accounts already inactive, clears a sub-genre equal to its genre, writes `email.type` from the installer's choice where it is missing, replaces the Italian default texts left in German installations, and decodes the HTML entities the old installer stored in the library and sender names. The update also encrypts a reCAPTCHA secret saved in clear text and aligns the SRU server's two switches.
+- An installation that chose SMTP in the installer and never saved the Email tab has been sending through `mail()`; after this update it sends through SMTP.
+- Suspending an account signs its mobile app out too. Deleting several authors at once is refused when any of them still has books. A reader's reservation on a title with a free copy becomes a loan request at once.
+- The space an update needs grows by about 8%, because the backup covers more.
 
 ## [0.9.7-beta.2]
 

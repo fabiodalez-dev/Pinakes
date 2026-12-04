@@ -21,7 +21,7 @@ declare(strict_types=1);
  */
 
 // One place to update when the fragment is merged into a migrate_<version>.sql.
-const D3_CATALOGUE_MIGRATION = __DIR__ . '/../installer/database/migrations/pending/migrate_0.9.7-beta.3.sql';
+const D3_CATALOGUE_MIGRATION = __DIR__ . '/../installer/database/migrations/migrate_0.9.7-beta.3.sql';
 
 require __DIR__ . '/../vendor/autoload.php';
 require __DIR__ . '/helpers/hardening-sandbox-db.php';

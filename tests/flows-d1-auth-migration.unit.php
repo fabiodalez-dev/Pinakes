@@ -22,7 +22,7 @@ declare(strict_types=1);
  */
 
 /** The fragment under test: one place to update when it is merged into migrate_<version>.sql. */
-const FLOWS_D1_AUTH_MIGRATION = __DIR__ . '/../installer/database/migrations/pending/migrate_0.9.7-beta.3.sql';
+const FLOWS_D1_AUTH_MIGRATION = __DIR__ . '/../installer/database/migrations/migrate_0.9.7-beta.3.sql';
 
 require __DIR__ . '/helpers/flows-d1-bootstrap.php';
 

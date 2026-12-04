@@ -25,7 +25,7 @@ declare(strict_types=1);
 
 // The fragment under test: one place to update when it is merged into
 // installer/database/migrations/migrate_<version>.sql.
-const D5_PLATFORM_MIGRATION = '/installer/database/migrations/pending/migrate_0.9.7-beta.3.sql';
+const D5_PLATFORM_MIGRATION = '/installer/database/migrations/migrate_0.9.7-beta.3.sql';
 
 $ROOT = dirname(__DIR__);
 require $ROOT . '/vendor/autoload.php';
