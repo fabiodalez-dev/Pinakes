@@ -520,8 +520,67 @@ class AuthorRepository
         if ($ownsTransaction) { $this->db->begin_transaction(); }
         $savepoint = 'author_merge_'.bin2hex(random_bytes(6));
         $this->db->query("SAVEPOINT $savepoint");
+        $orphanPhotos = [];
 
         try {
+            // Lock every row of the merge with ONE statement, in id order: two
+            // merges that name the same authors in opposite roles then queue
+            // on the first row instead of deadlocking on each other.
+            //
+            // The primary must exist. The re-points below use UPDATE IGNORE,
+            // which downgrades the FK error of a missing primary to a warning:
+            // the duplicate's links would then be deleted with nothing taking
+            // their place and the merge would still report success.
+            $hasFoto = $this->hasColumn('foto');
+            $lockIds = array_merge([$primaryId], $duplicateIds);
+            sort($lockIds);
+            $lockMarks = implode(',', array_fill(0, count($lockIds), '?'));
+            $lockStmt = $this->db->prepare(
+                'SELECT id' . ($hasFoto ? ', foto' : '') . " FROM autori WHERE id IN ($lockMarks) ORDER BY id FOR UPDATE"
+            );
+            $lockStmt->bind_param(str_repeat('i', count($lockIds)), ...$lockIds);
+            $lockStmt->execute();
+            $lockedRows = [];
+            foreach ($lockStmt->get_result()->fetch_all(MYSQLI_ASSOC) as $lockedRow) {
+                $lockedRows[(int) $lockedRow['id']] = (string) ($lockedRow['foto'] ?? '');
+            }
+            $lockStmt->close();
+            if (!array_key_exists($primaryId, $lockedRows)) {
+                throw new \RuntimeException('Primary author does not exist');
+            }
+            $duplicateIds = array_values(array_filter(
+                $duplicateIds,
+                static fn (int $id): bool => array_key_exists($id, $lockedRows)
+            ));
+            if ($duplicateIds === []) {
+                throw new \RuntimeException('No duplicate author left to merge');
+            }
+
+            // The duplicates' rows are deleted below, their photo files are not.
+            // A primary without a photo inherits the first one a duplicate has;
+            // every other duplicate photo is a candidate for removal after the
+            // commit (unlinkOrphanedPhotos() keeps any file still referenced).
+            if ($hasFoto) {
+                $inherited = '';
+                foreach ($duplicateIds as $duplicateId) {
+                    $duplicatePhoto = $lockedRows[$duplicateId];
+                    if ($duplicatePhoto === '') {
+                        continue;
+                    }
+                    if ($lockedRows[$primaryId] === '' && $inherited === '') {
+                        $inherited = $duplicatePhoto;
+                        continue;
+                    }
+                    $orphanPhotos[] = $duplicatePhoto;
+                }
+                if ($inherited !== '') {
+                    $photoStmt = $this->db->prepare('UPDATE autori SET foto = ? WHERE id = ?');
+                    $photoStmt->bind_param('si', $inherited, $primaryId);
+                    $photoStmt->execute();
+                    $photoStmt->close();
+                }
+            }
+
             // The archives plugin (optional) keeps an author↔authority identity
             // table with a FK ON DELETE CASCADE to autori. Detect it once so the
             // per-duplicate loop can repoint it when present; absent when the
@@ -677,7 +736,12 @@ class AuthorRepository
             \App\Support\BookChangeStamp::touch($this->db, array_values($affectedBookIds));
 
             $this->db->query("RELEASE SAVEPOINT $savepoint");
-            if ($ownsTransaction) { $this->db->commit(); }
+            if ($ownsTransaction) {
+                $this->db->commit();
+                // Only once the merge is permanent; inside a caller's
+                // transaction the files stay, since it may still roll back.
+                $this->unlinkOrphanedPhotos($orphanPhotos);
+            }
 
             // Rebuild search_index for the affected books now the surviving links
             // all point at the primary author.
@@ -689,7 +753,10 @@ class AuthorRepository
         } catch (\Throwable $e) {
             if ($ownsTransaction) { $this->db->rollback(); }
             else { $this->db->query("ROLLBACK TO SAVEPOINT $savepoint"); $this->db->query("RELEASE SAVEPOINT $savepoint"); }
-            error_log("[AuthorRepository] Merge failed: " . $e->getMessage());
+            \App\Support\SecureLogger::error('AuthorRepository::mergeAuthors failed', [
+                'primary_id' => $primaryId,
+                'error' => $e->getMessage(),
+            ]);
             return null;
         }
     }
@@ -712,7 +779,18 @@ class AuthorRepository
         if ($ownsTransaction) { $this->db->begin_transaction(); }
         $savepoint = 'author_delete_'.bin2hex(random_bytes(6));
         $this->db->query("SAVEPOINT $savepoint");
+        $orphanPhotos = [];
         try {
+            if ($this->hasColumn('foto')) {
+                $photoStmt = $this->db->prepare('SELECT foto FROM autori WHERE id = ? FOR UPDATE');
+                $photoStmt->bind_param('i', $id);
+                $photoStmt->execute();
+                $photoRow = $photoStmt->get_result()->fetch_assoc();
+                $photoStmt->close();
+                if (is_array($photoRow) && (string) ($photoRow['foto'] ?? '') !== '') {
+                    $orphanPhotos[] = (string) $photoRow['foto'];
+                }
+            }
             $affectedBookIds = \App\Support\SearchIndexBuilder::bookIdsForAuthor($this->db, $id);
             (new \App\Services\ArticleAuthorService($this->db))->beforeDelete($id);
             foreach (['libri_autori', 'autori'] as $table) {
@@ -725,7 +803,10 @@ class AuthorRepository
             }
             \App\Support\SearchIndexBuilder::rebuildMany($this->db, $affectedBookIds);
             $this->db->query("RELEASE SAVEPOINT $savepoint");
-            if ($ownsTransaction) { $this->db->commit(); }
+            if ($ownsTransaction) {
+                $this->db->commit();
+                $this->unlinkOrphanedPhotos($orphanPhotos);
+            }
         } catch (\Throwable $e) {
             if ($ownsTransaction) { $this->db->rollback(); }
             else { $this->db->query("ROLLBACK TO SAVEPOINT $savepoint"); $this->db->query("RELEASE SAVEPOINT $savepoint"); }
@@ -733,5 +814,51 @@ class AuthorRepository
         }
         \App\Support\ContentCache::deferBooksChanged();
         return true;
+    }
+
+    /**
+     * Remove the local photo files (`/uploads/autori/...`) of authors that no
+     * longer exist. Call it AFTER the commit that removed the rows: a file is
+     * kept while any author row still points at it, external URLs are never
+     * touched, and the path is confined to the uploads directory.
+     *
+     * A failure here is logged and swallowed: the database change is already
+     * permanent and a leftover file is harmless.
+     *
+     * @param array<int, string> $photos stored `foto` values of the removed rows
+     */
+    public function unlinkOrphanedPhotos(array $photos): void
+    {
+        $photos = array_values(array_unique(array_filter(
+            $photos,
+            static fn (string $p): bool => str_starts_with($p, '/uploads/autori/')
+        )));
+        if ($photos === []) {
+            return;
+        }
+        try {
+            $baseDir = realpath(dirname(__DIR__, 2) . '/public/uploads/autori');
+            if ($baseDir === false || !$this->hasColumn('foto')) {
+                return;
+            }
+            $stmt = $this->db->prepare('SELECT 1 FROM autori WHERE foto = ? LIMIT 1');
+            foreach ($photos as $photo) {
+                $stmt->bind_param('s', $photo);
+                $stmt->execute();
+                $stillUsed = $stmt->get_result()->fetch_row() !== null;
+                if ($stillUsed) {
+                    continue;
+                }
+                $real = realpath(dirname(__DIR__, 2) . '/public' . $photo);
+                if ($real !== false && str_starts_with($real, $baseDir . DIRECTORY_SEPARATOR) && is_file($real)) {
+                    @unlink($real); // nosemgrep -- constrained to the resolved uploads/autori dir
+                }
+            }
+            $stmt->close();
+        } catch (\Throwable $e) {
+            \App\Support\SecureLogger::warning('AuthorRepository::unlinkOrphanedPhotos failed', [
+                'error' => $e->getMessage(),
+            ]);
+        }
     }
 }

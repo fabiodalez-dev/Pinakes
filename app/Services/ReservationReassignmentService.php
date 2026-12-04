@@ -230,8 +230,11 @@ class ReservationReassignmentService
             $copyIds = array_keys($copyIds);
             sort($copyIds, SORT_NUMERIC);
             $copyPlaceholders = implode(',', array_fill(0, count($copyIds), '?'));
+            // `lendable` is CirculationPolicy's own predicate (always true
+            // before the 0.9.0 schema or with the consultation module off).
+            $lendableSql = (new \App\Services\CirculationPolicy($this->db))->lendableCopySql('');
             $copyLockStmt = $this->db->prepare("
-                SELECT id, stato
+                SELECT id, stato, ({$lendableSql}) AS lendable
                 FROM copie
                 WHERE libro_id = ? AND id IN ({$copyPlaceholders})
                 ORDER BY id ASC
@@ -243,13 +246,25 @@ class ReservationReassignmentService
             $copyLockStmt->execute();
             $copyResult = $copyLockStmt->get_result();
             $copiesById = [];
+            $targetLendable = false;
             while ($copy = $copyResult->fetch_assoc()) {
                 $copiesById[(int) $copy['id']] = (string) $copy['stato'];
+                if ((int) $copy['id'] === $newCopiaId) {
+                    $targetLendable = (int) $copy['lendable'] === 1;
+                }
             }
             $copyLockStmt->close();
 
             $targetCopyState = $copiesById[$newCopiaId] ?? null;
             if ($targetCopyState === null || !in_array($targetCopyState, ['disponibile', 'prenotato'], true)) {
+                $this->rollbackIfOwned($ownTransaction);
+                return false;
+            }
+            // A copy kept for in-house consultation is never promised to a
+            // reader, whichever path put it back on the shelf (a state edit,
+            // a new copy, a return): every other allocator filters it out with
+            // the same predicate, read here under the copy's row lock.
+            if (!$targetLendable) {
                 $this->rollbackIfOwned($ownTransaction);
                 return false;
             }
@@ -974,7 +989,7 @@ class ReservationReassignmentService
                 $data['utente_nome'],
                 $reasonText
             ),
-            '/admin/prestiti',
+            '/admin/loans',
             $prestitoId
         );
 

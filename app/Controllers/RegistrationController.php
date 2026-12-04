@@ -395,9 +395,10 @@ class RegistrationController
      * cod_fiscale VARCHAR(16), indirizzo TEXT (65535 bytes), data_nascita a
      * real calendar date in Y-m-d. Lengths of VARCHAR columns are counted in
      * characters, as the column does. nome, cognome and email lengths have
-     * their own, more specific checks.
+     * their own, more specific checks. Public: the backend user forms and the
+     * reader's profile apply the same rule to the same columns.
      */
-    private static function registrationFieldsStorable(
+    public static function registrationFieldsStorable(
         string $nome,
         string $cognome,
         string $email,
@@ -431,6 +432,9 @@ class RegistrationController
 
     public function success(Request $request, Response $response): Response
     {
+        // The page announces an administrator's approval only when one is
+        // actually required (Settings -> Registration).
+        $requireApproval = (bool) ConfigStore::get('registration.require_admin_approval', true);
         ob_start();
         require __DIR__ . '/../Views/auth/register_success.php';
         $html = ob_get_clean();
@@ -455,7 +459,7 @@ class RegistrationController
             $db->query("SET SESSION time_zone = '+00:00'");
 
             // Check token: must exist, not be null, and not be expired
-            $stmt = $db->prepare("SELECT id FROM utenti WHERE token_verifica_email = ? AND data_token_verifica IS NOT NULL AND data_token_verifica > NOW() LIMIT 1");
+            $stmt = $db->prepare("SELECT id, stato FROM utenti WHERE token_verifica_email = ? AND data_token_verifica IS NOT NULL AND data_token_verifica > NOW() LIMIT 1");
             $stmt->bind_param('s', $token);
             $stmt->execute();
             $res = $stmt->get_result();
@@ -469,8 +473,11 @@ class RegistrationController
                 // to activate the account.
                 $requireApproval = (bool) ConfigStore::get('registration.require_admin_approval', true);
 
+                // Both writes are bound to the token just read, still valid:
+                // an administrator who suspends or deletes the account in
+                // between clears it, and the link must then do nothing.
                 if ($requireApproval) {
-                    $stmt = $db->prepare("UPDATE utenti SET email_verificata = 1, token_verifica_email = NULL, data_token_verifica = NULL WHERE id = ?");
+                    $stmt = $db->prepare("UPDATE utenti SET email_verificata = 1, token_verifica_email = NULL, data_token_verifica = NULL WHERE id = ? AND token_verifica_email = ? AND data_token_verifica > NOW()");
                 } else {
                     // No admin approval required: activate on email verification, but
                     // ONLY for a genuinely fresh, never-verified registration
@@ -482,15 +489,28 @@ class RegistrationController
                     // BEFORE email_verificata = 1 on purpose: MySQL evaluates SET
                     // assignments left-to-right, so the CASE reads the OLD (0)
                     // value; reversing the order would make it always see 1.
-                    $stmt = $db->prepare("UPDATE utenti SET stato = CASE WHEN stato = 'sospeso' AND email_verificata = 0 THEN 'attivo' ELSE stato END, email_verificata = 1, token_verifica_email = NULL, data_token_verifica = NULL WHERE id = ?");
+                    $stmt = $db->prepare("UPDATE utenti SET stato = CASE WHEN stato = 'sospeso' AND email_verificata = 0 THEN 'attivo' ELSE stato END, email_verificata = 1, token_verifica_email = NULL, data_token_verifica = NULL WHERE id = ? AND token_verifica_email = ? AND data_token_verifica > NOW()");
                 }
-                $stmt->bind_param('i', $uid);
+                $stmt->bind_param('is', $uid, $token);
                 $stmt->execute();
+                $verified = $stmt->affected_rows === 1;
                 $stmt->close();
+                if (!$verified) {
+                    // The token was cleared or replaced since it was read.
+                    return $response->withHeader('Location', RouteTranslator::route('login') . '?error=token_expired')->withStatus(302);
+                }
 
-                // Pending-approval accounts get the "await approval" notice; auto-
-                // activated ones are told they can sign in immediately.
-                $verifiedQuery = $requireApproval ? '?verified=1' : '?verified=1&activated=1';
+                // Pending-approval accounts get the "await approval" notice; the
+                // ones that can sign in are told so. That is decided by the
+                // account, not by the setting: with approval required, an account
+                // the administrator has already activated ("approve and send the
+                // activation email") is active when its holder follows the link.
+                $stateStmt = $db->prepare('SELECT stato FROM utenti WHERE id = ?');
+                $stateStmt->bind_param('i', $uid);
+                $stateStmt->execute();
+                $stateNow = (string) ($stateStmt->get_result()->fetch_row()[0] ?? '');
+                $stateStmt->close();
+                $verifiedQuery = $stateNow === 'attivo' ? '?verified=1&activated=1' : '?verified=1';
                 return $response->withHeader('Location', RouteTranslator::route('login') . $verifiedQuery)->withStatus(302);
             }
             $stmt->close();

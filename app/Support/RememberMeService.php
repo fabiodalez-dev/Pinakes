@@ -348,7 +348,49 @@ class RememberMeService
             }
         }
 
+        // A sign-in without "remember me" has no cookie: its row is known only
+        // through the session it is bound to. Without this the row of a browser
+        // that signed out stayed listed as an active device until it expired.
+        $boundRow = self::boundRowId();
+        if ($boundRow > 0) {
+            $stmt = $this->db->prepare('UPDATE user_sessions SET is_revoked = 1 WHERE id = ?');
+            if ($stmt !== false) {
+                $stmt->bind_param('i', $boundRow);
+                $stmt->execute();
+                $stmt->close();
+            }
+        }
+
         $this->clearCookie();
+    }
+
+    /**
+     * Stamp utenti.data_ultimo_accesso: the reader record and the users export
+     * show it, and nothing wrote it. Called by the two ways of being signed
+     * in, the login form and the remember-me cookie. Best effort: a sign-in
+     * must not fail because its timestamp could not be written.
+     */
+    public static function recordAccess(mysqli $db, int $userId): void
+    {
+        if ($userId <= 0) {
+            return;
+        }
+        try {
+            // updated_at is kept: it means "the record was edited" (it moves on
+            // its own with any UPDATE), and a sign-in is not an edit.
+            $stmt = $db->prepare('UPDATE utenti SET data_ultimo_accesso = NOW(), updated_at = updated_at WHERE id = ?');
+            $stmt->bind_param('i', $userId);
+            $stmt->execute();
+            $stmt->close();
+        } catch (\Throwable $e) {
+            SecureLogger::warning('[RememberMeService] Could not record the last access: ' . $e->getMessage());
+        }
+    }
+
+    /** The user_sessions row this PHP session was opened from, 0 when none. */
+    private static function boundRowId(): int
+    {
+        return isset($_SESSION[self::SESSION_ROW_KEY]) ? (int) $_SESSION[self::SESSION_ROW_KEY] : 0;
     }
 
     /**
@@ -360,36 +402,24 @@ class RememberMeService
             return 0;
         }
 
-        // Get current token hash to preserve current session
-        $currentTokenHash = null;
+        // The current session is kept. It is recognised by its cookie, or, for
+        // a sign-in without "remember me" (no cookie), by the row the session is
+        // bound to: comparing the cookie alone revoked that row too, and the
+        // browser that asked to sign the OTHER devices out was signed out itself
+        // on its next request.
         $token = self::cookieToken();
-        if ($token !== null) {
-            $currentTokenHash = hash('sha256', $token);
-        }
+        $currentTokenHash = $token !== null ? hash('sha256', $token) : '';
+        $boundRow = self::boundRowId();
 
-        if ($currentTokenHash !== null) {
-            // Preserve current session
-            $stmt = $this->db->prepare("
-                UPDATE user_sessions
-                SET is_revoked = 1
-                WHERE utente_id = ? AND is_revoked = 0 AND token_hash != ?
-            ");
-            if ($stmt === false) {
-                return 0;
-            }
-            $stmt->bind_param('is', $userId, $currentTokenHash);
-        } else {
-            // No current session, revoke all
-            $stmt = $this->db->prepare("
-                UPDATE user_sessions
-                SET is_revoked = 1
-                WHERE utente_id = ? AND is_revoked = 0
-            ");
-            if ($stmt === false) {
-                return 0;
-            }
-            $stmt->bind_param('i', $userId);
+        $stmt = $this->db->prepare("
+            UPDATE user_sessions
+            SET is_revoked = 1
+            WHERE utente_id = ? AND is_revoked = 0 AND token_hash != ? AND id <> ?
+        ");
+        if ($stmt === false) {
+            return 0;
         }
+        $stmt->bind_param('isi', $userId, $currentTokenHash, $boundRow);
 
         $stmt->execute();
         $affected = $this->db->affected_rows;

@@ -41,7 +41,7 @@ declare(strict_types=1);
  *      and runs on flush().
  *
  * Mail: the sandbox SMTP points at a closed port, so every send fails fast and
- * EmailService logs "Failed to send email to <address>" to error_log, which
+ * EmailService logs "Failed to send email to <tag>" (EmailService::logTag()) to error_log, which
  * this test redirects to a scratch file and counts.
  *
  * DB: a disposable sandbox rebuilt from schema.sql (tests/helpers/
@@ -207,7 +207,7 @@ $rowOf = static function (string $email) use ($other): ?array {
 };
 $countRows = static fn (string $email): int => (int) $scalar("SELECT COUNT(*) FROM utenti WHERE email = '" . $other->real_escape_string($email) . "'");
 $countConsent = static fn (): int => (int) $scalar('SELECT COUNT(*) FROM consent_log');
-$sends = static fn (string $email): int => substr_count((string) file_get_contents((string) $errorLog), "Failed to send email to {$email}");
+$sends = static fn (string $email): int => substr_count((string) file_get_contents((string) $errorLog), 'Failed to send email to ' . \App\Support\EmailService::logTag($email));
 $success = RouteTranslator::route('register_success');
 
 echo "A. A new address registers\n";
@@ -284,7 +284,7 @@ for ($i = 0; $i < 3; $i++) {
 }
 $fs = $register(strtoupper(substr($spentEmail, 0, 1)) . substr($spentEmail, 1));
 $check($fs['location'] === $a['location'], 'F. budget spent (spent by another channel, key is case-insensitive): same answer');
-$check($sends($spentEmail) === 0 && stripos((string) file_get_contents((string) $errorLog), "Failed to send email to {$spentEmail}") === false, 'F. and no notice attempted');
+$check($sends($spentEmail) === 0 && stripos((string) file_get_contents((string) $errorLog), 'Failed to send email to ' . \App\Support\EmailService::logTag($spentEmail)) === false, 'F. and no notice attempted');
 
 echo "G. Validation does not depend on the address\n";
 $weakKnown = $register($memberEmail, ['password' => 'weakpassword', 'password_confirm' => 'weakpassword']);

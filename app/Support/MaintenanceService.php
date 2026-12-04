@@ -1964,11 +1964,16 @@ class MaintenanceService
         }
 
         try {
+            // ORDER BY id: every loan row is locked in the same order by every
+            // run of this sweep, so two overlapping runs (cron and an admin
+            // page) queue behind each other instead of taking the rows in
+            // whatever order their plans return and deadlocking.
             $select = $this->db->prepare("
                 SELECT id, data_scadenza, copia_id FROM prestiti
                 WHERE stato = 'in_corso'
                 AND data_scadenza < ?
                 AND attivo = 1
+                ORDER BY id
                 FOR UPDATE
             ");
             if (!$select) {

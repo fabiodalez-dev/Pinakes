@@ -309,7 +309,20 @@ class DataIntegrity {
             return '0';
         }
 
-        $capacity = new \App\Services\CapacityService($this->db, lockingReads: true);
+        // The title's own rows are read current and locked, as the writers of
+        // this title lock them. The readers behind its reservations are not:
+        // the recount runs inside requests that already hold their OWN
+        // reader's row (reserve, change of date, the desk's create and edit,
+        // loan requests, approvals), and locking every other reader whose
+        // reservation covers today made two such requests on different
+        // titles wait for each other's reader, until one failed and lost its
+        // write. Their eligibility comes from the read view instead. The
+        // number is a display cache (no lending gate decides on it, they all
+        // ask CapacityService; besides the catalogue only the wishlist
+        // "available again" notice reads it), and a suspension or a payment committed after
+        // the read view never triggered a recount anyway: the next write on
+        // the title or the maintenance run's full recount corrects it.
+        $capacity = new \App\Services\CapacityService($this->db, lockingReads: true, lockPatronRows: false);
         if ($bookId !== null) {
             return (string) count($capacity->reservationIntervalsInRange($bookId, $today, $today));
         }

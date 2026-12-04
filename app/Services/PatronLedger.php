@@ -214,13 +214,20 @@ final class PatronLedger
         return '(' . self::balanceSql($userIdExpr, $lockingReads) . ' + ' . self::pendingLegacyPenaltiesSql($userIdExpr, $lockingReads) . ')';
     }
 
-    /** PHP twin of debtBalanceSql() for one patron. */
-    public function debtBalanceCents(int $userId): int
+    /**
+     * PHP twin of debtBalanceSql() for one patron.
+     *
+     * $lockingRead is for a caller that holds the patron's row lock inside a
+     * transaction whose snapshot predates it: a plain read would answer from
+     * that snapshot and miss a charge or payment committed while the lock was
+     * awaited. The locking read returns the latest committed balance.
+     */
+    public function debtBalanceCents(int $userId, bool $lockingRead = false): int
     {
         if (!self::legacyPenaltiesPending($this->db)) {
-            return $this->balanceCents($userId);
+            return $this->balanceCents($userId, $lockingRead);
         }
-        $stmt = $this->db->prepare('SELECT ' . self::debtBalanceSql('?', $this->db));
+        $stmt = $this->db->prepare('SELECT ' . self::debtBalanceSql('?', $this->db, $lockingRead));
         $stmt->bind_param('ii', $userId, $userId);
         $stmt->execute();
         $value = $stmt->get_result()->fetch_row()[0] ?? 0;
@@ -228,12 +235,13 @@ final class PatronLedger
         return FineParameters::decimalToCents($value);
     }
 
-    public function balanceCents(int $userId): int
+    /** @param bool $lockingRead see debtBalanceCents() */
+    public function balanceCents(int $userId, bool $lockingRead = false): int
     {
         if (!self::schemaReady($this->db)) {
             return 0;
         }
-        $stmt = $this->db->prepare('SELECT COALESCE(SUM(importo), 0) FROM movimenti_lettore WHERE utente_id = ?');
+        $stmt = $this->db->prepare('SELECT COALESCE(SUM(importo), 0) FROM movimenti_lettore WHERE utente_id = ?' . ($lockingRead ? ' LOCK IN SHARE MODE' : ''));
         $stmt->bind_param('i', $userId);
         $stmt->execute();
         $value = $stmt->get_result()->fetch_row()[0] ?? 0;

@@ -35,14 +35,23 @@ class LoanEligibility
     /**
      * Verifica l'idoneità di un utente a richiedere/ricevere un prestito.
      *
+     * $lockingRead is for callers that have a transaction open. A plain read
+     * there answers from the snapshot taken at the transaction's first plain
+     * read, so an account suspended after that point (while the caller waited
+     * for the patron's row lock, for instance) still looks active. A locking
+     * read returns the latest committed row whatever the snapshot, and keeps
+     * the row until commit, so the state cannot change under the write that
+     * follows. The debt balance is read the same way. Outside a transaction it
+     * would only wait behind a writer.
+     *
      * @return string|null Codice errore ('user_not_found', 'user_suspended',
      *                     'card_expired', 'debt_block') oppure null se l'utente è idoneo.
      * @phpstan-impure Reads mutable database state; repeated calls can differ.
      */
-    public static function checkUser(\mysqli $db, int $userId): ?string
+    public static function checkUser(\mysqli $db, int $userId, bool $lockingRead = false): ?string
     {
         $stmt = $db->prepare(
-            'SELECT stato, tipo_utente, data_scadenza_tessera FROM utenti WHERE id = ?'
+            'SELECT stato, tipo_utente, data_scadenza_tessera FROM utenti WHERE id = ?' . ($lockingRead ? ' FOR UPDATE' : '')
         );
         $stmt->bind_param('i', $userId);
         $stmt->execute();
@@ -58,7 +67,10 @@ class LoanEligibility
         }
 
         // Debt block (plan §7): threshold of the patron type, else the global one.
-        $debt = (new \App\Services\CirculationPolicy($db))->debtBlockError($userId);
+        // Under $lockingRead the balance is a locking read too: a charge or a
+        // payment committed while the caller waited for the patron's lock
+        // (ledger writers take the same lock) must count.
+        $debt = (new \App\Services\CirculationPolicy($db))->debtBlockError($userId, $lockingRead);
         if ($debt !== null) {
             return $debt;
         }

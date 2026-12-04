@@ -681,6 +681,89 @@ function copyTree(string $src, string $dst, string $rootDst, array $skipRelative
 }
 
 // ============================================================
+// MIGRATION ERRORS
+//
+// Same rule as Updater::isIgnorableMigrationError() (duplicated: this script
+// runs the migrations before the new autoloader is usable). An error is
+// skipped when the schema already is what the statement wanted; a missing
+// table (1146) only for a statement that DROPS something, never for an
+// UPDATE / INSERT / ALTER ... ADD that did not do its work.
+// 1062 (duplicate entry) is accepted here as it always was on this path.
+// ============================================================
+
+function migrationErrorIsIgnorable(int $errno, string $statement): bool
+{
+    if (in_array($errno, [1060, 1061, 1062, 1050, 1068, 1091, 1022, 1826], true)) {
+        return true;
+    }
+    if ($errno !== 1146) {
+        return false;
+    }
+    $sql = (string) preg_replace('~^(\s+|--[^\n]*\n|/\*.*?\*/)+~s', '', $statement);
+    if (preg_match('/^DROP\s/i', $sql) === 1) {
+        return true;
+    }
+    if (preg_match('/^ALTER\s+(?:IGNORE\s+)?TABLE\s+[`\w.]+\s+(.*)$/is', $sql, $m) === 1) {
+        foreach (explode(',', rtrim(trim($m[1]), ';')) as $clause) {
+            if (preg_match('/^DROP\s/i', trim($clause)) !== 1) {
+                return false;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+// ============================================================
+// POST-UPGRADE SETTINGS BACKFILLS
+//
+// The settings repairs the admin updater runs after its migrations
+// (Updater::runSettingsBackfills(): one list for both paths, so they cannot
+// drift). Called after the new release's files are in place, so the class is
+// the new one. A package that predates the list has nothing to run. Never
+// fatal, like in the admin updater: the migrations are already committed and
+// each repair leaves the installation working; the next upgrade retries.
+// ============================================================
+
+/**
+ * @param array<string, string> $env the installation's .env, as loadEnv() read it
+ * @return list<string> log lines, one per backfill
+ */
+function runSettingsBackfillsAfterUpgrade(\mysqli $db, string $rootPath, array $env): array
+{
+    $autoload = $rootPath . '/vendor/autoload.php';
+    if (!is_file($autoload)) {
+        return ['[WARN] Autoloader non trovato: riparazioni delle impostazioni rinviate'];
+    }
+    require_once $autoload;
+    if (!method_exists(\App\Support\Updater::class, 'runSettingsBackfills')) {
+        return [];
+    }
+    // The repairs encrypt with the application key. This script reads .env
+    // into an array and never into the environment, so hand the key over the
+    // way the application's immutable Dotenv does: a value the process
+    // environment already has wins, .env fills in only what is missing. A
+    // variable the environment defines EMPTY counts as defined (Dotenv keeps
+    // it): SettingsEncryption then moves on to APP_KEY, as the application does.
+    foreach (['PLUGIN_ENCRYPTION_KEY', 'APP_KEY'] as $keyName) {
+        $inProcess = array_key_exists($keyName, $_ENV) || getenv($keyName) !== false;
+        if (!$inProcess && (string) ($env[$keyName] ?? '') !== '') {
+            $_ENV[$keyName] = (string) $env[$keyName];
+        }
+    }
+    if (class_exists(\App\Support\SettingsEncryption::class)) {
+        \App\Support\SettingsEncryption::resetKeyCache();
+    }
+    $lines = [];
+    foreach (\App\Support\Updater::runSettingsBackfills($db) as $label => $problem) {
+        $lines[] = $problem === ''
+            ? '[OK] ' . $label . ' completato'
+            : '[WARN] ' . $label . ' rinviato al prossimo aggiornamento: ' . $problem;
+    }
+    return $lines;
+}
+
+// ============================================================
 // LOGIN THROTTLE STATE
 //
 // Kept inside the installation (storage/cache/upgrade-auth, private to the PHP
@@ -1467,10 +1550,7 @@ if ($authenticated && $requestMethod === 'POST' && isset($_FILES['zipfile'])) {
                 // Execute SQL statements individually (quote-aware split)
                 $statements = splitSqlStatements($sql);
                 $migrationFailed = false;
-                // 1060=Duplicate column, 1061=Duplicate key, 1062=Duplicate entry,
-                // 1050=Table exists, 1068=Multiple primary, 1091=Can't DROP,
-                // 1022=Duplicate key (alt), 1826=Duplicate FK, 1146=Table doesn't exist
-                $ignorableErrors = [1060, 1061, 1062, 1050, 1068, 1091, 1022, 1826, 1146];
+                // Ignorable errors: see migrationErrorIsIgnorable().
                 $lastError = '';
                 $lastErrno = 0;
 
@@ -1486,7 +1566,7 @@ if ($authenticated && $requestMethod === 'POST' && isset($_FILES['zipfile'])) {
                     } catch (\mysqli_sql_exception $ex) {
                         $lastErrno = (int) $ex->getCode();
                         $lastError = $ex->getMessage();
-                        if (in_array($lastErrno, $ignorableErrors, true)) {
+                        if (migrationErrorIsIgnorable($lastErrno, $stmtSql)) {
                             continue;
                         }
                         $migrationFailed = true;
@@ -1535,6 +1615,10 @@ if ($authenticated && $requestMethod === 'POST' && isset($_FILES['zipfile'])) {
                 throw new RuntimeException('Backfill contributor non completato');
             }
             $log[] = '[OK] Backfill contributor completato';
+        }
+
+        foreach (runSettingsBackfillsAfterUpgrade($db, $rootPath, $env) as $backfillLine) {
+            $log[] = $backfillLine;
         }
 
         // Match Updater::installUpdate(): add any table or column of

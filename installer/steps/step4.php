@@ -67,6 +67,7 @@ renderHeader(4, __('Crea Utente Admin'));
 <?php endif; ?>
 
 <form method="POST" action="index.php?step=4">
+    <?= Installer::csrfField() ?>
     <div class="form-row">
         <div class="form-group">
             <label class="form-label"><?= __("Nome") ?> *</label>

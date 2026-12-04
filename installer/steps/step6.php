@@ -45,9 +45,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // ABORT rather than silently persist the password in cleartext.
             $smtpPasswordStored = $smtpPassword;
             if ($smtpPassword !== '') {
-                $encKeyRaw = $_ENV['PLUGIN_ENCRYPTION_KEY'] ?? getenv('PLUGIN_ENCRYPTION_KEY') ?: '';
-                if ($encKeyRaw === '' || $encKeyRaw === false) {
-                    $encKeyRaw = $_ENV['APP_KEY'] ?? getenv('APP_KEY') ?: '';
+                // Same key, in the same order, as the application will use to
+                // decrypt it (SettingsEncryption, after public/index.php's
+                // immutable Dotenv): a value the process environment already
+                // has wins (a container that injects the key), the .env fills
+                // in what is missing. On a fresh install the .env the wizard
+                // wrote is the only source: its keys are in the installer's
+                // config, not in $_ENV (index.php exports them for a reinstall
+                // only). A variable the environment defines EMPTY is kept
+                // empty too (Dotenv never overwrites a defined variable): the
+                // application then moves on to APP_KEY, and so does this.
+                $encKeyRaw = '';
+                foreach (['PLUGIN_ENCRYPTION_KEY', 'APP_KEY'] as $encKeyName) {
+                    if (array_key_exists($encKeyName, $_ENV)) {
+                        $encKeyRaw = is_scalar($_ENV[$encKeyName]) ? (string) $_ENV[$encKeyName] : '';
+                    } elseif (getenv($encKeyName) !== false) {
+                        $encKeyRaw = (string) getenv($encKeyName);
+                    } else {
+                        $encKeyRaw = $installer->getEnvValue($encKeyName);
+                    }
+                    if ($encKeyRaw !== '') {
+                        break;
+                    }
                 }
                 if ($encKeyRaw === '' || $encKeyRaw === false) {
                     throw new Exception(__("Chiave di cifratura non disponibile: impossibile salvare la password SMTP in modo sicuro."));
@@ -71,6 +90,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // Prepare settings data
             $settings = [
                 ['email', 'driver_mode', $driver],
+                // Same pair the admin Email tab writes (SettingsController):
+                // readers of email.type must see the transport chosen here.
+                ['email', 'type', $driver === 'smtp' ? 'smtp' : 'mail'],
                 ['email', 'from_email', $fromEmail],
                 ['email', 'from_name', $fromName],
                 ['email', 'smtp_host', $smtpHost],
@@ -147,6 +169,7 @@ renderHeader(6, __('Configurazione Email'));
 <?php endif; ?>
 
 <form method="POST" action="index.php?step=6">
+    <?= Installer::csrfField() ?>
     <div class="form-group">
         <label class="form-label"><?= __("Driver Email") ?> *</label>
         <select name="email_driver" id="email_driver" class="form-select" onchange="toggleSmtpFields()">

@@ -115,7 +115,21 @@ class EmailService {
                     // Explicit encryption is still honoured via smtp_security below.
                     $this->mailer->SMTPAutoTLS = false;
                 }
-                $this->mailer->SMTPSecure = $settings['smtp_security'];
+                // 'none' (or anything that is not tls/ssl) is "no FORCED
+                // encryption": PHPMailer wants '' for that. Opportunistic
+                // STARTTLS is deliberately left as set above: on with a
+                // username, so the password does not cross the network in
+                // clear and servers that refuse AUTH before STARTTLS (the
+                // usual 587 setup) keep accepting mail; off only for the
+                // auth-less relays of the branch above.
+                $smtpSecurity = strtolower(trim((string) $settings['smtp_security']));
+                if ($smtpSecurity === 'ssl') {
+                    $this->mailer->SMTPSecure = PHPMailer::ENCRYPTION_SMTPS;
+                } elseif ($smtpSecurity === 'tls') {
+                    $this->mailer->SMTPSecure = PHPMailer::ENCRYPTION_STARTTLS;
+                } else {
+                    $this->mailer->SMTPSecure = '';
+                }
                 $this->mailer->Port = (int)$settings['smtp_port'];
                 // PHPMailer otherwise inherits a very generous socket timeout.
                 // Recall batches run in an HTTP request, so a dead SMTP peer
@@ -162,6 +176,15 @@ class EmailService {
             }
         } catch (\Throwable $e) {
             error_log('Failed to load email settings: ' . $e->getMessage());
+        }
+
+        // The installer (step 6) and ConfigStore::set('mail.driver') store the
+        // driver as driver_mode; only the admin Email tab also writes type.
+        // driver_mode is therefore the one that is always current: derive the
+        // transport from it, and keep type for installs that only have that.
+        $driverMode = strtolower(trim((string) ($defaults['driver_mode'] ?? '')));
+        if ($driverMode !== '') {
+            $defaults['type'] = $driverMode === 'smtp' ? 'smtp' : 'mail';
         }
 
         // Decrypt SMTP password if encrypted; keep plaintext as-is, clear broken ciphertext
@@ -342,9 +365,29 @@ class EmailService {
 
         } catch (\Throwable $e) {
             $this->mailer->clearAttachments();
-            error_log("Failed to send email to {$to}: " . $e->getMessage());
+            // The address never reaches the error log, which the hosting
+            // reads and which may sit under the web root: neither in the
+            // prefix nor in PHPMailer's message, which repeats it.
+            $tag = self::logTag($to);
+            $message = $to === '' ? $e->getMessage() : str_ireplace($to, $tag, $e->getMessage());
+            error_log("Failed to send email to {$tag}: " . get_class($e) . ': ' . $message);
             return false;
         }
+    }
+
+    /**
+     * How a failure log names a recipient: the domain plus a short hash of the
+     * exact address the mail was sent to, so two failures can be told apart and
+     * an operator who knows the address can find its lines, but the log alone
+     * reveals no one. The hash keeps the spelling: a local part may be
+     * case-sensitive, and which spelling was used matters.
+     */
+    public static function logTag(string $address): string
+    {
+        $address = trim($address);
+        $at = strrpos($address, '@');
+        $domain = $at === false ? '?' : strtolower(substr($address, $at + 1));
+        return '<' . substr(hash('sha256', $address), 0, 10) . '@' . $domain . '>';
     }
 
     /**

@@ -416,7 +416,7 @@ class ReservationsController
             $userLockStmt->execute();
             $userLockStmt->get_result();
             $userLockStmt->close();
-            $eligibilityError = \App\Support\LoanEligibility::checkUser($this->db, $userId);
+            $eligibilityError = \App\Support\LoanEligibility::checkUser($this->db, $userId, true);
             if ($eligibilityError !== null) {
                 $this->db->rollback();
                 $response->getBody()->write(json_encode([

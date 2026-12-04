@@ -421,7 +421,6 @@ class ComposerStaticInite58358eec498b7b6927cfe671382554c
         'App\\Support\\ActivityLog' => __DIR__ . '/../..' . '/app/Support/ActivityLog.php',
         'App\\Support\\AuthorName' => __DIR__ . '/../..' . '/app/Support/AuthorName.php',
         'App\\Support\\AuthorNormalizer' => __DIR__ . '/../..' . '/app/Support/AuthorNormalizer.php',
-        'App\\Support\\AuthorizationHelper' => __DIR__ . '/../..' . '/app/Support/AuthorizationHelper.php',
         'App\\Support\\BackupManager' => __DIR__ . '/../..' . '/app/Support/BackupManager.php',
         'App\\Support\\BookChangeStamp' => __DIR__ . '/../..' . '/app/Support/BookChangeStamp.php',
         'App\\Support\\BookCitation' => __DIR__ . '/../..' . '/app/Support/BookCitation.php',

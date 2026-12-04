@@ -65,6 +65,38 @@ return [
             'cookie_marketing_description' => 'These cookies are used to deliver personalized advertisements.',
         ],
     ],
+    'de_DE' => [
+        'app' => [
+            'footer_description' => 'Ihr Pinakes-System zum Katalogisieren, Verwalten und Teilen Ihrer Büchersammlung.',
+        ],
+        'contacts' => [
+            'page_title' => 'Kontakt',
+            'page_content' => '<p>Kontaktieren Sie uns bei Fragen jeder Art.</p>',
+            'privacy_text' => 'Ihre Daten werden gemäß unserer Datenschutzerklärung geschützt.',
+        ],
+        'privacy' => [
+            'page_title' => 'Datenschutzerklärung',
+            'page_content' => '<p>Ihre Privatsphäre ist uns wichtig.</p>',
+            'cookie_banner_language' => 'de',
+            'cookie_banner_country' => 'DE',
+            'cookie_policy_content' => '<p>Diese Seite erklärt, wie wir Cookies auf unserer Website verwenden.</p>',
+        ],
+        'cookie_banner' => [
+            'banner_description' => '<p>Wir verwenden Cookies, um Ihr Nutzungserlebnis zu verbessern. Wenn Sie diese Website weiter nutzen, stimmen Sie der Verwendung von Cookies zu.</p>',
+            'accept_all_text' => 'Alle akzeptieren',
+            'reject_non_essential_text' => 'Nicht notwendige ablehnen',
+            'save_selected_text' => 'Auswahl akzeptieren',
+            'preferences_button_text' => 'Einstellungen',
+            'preferences_title' => 'Cookie-Einstellungen anpassen',
+            'preferences_description' => '<p>Wir respektieren Ihr Recht auf Privatsphäre. Sie können bestimmte Arten von Cookies ablehnen. Ihre Einstellungen gelten für die gesamte Website.</p>',
+            'cookie_essential_name' => 'Notwendige Cookies',
+            'cookie_essential_description' => 'Diese Cookies sind für den Betrieb der Website erforderlich und können nicht deaktiviert werden.',
+            'cookie_analytics_name' => 'Analyse-Cookies',
+            'cookie_analytics_description' => 'Diese Cookies helfen uns zu verstehen, wie Besucher mit der Website interagieren.',
+            'cookie_marketing_name' => 'Marketing-Cookies',
+            'cookie_marketing_description' => 'Diese Cookies werden verwendet, um personalisierte Werbung anzuzeigen.',
+        ],
+    ],
     'fr_FR' => [
         'app' => [
             'footer_description' => 'Votre système Pinakes pour cataloguer, gérer et partager votre collection de livres.',

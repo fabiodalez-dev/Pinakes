@@ -5,6 +5,10 @@ $title = __("Biblioteca Digitale - La tua biblioteca online");
 $catalogRoute = route_path('catalog');
 $apiCatalogRoute = route_path('api_catalog');
 $apiCatalogRouteJs = json_encode($apiCatalogRoute, JSON_UNESCAPED_SLASHES | JSON_HEX_TAG);
+// The home feed is a translated route, registered once per active language:
+// the literal '/api/home' only exists while Italian or English is active and
+// nobody renamed it. route_path() already carries the base path.
+$apiHomeLatestRouteJs = json_encode(route_path('api_home') . '/latest', JSON_UNESCAPED_SLASHES | JSON_HEX_TAG);
 $registerRoute = route_path('register');
 $homeEvents = $homeEvents ?? [];
 $homeEventsEnabled = $homeEventsEnabled ?? false;
@@ -507,6 +511,7 @@ const i18n = {
 let currentLatestPage = 1;
 let hasMoreLatestBooks = true;
 const API_CATALOG_ROUTE = {$apiCatalogRouteJs};
+const API_HOME_LATEST_ROUTE = {$apiHomeLatestRouteJs};
 
 // Load initial content
 document.addEventListener('DOMContentLoaded', function() {
@@ -568,7 +573,7 @@ function loadLatestBooks(page = 1) {
         grid.innerHTML = '<div class=\"loading-placeholder\"><div class=\"loading-ring\" role=\"status\"><span class=\"sr-only\">' + i18n.loading + '</span></div><p class=\"mt-3\">' + i18n.loadingBooks + '</p></div>';
     }
 
-    fetch((window.BASE_PATH || '') + '/api/home/latest?page=' + page)
+    fetch(API_HOME_LATEST_ROUTE + '?page=' + page)
         .then(response => response.json())
         .then(data => {
             if (page === 1) {

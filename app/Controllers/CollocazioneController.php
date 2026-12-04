@@ -75,20 +75,18 @@ class CollocazioneController
         $scaffale_id = (int) ($data['scaffale_id'] ?? 0);
         $numero_livello = (int) ($data['numero_livello'] ?? 1);
         $ordine = (int) ($data['ordine'] ?? 0);
-        $genera_n = max(0, (int) ($data['genera_posizioni'] ?? 0));
         if ($scaffale_id <= 0) {
             $_SESSION['error_message'] = __('Scaffale obbligatorio');
             return $response->withHeader('Location', url('/admin/placement'))->withStatus(302);
         }
         try {
             $repo = new \App\Models\CollocationRepository($db);
-            $mensola_id = $repo->createMensola(['scaffale_id' => $scaffale_id, 'numero_livello' => $numero_livello, 'ordine' => $ordine]);
-            if ($genera_n > 0) {
-                $repo->createPosizioni($scaffale_id, $mensola_id, $genera_n);
-                $_SESSION['success_message'] = sprintf(__('Mensola creata e %d posizioni generate.'), $genera_n);
-            } else {
-                $_SESSION['success_message'] = __('Mensola creata.');
-            }
+            // A position belongs to a genre (posizioni.genere_id is NOT NULL,
+            // unique per shelf and genre): the old "generate N positions"
+            // option could not insert any — no form, plugin or API sends it —
+            // and turned a created shelf into an error message. It is ignored.
+            $repo->createMensola(['scaffale_id' => $scaffale_id, 'numero_livello' => $numero_livello, 'ordine' => $ordine]);
+            $_SESSION['success_message'] = __('Mensola creata.');
         } catch (\mysqli_sql_exception $e) {
             // Check if it's a duplicate entry error (errno 1062)
             if ($e->getCode() === 1062 || stripos($e->getMessage(), 'Duplicate entry') !== false) {

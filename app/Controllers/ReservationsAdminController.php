@@ -238,6 +238,23 @@ class ReservationsAdminController
             $utenteId = (int) $libroResult['utente_id'];
             $oldStato = (string) $libroResult['stato'];
 
+            // The patron's row is locked HERE, right after the reservation and
+            // before this transaction's first plain read (the audit snapshot
+            // below), as approveLoan() does. Under REPEATABLE READ that first
+            // plain read creates the snapshot: taken before this lock, the
+            // reservation-limit count further down would not see a reservation
+            // the reader queued (and committed) while this edit waited for the
+            // lock, and both would pass the limit. Taken after the duplicate
+            // checks, their gap locks on the reader's reservations also made a
+            // concurrent reserve() of the same reader wait on this edit while
+            // this edit waited on it. Book -> reservation -> patron is the
+            // order of the other circulation paths.
+            $userLockStmt = $db->prepare('SELECT id FROM utenti WHERE id = ? FOR UPDATE');
+            $userLockStmt->bind_param('i', $utenteId);
+            $userLockStmt->execute();
+            $userLockStmt->get_result();
+            $userLockStmt->close();
+
             // Borrower scope on the write (Permissions::mayActOnBorrower): a
             // custom role edits reservations of reader accounts only. index()
             // and editForm() apply the same scope in SQL; answer as if absent.
@@ -319,16 +336,31 @@ class ReservationsAdminController
                 }
                 $dupLoanStmt->close();
 
-                // Keep the canonical book -> commitments -> user lock order used
-                // by the approval paths, then apply the shared patron gate.
-                $userLockStmt = $db->prepare('SELECT id FROM utenti WHERE id = ? FOR UPDATE');
-                $userLockStmt->bind_param('i', $utenteId);
-                $userLockStmt->execute();
-                $userLockStmt->close();
-                $eligibilityError = \App\Support\LoanEligibility::checkUser($db, $utenteId);
+                // The shared patron gate, under the patron lock taken above.
+                // Locking read, as in the other gates that hold that lock.
+                $eligibilityError = \App\Support\LoanEligibility::checkUser($db, $utenteId, true);
                 if ($eligibilityError !== null) {
                     $db->rollback();
                     return $response->withHeader('Location', url('/admin/reservations/edit/' . $id) . '?error=' . rawurlencode($eligibilityError))->withStatus(302);
+                }
+
+                // Reactivation (cancelled/completed -> active) puts a new
+                // reservation in the queue: the circulation rules of the
+                // patron type apply as in store(), under the same user lock.
+                // Consultation-only material is never queued; the reservation
+                // limits can be overridden by the staff with the same explicit
+                // flag. An edit of a reservation that is already active adds
+                // nothing to the reader's count and is not re-judged.
+                if ($oldStato !== 'attiva') {
+                    $circulation = new \App\Services\CirculationPolicy($db);
+                    $reservationPolicy = $circulation->forLoan($utenteId, $libroId);
+                    $policyError = !$reservationPolicy->loanable
+                        ? 'not_loanable'
+                        : (($data['force_limits'] ?? '') === '1' ? null : $circulation->reservationLimitError($reservationPolicy->user, $utenteId, queue: true));
+                    if ($policyError !== null) {
+                        $db->rollback();
+                        return $response->withHeader('Location', url('/admin/reservations/edit/' . $id) . '?error=' . $policyError)->withStatus(302);
+                    }
                 }
             }
 
@@ -336,7 +368,13 @@ class ReservationsAdminController
             // occupies. Reject a change that would push the period over capacity,
             // excluding this reservation itself (and the user) from the count.
             if ($stato === 'attiva') {
-                $capacity = new \App\Services\CapacityService($db, lockingReads: true);
+                // Other readers' state (account, card, debt, limits) is read without
+                // locks (lockPatronRows: false), as reserve() reads it: this
+                // transaction holds its own reader's row, and locking the rows of the
+                // readers queued on the title made two such requests wait on each
+                // other's reader until one failed (tests/flows-review-recalc-patron-lock).
+                // The title's reservations and loans are still locked and current.
+                $capacity = new \App\Services\CapacityService($db, lockingReads: true, lockPatronRows: false);
                 // Riattivazione (non-attiva -> attiva): stesso gate di store() —
                 // senza righe in `copie` la promozione non può mai convertire la
                 // coda (seleziona solo copie fisiche), quindi la prenotazione
@@ -394,14 +432,11 @@ class ReservationsAdminController
             // riattivazione (annullata/completata -> attiva): la prenotazione
             // rientra in coda e, se c'è capacità libera, deve poter convertire
             // subito come una appena creata — non aspettare lo sweep periodico.
-            $reservationManager = null;
-            if ($oldStato === 'attiva' || $reactivating) {
-                $reservationManager = new \App\Controllers\ReservationManager($db);
-                $reservationManager->setExternalTransaction(true); // already inside a transaction
-                for ($promoGuard = 0; $promoGuard < 1000 && $reservationManager->processBookAvailability($libroId); $promoGuard++) {
-                    // promote until the freed capacity is exhausted
-                }
-            }
+            // The promotion itself runs AFTER the commit below: with stato
+            // 'attiva' this transaction holds the reader's row lock, and
+            // promotion locks other readers' rows
+            // (ReservationManager::promoteAfterCommit()).
+
 
             if ($oldStato === 'attiva' && $stato === 'annullata') {
                 // The update path already rejects archived titles up front (the
@@ -434,18 +469,11 @@ class ReservationsAdminController
             );
             $db->commit();
 
-            // Post-commit: un flush fallito non deve trasformare un update già
-            // durevole in error=update_failed né sopprimere l'email di
-            // annullamento qui sotto — le email promo restano nell'outbox.
-            if ($reservationManager !== null) {
-                try {
-                    $reservationManager->flushDeferredNotifications();
-                } catch (\Throwable $flushError) {
-                    \App\Support\SecureLogger::warning(
-                        "ReservationsAdminController: deferred promotion notifications failed after update of reservation {$id}",
-                        ['error' => $flushError->getMessage()]
-                    );
-                }
+            // Post-commit: una promozione fallita non deve trasformare un update
+            // già durevole in error=update_failed né sopprimere l'email di
+            // annullamento qui sotto (promoteAfterCommit() non lancia mai).
+            if ($oldStato === 'attiva' || $reactivating) {
+                ReservationManager::promoteAfterCommit($db, $libroId);
             }
             if ($cancelNotification !== null && !empty($cancelNotification['email'])) {
                 try {
@@ -672,7 +700,7 @@ class ReservationsAdminController
                 $db->rollback();
                 return $response->withHeader('Location', url('/admin/reservations/create') . '?error=' . \App\Support\SelfDealingGuard::ERROR)->withStatus(302);
             }
-            $eligibilityError = \App\Support\LoanEligibility::checkUser($db, $utenteId);
+            $eligibilityError = \App\Support\LoanEligibility::checkUser($db, $utenteId, true);
             if ($eligibilityError !== null) {
                 $db->rollback();
                 return $response->withHeader('Location', url('/admin/reservations/create') . '?error=' . rawurlencode($eligibilityError))->withStatus(302);
@@ -695,7 +723,13 @@ class ReservationsAdminController
             // capacity unit for its promised period, so reject it when the book is
             // already at capacity for that window (counting other commitments).
             // A place in the queue does not promise that an overdue copy is back.
-            $capacity = new \App\Services\CapacityService($db, lockingReads: true);
+            // Other readers' state (account, card, debt, limits) is read without
+            // locks (lockPatronRows: false), as reserve() reads it: this
+            // transaction holds its own reader's row, and locking the rows of the
+            // readers queued on the title made two such requests wait on each
+            // other's reader until one failed (tests/flows-review-recalc-patron-lock).
+            // The title's reservations and loans are still locked and current.
+            $capacity = new \App\Services\CapacityService($db, lockingReads: true, lockPatronRows: false);
             // Senza righe in `copie` la promozione non può mai convertire la
             // coda (seleziona solo copie fisiche): rifiuta a monte.
             if (!$capacity->hasPhysicalCopies($libroId)) {
@@ -740,24 +774,14 @@ class ReservationsAdminController
                 source: 'admin'
             );
 
+            $db->commit();
             // A reservation that can be served now (a copy on the shelf, the
             // window starting today) turns into a loan request at once, as a
             // reader's own request does, instead of waiting in the queue for
-            // the next maintenance sweep.
-            $reservationManager = new \App\Controllers\ReservationManager($db);
-            $reservationManager->setExternalTransaction(true);
-            for ($promoGuard = 0; $promoGuard < 1000 && $reservationManager->processBookAvailability($libroId); $promoGuard++) {
-                // promote while capacity is free
-            }
-            $db->commit();
-            try {
-                $reservationManager->flushDeferredNotifications();
-            } catch (\Throwable $flushError) {
-                \App\Support\SecureLogger::warning(
-                    "ReservationsAdminController: deferred promotion notifications failed after creating reservation {$reservationId}",
-                    ['error' => $flushError->getMessage()]
-                );
-            }
+            // the next maintenance sweep. AFTER the commit: the transaction
+            // holds the reader's row lock, and promotion locks other readers'
+            // rows (ReservationManager::promoteAfterCommit()).
+            ReservationManager::promoteAfterCommit($db, $libroId);
             return $response->withHeader('Location', url('/admin/reservations') . '?created=1')->withStatus(302);
 
         } catch (\Throwable $e) {

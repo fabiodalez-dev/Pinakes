@@ -4,12 +4,26 @@ namespace App\Controllers;
 
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
+use App\Support\ClientIpResolver;
 use App\Support\ConfigStore;
 use App\Support\RouteTranslator;
+use App\Support\SecureLogger;
 use ReCaptcha\ReCaptcha;
 
 class ContactController
 {
+    /**
+     * Transport for the reCAPTCHA verifier. Null means the library's own POST
+     * to Google, which is what production uses; a test injects a fake, as the
+     * desiderata plugin allows for its donation form.
+     */
+    private ?\ReCaptcha\RequestMethod $recaptchaTransport = null;
+
+    public function setRecaptchaTransport(?\ReCaptcha\RequestMethod $transport): void
+    {
+        $this->recaptchaTransport = $transport;
+    }
+
     public function showPage(Request $request, Response $response, mixed $container = null): Response
     {
         $config = ConfigStore::get('contacts', []);
@@ -34,28 +48,37 @@ class ContactController
 
     public function submitForm(Request $request, Response $response, \mysqli $db): Response
     {
-        $data = $request->getParsedBody();
+        $rawBody = $request->getParsedBody();
+        $data = is_array($rawBody) ? $rawBody : [];
+        // The form is anonymous: a field sent as an array (nome[]=x) is not a
+        // name. Read as empty, it fails the validation below instead of
+        // reaching trim() as an array, which is a TypeError and a 500.
+        $field = static fn (string $name): string => is_scalar($data[$name] ?? null) ? trim((string) $data[$name]) : '';
+        // Behind a trusted proxy REMOTE_ADDR is the proxy for every visitor.
+        $ipAddress = $this->resolveClientIp($request);
 
         // Validazione CSRF
         // CSRF validated by CsrfMiddleware
 
         // Validazione ReCAPTCHA v3
+        // ConfigStore hands the secret already decrypted (it is stored
+        // encrypted; clear text saved by an older release reads the same).
         $config = ConfigStore::get('contacts', []);
         $recaptchaSecret = $config['recaptcha_secret_key'] ?? '';
 
         if (!empty($recaptchaSecret)) {
-            $recaptchaToken = $data['recaptcha_token'] ?? '';
+            $recaptchaToken = $field('recaptcha_token');
 
-            if (empty($recaptchaToken)) {
+            if ($recaptchaToken === '') {
                 return $response
                     ->withHeader('Location', RouteTranslator::route('contact') . '?error=recaptcha')
                     ->withStatus(302);
             }
 
-            $recaptcha = new ReCaptcha($recaptchaSecret);
+            $recaptcha = new ReCaptcha($recaptchaSecret, $this->recaptchaTransport);
             $resp = $recaptcha->setExpectedAction('contact_form')
                 ->setScoreThreshold(0.5)
-                ->verify($recaptchaToken, $_SERVER['REMOTE_ADDR'] ?? '');
+                ->verify($recaptchaToken, $ipAddress !== 'unknown' ? $ipAddress : '');
 
             if (!$resp->isSuccess()) {
                 return $response
@@ -65,17 +88,34 @@ class ContactController
         }
 
         // Validazione campi
-        $nome = trim($data['nome'] ?? '');
-        $cognome = trim($data['cognome'] ?? '');
-        $email = trim($data['email'] ?? '');
-        $telefono = trim($data['telefono'] ?? '');
-        $indirizzo = trim($data['indirizzo'] ?? '');
-        $messaggio = trim($data['messaggio'] ?? '');
+        $nome = $field('nome');
+        $cognome = $field('cognome');
+        $email = $field('email');
+        $telefono = $field('telefono');
+        $indirizzo = $field('indirizzo');
+        $messaggio = $field('messaggio');
         $privacyAccepted = isset($data['privacy']) ? 1 : 0;
 
-        if (empty($nome) || empty($cognome) || empty($email) || empty($messaggio)) {
+        if ($nome === '' || $cognome === '' || $email === '' || $messaggio === '') {
             return $response
                 ->withHeader('Location', RouteTranslator::route('contact') . '?error=required')
+                ->withStatus(302);
+        }
+
+        // The sizes of the contact_messages columns. Checked here because the
+        // connection is strict: a longer value is not truncated, it is an
+        // exception — and the message has no column limit of its own short of
+        // 64 KB, which is not a contact message.
+        if (
+            mb_strlen($nome) > 100
+            || mb_strlen($cognome) > 100
+            || mb_strlen($email) > 255
+            || mb_strlen($telefono) > 50
+            || mb_strlen($indirizzo) > 500
+            || mb_strlen($messaggio) > 10000
+        ) {
+            return $response
+                ->withHeader('Location', RouteTranslator::route('contact') . '?error=length')
                 ->withStatus(302);
         }
 
@@ -92,8 +132,8 @@ class ContactController
         }
 
         // Salva nel database
-        $ipAddress = $_SERVER['REMOTE_ADDR'] ?? '';
-        $userAgent = $_SERVER['HTTP_USER_AGENT'] ?? '';
+        $storedIp = $ipAddress !== 'unknown' ? substr($ipAddress, 0, 45) : '';
+        $userAgent = mb_substr($request->getHeaderLine('User-Agent'), 0, 1000);
 
         $stmt = $db->prepare("
             INSERT INTO contact_messages
@@ -110,7 +150,7 @@ class ContactController
             $indirizzo,
             $messaggio,
             $privacyAccepted,
-            $ipAddress,
+            $storedIp,
             $userAgent
         );
 
@@ -121,7 +161,7 @@ class ContactController
                 ->withStatus(302);
         }
 
-        $messageId = $db->insert_id;
+        $messageId = (int) $db->insert_id;
         $stmt->close();
 
         // Invia email di notifica all'admin
@@ -133,6 +173,16 @@ class ContactController
         return $response
             ->withHeader('Location', RouteTranslator::route('contact') . '?success=1')
             ->withStatus(302);
+    }
+
+    private function resolveClientIp(Request $request): string
+    {
+        $headers = [];
+        foreach (['X-Forwarded-For', 'X-Real-IP', 'CF-Connecting-IP', 'True-Client-IP', 'X-Client-IP'] as $name) {
+            $headers[$name] = $request->getHeaderLine($name);
+        }
+
+        return ClientIpResolver::resolve((string) ($request->getServerParams()['REMOTE_ADDR'] ?? ''), $headers);
     }
 
     private function sendNotificationEmail(
@@ -178,7 +228,7 @@ class ContactController
             $mailer->send($notificationEmail, $subject, $body);
 
         } catch (\Throwable $e) {
-            error_log("Errore invio email contatto: " . $e->getMessage());
+            SecureLogger::error('Errore invio email contatto: ' . $e->getMessage());
         }
     }
 
@@ -197,7 +247,7 @@ class ContactController
                 $this->sanitizeMailField($email)
             );
         } catch (\Throwable $e) {
-            error_log("Errore creazione notifica in-app: " . $e->getMessage());
+            SecureLogger::error('Errore creazione notifica in-app: ' . $e->getMessage());
         }
     }
 

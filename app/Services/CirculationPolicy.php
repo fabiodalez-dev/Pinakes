@@ -344,9 +344,13 @@ final class CirculationPolicy
      * not block the patrons behind it. Empty without rules-matrix rows (a
      * zero-config install never pauses anyone here).
      *
+     * $lockingReads locks the title's reservation rows; with $lockPatronRows
+     * false the patrons' own loan counts are still read without locks (see
+     * CapacityService's constructor for the one caller that wants that).
+     *
      * @return list<int>
      */
-    public function materialRefusedReservationUserIds(int $libroId, bool $lockingReads = false): array
+    public function materialRefusedReservationUserIds(int $libroId, bool $lockingReads = false, bool $lockPatronRows = true): array
     {
         if ($this->rules() === []) {
             return [];
@@ -367,7 +371,7 @@ final class CirculationPolicy
             $policy = $this->forType($this->patronTypeOf($userId), $media);
             if (!$policy->loanable
                 || ($policy->maxActiveForMedia > 0 && $media !== self::ALL_MEDIA
-                    && $this->countActiveLoansForMedia($userId, $media, lockingReads: $lockingReads) >= $policy->maxActiveForMedia)) {
+                    && $this->countActiveLoansForMedia($userId, $media, lockingReads: $lockingReads && $lockPatronRows) >= $policy->maxActiveForMedia)) {
                 $refused[] = $userId;
             }
         }
@@ -382,20 +386,29 @@ final class CirculationPolicy
      * reaches it through LoanEligibility::checkUser(), and its SQL twin is
      * LoanEligibility::debtBlockSql() (the queue selection).
      */
-    public function debtBlockError(int $userId): ?string
+    public function debtBlockError(int $userId, bool $lockingRead = false): ?string
     {
         // No ledger table (code deployed before its migration) or fines off: no
         // balance, no block. A failed probe throws: an error must not admit the patron.
         if (!PatronLedger::activeOrFail($this->db) || !\App\Support\Features::enabled('debt_block')) {
             return null;
         }
-        $threshold = FineParameters::moneyToCents($this->forUser($userId)->debtBlockThreshold);
+        // With $lockingRead the balance below is read on the latest committed
+        // state: the threshold must be the patron type's as it is now too,
+        // not the snapshot (or cached) one, or an old threshold is compared
+        // with the current balance.
+        $userPolicy = $lockingRead
+            ? PolicyResolver::resolveUser($this->userTypeLayer($this->patronTypeOf($userId, true)), $this->globalLayer())
+            : $this->forUser($userId);
+        $threshold = FineParameters::moneyToCents($userPolicy->debtBlockThreshold);
         if ($threshold === null || $threshold <= 0) {
             return null;
         }
         // debtBalanceCents(): legacy penalties the upgrade did not convert yet
         // count too, until the backfill completes.
-        return PatronLedger::forDb($this->db)->debtBalanceCents($userId) > $threshold ? 'debt_block' : null;
+        // $lockingRead: the caller holds the patron's row lock in a transaction
+        // whose snapshot is older (PatronLedger::debtBalanceCents()).
+        return PatronLedger::forDb($this->db)->debtBalanceCents($userId, $lockingRead) > $threshold ? 'debt_block' : null;
     }
 
     /**
@@ -522,14 +535,21 @@ final class CirculationPolicy
         return $this->rules;
     }
 
-    /** The patron type governing $userId: theirs, else the default one. */
-    public function patronTypeOf(int $userId): ?int
+    /**
+     * The patron type governing $userId: theirs, else the default one.
+     *
+     * $lockingRead: the caller holds the patron's row lock in a transaction
+     * whose snapshot may predate it; the type is then read on the latest
+     * committed row (a locking read, which both MySQL and MariaDB accept as
+     * LOCK IN SHARE MODE) and the cached value is not trusted.
+     */
+    public function patronTypeOf(int $userId, bool $lockingRead = false): ?int
     {
         if (!$this->rulesActive()) {
             return null;
         }
-        if (!array_key_exists($userId, $this->userTypes)) {
-            $stmt = $this->db->prepare('SELECT tipologia_id FROM utenti WHERE id = ?');
+        if ($lockingRead || !array_key_exists($userId, $this->userTypes)) {
+            $stmt = $this->db->prepare('SELECT tipologia_id FROM utenti WHERE id = ?' . ($lockingRead ? ' LOCK IN SHARE MODE' : ''));
             $stmt->bind_param('i', $userId);
             $stmt->execute();
             $result = $stmt->get_result();

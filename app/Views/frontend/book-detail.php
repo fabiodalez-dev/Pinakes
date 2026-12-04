@@ -734,7 +734,7 @@ $pkHasDigitalFiles = $pkDigitalPlayer !== '' || str_contains($pkDigitalButtons, 
                     <?php endif; ?>
                     <?php if (!empty($_GET['reserve_success'])): ?>
                         <div class="alert alert-success relative pr-12 fade show" role="alert">
-                            <i class="fas fa-check-circle mr-2"></i><?= __("Prenotazione effettuata con successo") ?><?php if(!empty($_GET['reserve_date'])): ?> <?= __("per il giorno") ?> <strong><?= htmlspecialchars($_GET['reserve_date'], ENT_QUOTES, 'UTF-8') ?></strong><?php endif; ?>.
+                            <i class="fas fa-check-circle mr-2"></i><?= __("Prenotazione effettuata con successo") ?><?php if(!empty($_GET['reserve_date']) && is_string($_GET['reserve_date'])): ?> <?= __("per il giorno") ?> <strong><?= htmlspecialchars($_GET['reserve_date'], ENT_QUOTES, 'UTF-8') ?></strong><?php endif; ?>.
                             <button type="button" class="alert-dismiss" data-dismiss-alert aria-label="<?= htmlspecialchars(__('Chiudi'), ENT_QUOTES, 'UTF-8') ?>"></button>
                         </div>
                     <?php elseif (!empty($_GET['reserve_error'])): ?>
@@ -1896,7 +1896,9 @@ document.addEventListener('DOMContentLoaded', function() {
           if (parts.length !== 3) { return dateStr; }
           const [year, month, day] = parts.map(Number);
           if (!year || !month || !day) { return dateStr; }
-          const formatter = new Intl.DateTimeFormat('it-IT', {
+          // The page language, not a fixed it-IT: an English reader was
+          // shown 03/02/2031 for the third of February.
+          const formatter = new Intl.DateTimeFormat(<?= json_encode(str_replace('_', '-', \App\Support\I18n::getLocale()), JSON_HEX_TAG) ?>, {
             day: '2-digit', month: '2-digit', year: 'numeric'
           });
           return formatter.format(new Date(year, month - 1, day));

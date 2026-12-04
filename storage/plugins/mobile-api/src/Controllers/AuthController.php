@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Plugins\MobileApi\Controllers;
 
+use App\Controllers\AuthController as WebAuthController;
 use App\Plugins\MobileApi\Support\Input;
 use App\Plugins\MobileApi\Support\AppAuthMiddleware;
 use App\Plugins\MobileApi\Support\JsonBody;
@@ -81,6 +82,20 @@ final class AuthController
             return ResponseEnvelope::error($response, 'invalid_credentials', __('Email o password non validi.'), 401);
         }
 
+        // The web login's per account + address limit, on the same counter
+        // (WebAuthController::loginPairKey): failures on the form and in the
+        // app add up. Checked before the account is looked up, keyed on the
+        // submitted address, so an email without an account is answered
+        // exactly like one with an account.
+        $clientIp   = \App\Middleware\RateLimitMiddleware::clientIp($request);
+        $accountKey = RateLimiter::accountKey($email, $this->db);
+        $pairKey    = WebAuthController::loginPairKey($accountKey, $clientIp);
+        if (RateLimiter::isLimited($pairKey, WebAuthController::PAIR_MAX_FAILURES, WebAuthController::PAIR_WINDOW_SECONDS, false)) {
+            SecureLogger::warning('[MobileApi] login.pair_rate_limited');
+            return ResponseEnvelope::error($response, 'rate_limited', __('Troppe richieste. Riprova più tardi.'), 429)
+                ->withHeader('Retry-After', (string) WebAuthController::PAIR_WINDOW_SECONDS);
+        }
+
         try {
             $stmt = $this->db->prepare(
                 'SELECT id, email, password, tipo_utente, email_verificata, stato, nome, cognome, locale
@@ -108,7 +123,13 @@ final class AuthController
 
             if (!$passwordOk || $row === null || !$customValidation) {
                 SecureLogger::warning('[MobileApi] login.invalid_credentials');
-                return ResponseEnvelope::error($response, 'invalid_credentials', __('Email o password non validi.'), 401);
+                // Same counters as the web form: the pair, and the
+                // distinct-address alarm that mails the holder (after the answer).
+                WebAuthController::countFailure($this->db, $pairKey, $accountKey, $clientIp, is_array($row) ? $row : null);
+                // The holder's notice may now be queued (AfterResponse::defer()):
+                // under mod_php/CGI the 401 must end by length, or the app
+                // waits for the mail. Unchanged when nothing is queued.
+                return AfterResponse::finalize(ResponseEnvelope::error($response, 'invalid_credentials', __('Email o password non validi.'), 401));
             }
 
             if (((int) ($row['email_verificata'] ?? 0)) !== 1) {
@@ -127,6 +148,11 @@ final class AuthController
             if ($issued === null) {
                 return ResponseEnvelope::error($response, 'internal_error', __('Errore del server.'), 500);
             }
+
+            // As on the web: the right password from this address forgives its
+            // failures, and the sign-in is recorded (data_ultimo_accesso).
+            RateLimiter::reset($pairKey);
+            \App\Support\RememberMeService::recordAccess($this->db, (int) $row['id']);
 
             SecureLogger::info('[MobileApi] login.success user_id=' . (int) $row['id']);
 

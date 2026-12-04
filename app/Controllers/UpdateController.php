@@ -21,8 +21,12 @@ class UpdateController
      */
     public function index(Request $request, Response $response, mysqli $db): Response
     {
-        // Admin-only access check removed - relying on Middleware
-
+        // Administrators only, like the menu entry and every action on this
+        // page: AdminAuthMiddleware also admits staff, and the page shows the
+        // server's paths, the update history and the (masked) GitHub token.
+        if (($_SESSION['user']['tipo_utente'] ?? '') !== 'admin') {
+            return $response->withHeader('Location', url('/admin/dashboard'))->withStatus(302);
+        }
 
         // The constructor refuses to build when a genuinely fatal precondition
         // fails (storage/tmp or storage/backups unwritable, no ZipArchive, no
@@ -90,8 +94,12 @@ class UpdateController
      */
     public function checkUpdates(Request $request, Response $response, mysqli $db): Response
     {
-        // Admin-only access check removed
-
+        // Administrators only (AdminAuthMiddleware also admits staff): this
+        // feeds the updates page. Staff keep checkAvailable(), which answers
+        // with the version numbers alone.
+        if (($_SESSION['user']['tipo_utente'] ?? '') !== 'admin') {
+            return $this->jsonResponse($response, ['error' => __('Operazione riservata agli amministratori')], 403);
+        }
 
         try {
             $updater = new Updater($db);
@@ -152,6 +160,8 @@ class UpdateController
 
         // Perform the update
         $this->answerJsonOnFatal();
+        // Same identifier the two-step route files its outcome under (#450).
+        $updater->setAttemptId((string) ($data['attempt'] ?? ''));
         $result = $updater->performUpdate($targetVersion);
 
         if ($result['success']) {
@@ -209,8 +219,12 @@ class UpdateController
      */
     public function getHistory(Request $request, Response $response, mysqli $db): Response
     {
-        // Admin-only access check removed
-
+        // Administrators only (AdminAuthMiddleware also admits staff): this
+        // feeds the updates page. Staff keep checkAvailable(), which answers
+        // with the version numbers alone.
+        if (($_SESSION['user']['tipo_utente'] ?? '') !== 'admin') {
+            return $this->jsonResponse($response, ['error' => __('Operazione riservata agli amministratori')], 403);
+        }
 
         try {
             $updater = new Updater($db);

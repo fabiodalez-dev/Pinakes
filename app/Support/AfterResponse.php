@@ -17,7 +17,7 @@ use Psr\Http\Message\ResponseInterface;
  * shutdown function (flush()) then ignores a client abort, writes and closes
  * the session (otherwise the next request of the same visitor would wait on
  * the session lock for the whole mail work), ends the response and runs the
- * queue. Three SAPIs can end it early:
+ * queue. Every SAPI that serves a client can end it early:
  *
  * - PHP-FPM: fastcgi_finish_request().
  * - LiteSpeed LSAPI: litespeed_finish_request().
@@ -31,9 +31,15 @@ use Psr\Http\Message\ResponseInterface;
  *   flush() then ends every output buffer and flushes to Apache. Shutdown
  *   functions run before PHP flushes its own buffers, which is why this is
  *   done here.
+ * - CGI (cgi-fcgi: mod_fcgid, IIS FastCGI; plain cgi) and the built-in server
+ *   (cli-server): no finish call either, so the same length-delimited path as
+ *   mod_php. This is best effort where the web server holds the CGI output in
+ *   its own buffer until the script ends (an IIS responseBufferLimit, a large
+ *   FcgidOutputBufferSize, an output filter that re-encodes the body): there
+ *   the client still waits for the work. FPM, LSAPI or mod_php are the
+ *   deployments where the timing is guaranteed.
  *
- * Everywhere else (cli, cli-server, cgi-fcgi such as mod_fcgid or plain CGI)
- * defer() runs the work at once, inside the request, as the code did before.
+ * Under the plain CLI there is no client: defer() runs the work at once.
  *
  * Every piece of work runs inside try/catch(\Throwable) in both modes: a
  * failure is logged (class and code only, never the message, which for mail
@@ -82,7 +88,7 @@ final class AfterResponse
         return self::$testFinisher !== null
             || function_exists('fastcgi_finish_request')
             || function_exists('litespeed_finish_request')
-            || self::isApacheHandler();
+            || self::endsByLength();
     }
 
     /** Number of queued pieces of work not run yet. */
@@ -97,14 +103,16 @@ final class AfterResponse
      * size, Connection: close, and no output compression for this request.
      * Call it after defer(), on the response the controller returns.
      *
-     * Returns $response unchanged when nothing is queued, when the SAPI is not
-     * apache2handler (FPM and LSAPI end the response themselves) or when the
-     * body size is unknown. The headers depend only on the body, so two
-     * responses with the same body get the same headers.
+     * Returns $response unchanged when the SAPI ends responses itself (FPM,
+     * LSAPI) or when the body size is unknown. Otherwise the headers are set
+     * whether or not work is queued: they depend only on the body, so two
+     * answers with the same body look the same, and a caller that queues work
+     * for one case only (a notice to an existing account) does not reveal
+     * which case it was through the headers.
      */
     public static function finalize(ResponseInterface $response): ResponseInterface
     {
-        if (self::$queue === [] || !self::isApacheHandler()) {
+        if (!self::endsByLength()) {
             return $response;
         }
         $size = $response->getBody()->getSize();
@@ -158,7 +166,7 @@ final class AfterResponse
                 fastcgi_finish_request();
             } elseif (function_exists('litespeed_finish_request')) {
                 \call_user_func('litespeed_finish_request');
-            } elseif (self::isApacheHandler()) {
+            } elseif (self::endsByLength()) {
                 // The headers finalize() set tell the client where the answer
                 // ends; push it all out to Apache now.
                 while (ob_get_level() > 0) {
@@ -218,9 +226,14 @@ final class AfterResponse
         }
     }
 
-    private static function isApacheHandler(): bool
+    /**
+     * SAPIs with a client but no call that ends the response: the answer is
+     * delimited by Content-Length + Connection: close (finalize()) and pushed
+     * out by flush().
+     */
+    private static function endsByLength(): bool
     {
-        return (self::$testSapi ?? PHP_SAPI) === 'apache2handler';
+        return in_array(self::$testSapi ?? PHP_SAPI, ['apache2handler', 'cgi-fcgi', 'cgi', 'cli-server'], true);
     }
 
     private static function trace(string $step): void

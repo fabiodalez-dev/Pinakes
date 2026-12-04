@@ -109,7 +109,7 @@ class UserDashboardController
 
         // Use frontend layout
         ob_start();
-        $title = 'Dashboard - Biblioteca';
+        $title = __('Dashboard') . ' - ' . __('Biblioteca');
         require __DIR__ . '/../Views/frontend/layout.php';
         $html = ob_get_clean();
 
@@ -255,7 +255,7 @@ class UserDashboardController
 
         // Render view
         ob_start();
-        $title = 'Le Mie Prenotazioni - Biblioteca';
+        $title = __('Le Mie Prenotazioni') . ' - ' . __('Biblioteca');
         require __DIR__ . '/../Views/user_dashboard/prenotazioni.php';
         $content = ob_get_clean();
 

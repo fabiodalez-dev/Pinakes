@@ -143,7 +143,8 @@ class PluginController
             $uploadedFile = $uploadedFiles['plugin_file'];
 
             // Validate file type
-            $filename = $uploadedFile->getClientFilename();
+            // PSR-7 allows a missing client filename (null).
+            $filename = (string) ($uploadedFile->getClientFilename() ?? '');
             $extension = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
 
             if ($extension !== 'zip') {
@@ -454,9 +455,24 @@ class PluginController
 
             // Save with correct key name and value format matching Z39ServerPlugin::DEFAULT_SETTINGS
             // IMPORTANT: endpoint.php checks for 'true'/'false' strings, not '1'/'0'
-            $this->pluginManager->setSetting($pluginId, 'server_enabled', $enableServer ? 'true' : 'false', true);
-            $this->pluginManager->setSetting($pluginId, 'enable_client', $enableClient ? '1' : '0', true);
-            $this->pluginManager->setSetting($pluginId, 'servers', $servers, true);
+            // The endpoint is up while EITHER of the two historical keys is
+            // truthy (installs before 0.9.7 hold enable_server='1' from the
+            // installer): write both, or unchecking the box changes nothing.
+            // All four in one unit: setSetting() refuses to store a value in
+            // clear when no encryption key is configured, and reporting
+            // success then left the SRU server the admin had switched off
+            // answering. A failure on a later key must not leave the switch
+            // half-written either.
+            $saved = $this->pluginManager->setSettingsAtomic($pluginId, [
+                'server_enabled' => $enableServer ? 'true' : 'false',
+                'enable_server' => $enableServer ? '1' : '0',
+                'enable_client' => $enableClient ? '1' : '0',
+                'servers' => $servers,
+            ], true);
+            if (!$saved) {
+                \App\Support\SecureLogger::error('[PluginController] Z39.50 settings not saved for plugin ' . $pluginId);
+                return $this->settingsNotSavedResponse($response);
+            }
 
             $response->getBody()->write(json_encode([
                 'success' => true,
@@ -486,22 +502,18 @@ class PluginController
                 }
             }
 
-            // All validated — now persist
-            $allOk = true;
+            // All validated — now persist, as one unit: a failure on a later
+            // key used to leave the flags written before it in place.
+            $toSave = [];
             foreach ($boolKeys as $key) {
-                $value = isset($settings[$key]) && $settings[$key] === '1' ? '1' : '0';
-                $allOk = $this->pluginManager->setSetting($pluginId, $key, $value, true) && $allOk;
+                $toSave[$key] = isset($settings[$key]) && $settings[$key] === '1' ? '1' : '0';
             }
             foreach ($normalizedDomains as $domainKey => $domain) {
-                $allOk = $this->pluginManager->setSetting($pluginId, $domainKey, $domain, true) && $allOk;
+                $toSave[$domainKey] = $domain;
             }
 
-            if (!$allOk) {
-                $response->getBody()->write(json_encode([
-                    'success' => false,
-                    'message' => __('Errore durante il salvataggio delle impostazioni.')
-                ]));
-                return $response->withHeader('Content-Type', 'application/json')->withStatus(500);
+            if (!$this->pluginManager->setSettingsAtomic($pluginId, $toSave, true)) {
+                return $this->settingsNotSavedResponse($response);
             }
 
             $response->getBody()->write(json_encode([
@@ -568,5 +580,24 @@ class PluginController
 
         $port = isset($parts['port']) ? ':' . (int) $parts['port'] : '';
         return $host . $port;
+    }
+
+    /**
+     * The answer to a settings save that wrote nothing (PluginManager::
+     * setSettingsAtomic() rolled back). It names the encryption key only when
+     * the key is what is missing: with a key configured the cause is a failed
+     * database write, which is in the log, and pointing the administrator at
+     * the key would send them to check the wrong thing.
+     */
+    private function settingsNotSavedResponse(Response $response): Response
+    {
+        $message = $this->pluginManager->hasEncryptionKey()
+            ? __('Impostazioni non salvate, nessuna modifica è stata applicata. Il dettaglio dell\'errore è nel log dell\'applicazione.')
+            : __('Impostazioni non salvate, nessuna modifica è stata applicata. Verifica che PLUGIN_ENCRYPTION_KEY o APP_KEY sia impostata nel file .env.');
+        $response->getBody()->write((string) json_encode([
+            'success' => false,
+            'message' => $message,
+        ]));
+        return $response->withHeader('Content-Type', 'application/json')->withStatus(500);
     }
 }

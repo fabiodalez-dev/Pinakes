@@ -144,7 +144,11 @@ $check(
     "10 index.php allow-lists the localised login/logout routes"
 );
 $check(
-    (bool) preg_match("/\\\$allowedPaths\\s*=\\s*\\[[^\\]]*'\\/login'[^\\]]*'\\/logout'[^\\]]*\\]/s", $index),
+    // The allow-list lives in MaintenanceGate since the flows review (0.9.7):
+    // index.php asks it, and the literal defaults pass with no localised route.
+    str_contains($index, 'MaintenanceGate::allows(')
+        && \App\Support\MaintenanceGate::allows('/login', [])
+        && \App\Support\MaintenanceGate::allows('/logout', []),
     "11 index.php allow-lists the literal /login and /logout defaults"
 );
 
@@ -160,7 +164,8 @@ $check(
 // The recovery endpoint is contained beneath the only privileged route prefix
 // that remains reachable during maintenance.
 $check(
-    str_contains($index, "'/admin/updates'")
+    \App\Support\MaintenanceGate::allows('/admin/updates/maintenance/clear', [])
+        && !\App\Support\MaintenanceGate::allows('/admin/settings', [])
         && str_contains($routes, "'/admin/updates/maintenance/clear'"),
     "15 emergency clear endpoint remains under the scoped /admin/updates allow-list"
 );

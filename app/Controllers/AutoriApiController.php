@@ -265,7 +265,8 @@ class AutoriApiController
         }
 
         // Filter and sanitize IDs
-        $cleanIds = array_filter(array_map('intval', $ids), fn($id) => $id > 0);
+        $cleanIds = array_values(array_unique(array_filter(array_map('intval', $ids), fn($id) => $id > 0)));
+        sort($cleanIds);
         if (empty($cleanIds)) {
             $response->getBody()->write(json_encode([
                 'success' => false,
@@ -289,10 +290,49 @@ class AutoriApiController
             }
         }
 
-        // Start transaction for atomic delete
+        $hasFoto = $this->resolveColumn($db, 'autori', ['foto']) !== null;
+        $orphanPhotos = [];
+
+        // The check and the delete are one transaction under the authors' locks
+        // (taken in id order): a book being credited to one of them waits on
+        // the same row, so it either blocks this delete or finds the author gone.
         $db->begin_transaction();
 
         try {
+            $lockStmt = $db->prepare(
+                'SELECT id' . ($hasFoto ? ', foto' : '') . " FROM autori WHERE id IN ($placeholders) ORDER BY id FOR UPDATE"
+            );
+            $lockStmt->bind_param($types, ...$cleanIds);
+            $lockStmt->execute();
+            foreach ($lockStmt->get_result()->fetch_all(MYSQLI_ASSOC) as $lockedRow) {
+                if ((string) ($lockedRow['foto'] ?? '') !== '') {
+                    $orphanPhotos[] = (string) $lockedRow['foto'];
+                }
+            }
+            $lockStmt->close();
+
+            // Same rule as the single delete (AutoriController::delete) and the
+            // publishers' bulk delete: an author credited on a live book is not
+            // deleted. Credits on archived books do not block and go with it.
+            $checkStmt = $db->prepare(
+                "SELECT 1 FROM libri_autori la
+                   JOIN libri l ON l.id = la.libro_id AND l.deleted_at IS NULL
+                  WHERE la.autore_id IN ($placeholders)
+                  LIMIT 1"
+            );
+            $checkStmt->bind_param($types, ...$cleanIds);
+            $checkStmt->execute();
+            $hasLiveBooks = $checkStmt->get_result()->fetch_row() !== null;
+            $checkStmt->close();
+            if ($hasLiveBooks) {
+                $db->rollback();
+                $response->getBody()->write(json_encode([
+                    'success' => false,
+                    'error' => __('Impossibile eliminare: alcuni autori hanno libri associati')
+                ], JSON_UNESCAPED_UNICODE));
+                return $response->withStatus(400)->withHeader('Content-Type', 'application/json');
+            }
+
             // Same pre-delete step as AuthorRepository::delete(): linked article
             // credits keep the author's name as text instead of being left to
             // the FK's ON DELETE SET NULL with whatever name they were saved with.
@@ -342,6 +382,9 @@ class AutoriApiController
         // Post-commit maintenance runs outside the rollback try: the deletion is
         // already permanent, so a reindex/invalidation error must not undo it.
         $this->postCommitMaintenance($db, $affectedBookIds);
+        // The rows are gone for good: drop their uploaded photos (never throws,
+        // and keeps any file another author still points at).
+        (new \App\Models\AuthorRepository($db))->unlinkOrphanedPhotos($orphanPhotos);
 
         AppLog::info('autori.bulk_delete', ['ids' => $cleanIds, 'affected' => $affected]);
 

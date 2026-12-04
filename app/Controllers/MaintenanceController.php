@@ -221,6 +221,12 @@ class MaintenanceController
         return $response->withHeader('Content-Type', 'application/json');
     }
 
+    /** The .env this installation runs on (a seam: tests point it at a copy). */
+    protected function envFilePath(): string
+    {
+        return __DIR__ . '/../../.env';
+    }
+
     /**
      * Applica un fix specifico alla configurazione .env
      */
@@ -253,8 +259,14 @@ class MaintenanceController
             return $response->withStatus(400)->withHeader('Content-Type', 'application/json');
         }
 
-        // Valida URL
-        if (!filter_var($fixValue, FILTER_VALIDATE_URL)) {
+        // Valida URL. FILTER_VALIDATE_URL alone accepts any scheme and any
+        // character in the path: the value goes into .env as written, so only
+        // a plain http(s) origin with an optional base path is allowed (no
+        // quotes, $, #, query string or userinfo to quote or to misread).
+        if (!is_string($fixValue)
+            || filter_var($fixValue, FILTER_VALIDATE_URL) === false
+            || preg_match('#^https?://[A-Za-z0-9.\-\[\]:]+(?:/[A-Za-z0-9._~\-/]*)?$#D', $fixValue) !== 1
+        ) {
             $response->getBody()->write(json_encode([
                 'success' => false,
                 'message' => __("L'URL fornito non è valido")
@@ -264,7 +276,7 @@ class MaintenanceController
 
         try {
             // Aggiorna il file .env
-            $envPath = __DIR__ . '/../../.env';
+            $envPath = $this->envFilePath();
             if (!file_exists($envPath)) {
                 throw new \Exception(__("File .env non trovato"));
             }
@@ -280,13 +292,15 @@ class MaintenanceController
 
             if (preg_match($pattern, $envContent)) {
                 // Esiste già, sostituisci
-                $newContent = preg_replace($pattern, $replacement, $envContent);
+                // A callback, not a replacement string: "$0" or "\1" in the
+                // value must never be expanded as backreferences.
+                $newContent = preg_replace_callback($pattern, static fn (array $m): string => $replacement, $envContent);
             } else {
                 // Non esiste, aggiungi alla fine
                 $newContent = rtrim($envContent) . "\n" . $replacement . "\n";
             }
 
-            if (file_put_contents($envPath, $newContent) === false) {
+            if (!is_string($newContent) || file_put_contents($envPath, $newContent) === false) {
                 throw new \Exception(__("Impossibile scrivere nel file .env"));
             }
 
@@ -296,9 +310,11 @@ class MaintenanceController
             ]));
 
         } catch (\Throwable $e) {
+            // The cause (paths, PHP warnings) goes to the log, not to the client.
+            \App\Support\SecureLogger::error('[Maintenance] applyConfigFix failed', ['error' => $e->getMessage()]);
             $response->getBody()->write(json_encode([
                 'success' => false,
-                'message' => __("Errore durante l'applicazione del fix:") . ' ' . $e->getMessage()
+                'message' => __("Impossibile aggiornare il file .env. Controlla i permessi del file e i log.")
             ]));
         }
 

@@ -145,6 +145,26 @@ try {
 
     logMessage("Database connected successfully");
 
+    // The same MySQL lock MaintenanceService::runAll() holds for its whole
+    // sweep (admin button, login hook, full-maintenance.php). This script
+    // sends the same reminders through NotificationService directly: without
+    // the lock it could select the loans a running sweep has selected but not
+    // flagged yet, and e-mail the same reader twice. Connection-scoped: it is
+    // released when this script ends, however it ends.
+    // Fail-open like the service: when the lock state cannot be read the
+    // notifications still go out (they are flagged row by row).
+    try {
+        $lockRes = $db->query("SELECT GET_LOCK(CONCAT('pinakes_maintenance_', DATABASE()), 0)");
+        $lockRow = $lockRes instanceof mysqli_result ? $lockRes->fetch_row() : null;
+        if (is_array($lockRow) && $lockRow[0] !== null && (int) $lockRow[0] !== 1) {
+            logMessage("Notifications skipped: a maintenance run is in progress and sends them itself");
+            $db->close();
+            exit(0);
+        }
+    } catch (Throwable $lockError) {
+        logMessage("WARNING: maintenance lock state unknown: " . $lockError->getMessage());
+    }
+
     // Initialize notification service
     $notificationService = new NotificationService($db);
 

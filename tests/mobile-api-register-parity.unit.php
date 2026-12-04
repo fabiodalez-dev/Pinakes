@@ -275,7 +275,7 @@ $check($memberAfter === $memberBefore, 'I. the member row is byte-identical (pas
 $check((int) $scalar("SELECT COUNT(*) FROM utenti_campi_valori WHERE utente_id = {$memberId}") === $valuesBefore, 'I. no custom field value added to the member');
 $check($countConsent() === $consentBefore + 1, 'I. only the fresh signup wrote a consent row');
 $check((int) $scalar("SELECT COUNT(*) FROM utenti WHERE email = '{$run}-new1@example.test'") === 1, 'I. the repeated signup did not create a second account');
-$noticeLogged = static fn (string $email): int => substr_count((string) file_get_contents((string) $errorLog), "Failed to send email to {$email}");
+$noticeLogged = static fn (string $email): int => substr_count((string) file_get_contents((string) $errorLog), 'Failed to send email to ' . \App\Support\EmailService::logTag($email));
 $check($noticeLogged($memberEmail) === 1, 'I. one notice was attempted to the existing member');
 
 $new1 = $rowOf("{$run}-new1@example.test");

@@ -14,14 +14,19 @@ declare(strict_types=1);
  *   C. An active session is written and closed before the finisher runs, so
  *      the visitor's next request does not wait on the session lock.
  *   D. Removing the finisher restores immediate mode and drops the queue.
- *   E. apache2handler (SAPI seam): defer() queues; finalize() leaves the
- *      response alone with an empty queue and otherwise sets Content-Length
- *      to the body size and Connection: close, keeping status and headers.
+ *   E. apache2handler (SAPI seam): defer() queues; finalize() sets
+ *      Content-Length to the body size and Connection: close, keeping status
+ *      and headers, with work queued or not (the headers must not tell the
+ *      two cases apart).
  *   F. flush() on apache2handler: ignore_user_abort, then the session is
  *      closed, then every output buffer is ended and flushed, then the work
  *      runs (no buffer, no session left inside it).
  *   G. FPM (finisher seam): client aborts are already ignored and the session
  *      closed when the finisher runs; finalize() changes nothing there.
+ *   H. CGI (cgi-fcgi: mod_fcgid, IIS; plain cgi) and the built-in server
+ *      (cli-server) have no finish call either: they get the mod_php path,
+ *      so a registration does not pay the mail work inside the answer there.
+ *      Plain cli (no client) still runs the work at once.
  *
  * No database. Run: php tests/after-response.unit.php
  */
@@ -144,7 +149,7 @@ AfterResponse::useSapiForTests('apache2handler', static function (string $step) 
 $check(AfterResponse::isDeferring() === true, 'E. isDeferring() is true');
 $redirect = (new Response())->withHeader('Location', '/done')->withStatus(302);
 $same = AfterResponse::finalize($redirect);
-$check($same === $redirect && !$same->hasHeader('Content-Length') && !$same->hasHeader('Connection'), 'E. empty queue: the response is returned unchanged');
+$check($same->getHeaderLine('Content-Length') === '0' && $same->getHeaderLine('Connection') === 'close', 'E. empty queue: the same delimiting headers');
 AfterResponse::defer(static function (): void {
 });
 $check(AfterResponse::pending() === 1, 'E. defer() queues');
@@ -208,6 +213,35 @@ AfterResponse::flush();
 $check($abortInFinisher === 1 && $sessionInFinisher === PHP_SESSION_NONE, 'G. the finisher runs with client aborts ignored and the session closed');
 AfterResponse::useFinisherForTests(null);
 ignore_user_abort(false);
+
+echo "H. CGI and the built-in server end the answer by its length\n";
+foreach (['cgi-fcgi', 'cgi', 'cli-server'] as $sapi) {
+    $trace = [];
+    AfterResponse::useSapiForTests($sapi, static function (string $step) use (&$trace): void {
+        $trace[] = $step;
+    });
+    $check(AfterResponse::isDeferring() === true, "H. {$sapi}: isDeferring() is true");
+    $ranAt = null;
+    AfterResponse::defer(static function () use (&$trace, &$ranAt): void {
+        $trace[] = 'run';
+        $ranAt = count($trace);
+    });
+    $check($ranAt === null && AfterResponse::pending() === 1, "H. {$sapi}: defer() queues instead of running inside the answer");
+    $fin = AfterResponse::finalize((new Response())->withHeader('Location', '/done')->withStatus(302));
+    $check($fin->getHeaderLine('Content-Length') === '0' && $fin->getHeaderLine('Connection') === 'close', "H. {$sapi}: finalize() sets Content-Length and Connection: close");
+    ob_start();
+    AfterResponse::flush();
+    $check($trace === ['ignore_user_abort', 'session_close', 'ob_end', 'flush', 'run'], "H. {$sapi}: the answer is flushed before the work (" . implode(',', $trace) . ')');
+    AfterResponse::useSapiForTests(null);
+    ignore_user_abort(false);
+}
+AfterResponse::useSapiForTests('cli');
+$ran = false;
+AfterResponse::defer(static function () use (&$ran): void {
+    $ran = true;
+});
+$check($ran === true && AfterResponse::isDeferring() === false, 'H. plain cli: no client, the work runs at once');
+AfterResponse::useSapiForTests(null);
 
 echo PHP_EOL . ($failed === 0 ? "ALL {$passed} PASS" : "{$failed} FAIL, {$passed} PASS") . PHP_EOL;
 exit($failed === 0 ? 0 : 1);
