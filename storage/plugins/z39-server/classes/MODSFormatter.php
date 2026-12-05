@@ -337,13 +337,11 @@ class MODSFormatter extends RecordFormatter
                     $location->appendChild($shelfLocator);
                 }
 
-                // Holdings note (status and notes)
+                // Holdings note: the copy status only (copie.note is a
+                // staff-only field and is never published here).
                 $holdingNotes = [];
                 if (!empty($copy['stato'])) {
                     $holdingNotes[] = 'Status: ' . $this->formatCopyStatus($copy['stato']);
-                }
-                if (!empty($copy['note'])) {
-                    $holdingNotes[] = 'Note: ' . $copy['note'];
                 }
                 if (!empty($holdingNotes)) {
                     $holdingNote = $this->doc->createElement('holdingSimple');

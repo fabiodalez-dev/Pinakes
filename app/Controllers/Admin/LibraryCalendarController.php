@@ -230,6 +230,10 @@ class LibraryCalendarController
             $_SESSION['error_message'] = $row;
             return $this->back($response, null, $id);
         }
+        // The days this edit removes had moved due dates forward. The same
+        // choice as on delete: undo_extensions=1 brings them back, otherwise
+        // the readers keep them (commitChange()).
+        $undoExtensions = (((array) $request->getParsedBody())['undo_extensions'] ?? null) === '1';
         $error = $this->commitChange($db, function () use ($db, $row, $id): ?string {
             // Again under the lock: a closure another operator deleted since
             // the check above would make the UPDATE touch no row and still
@@ -239,12 +243,25 @@ class LibraryCalendarController
             }
             $sede = $row['sede'];
             $yearly = $row['yearly'] ? 1 : 0;
-            $stmt = $db->prepare('UPDATE calendario_chiusure SET data_inizio = ?, data_fine = ?, descrizione = ?, ricorrente_annuale = ?, sede_id = ? WHERE id = ?');
-            $stmt->bind_param('sssiii', $row['start'], $row['end'], $row['description'], $yearly, $sede, $id);
+            if (LibraryCalendar::hasAnnualExceptionsColumn($db)) {
+                // Keep imported exceptions while edits keep the same annual span.
+                $stmt = $db->prepare(
+                    "UPDATE calendario_chiusure SET eccezioni_annuali = CASE
+                         WHEN ricorrente_annuale = 1 AND ? = 1
+                          AND DATE_FORMAT(data_inizio, '%m-%d') = DATE_FORMAT(?, '%m-%d')
+                          AND DATE_FORMAT(data_fine, '%m-%d') = DATE_FORMAT(?, '%m-%d')
+                         THEN eccezioni_annuali ELSE NULL END,
+                         data_inizio = ?, data_fine = ?, descrizione = ?, ricorrente_annuale = ?, sede_id = ? WHERE id = ?"
+                );
+                $stmt->bind_param('isssssiii', $yearly, $row['start'], $row['end'], $row['start'], $row['end'], $row['description'], $yearly, $sede, $id);
+            } else {
+                $stmt = $db->prepare('UPDATE calendario_chiusure SET data_inizio = ?, data_fine = ?, descrizione = ?, ricorrente_annuale = ?, sede_id = ? WHERE id = ?');
+                $stmt->bind_param('sssiii', $row['start'], $row['end'], $row['description'], $yearly, $sede, $id);
+            }
             $stmt->execute();
             $stmt->close();
             return $this->yearCoverageError($db, $row);
-        });
+        }, undoExtensions: $undoExtensions, editedClosure: ['id' => $id] + $row);
         if ($error !== null) {
             $_SESSION['error_message'] = $error;
             return $this->back($response, null, $id);
@@ -537,7 +554,12 @@ class LibraryCalendarController
         $coverageRejected = 0;
         $addedIds = [];
         $events = LibraryCalendar::parseIcs($ics);
-        $error = $this->commitChange($db, function () use ($db, $events, $sede, &$added, &$addedIds, &$skipped, &$rejected, &$coverageRejected): ?string {
+        $hasExceptionsColumn = LibraryCalendar::hasAnnualExceptionsColumn($db);
+        if (!$hasExceptionsColumn && array_filter($events, static fn (array $event): bool => !empty($event['excludedYears'])) !== []) {
+            $_SESSION['error_message'] = __('Esegui prima l\'aggiornamento del database.');
+            return $this->back($response);
+        }
+        $error = $this->commitChange($db, function () use ($db, $events, $sede, $hasExceptionsColumn, &$added, &$addedIds, &$skipped, &$rejected, &$coverageRejected): ?string {
             // The whole-year guard's state, carried from event to event: the
             // yearly rows are read once and each check only looks again at
             // the years whose first open day the new event closes.
@@ -556,11 +578,12 @@ class LibraryCalendarController
                     'yearly' => $event['yearly'],
                     'sede' => $sede,
                 ];
-                if ($this->alreadyClosed($db, $row)) {
+                $exceptions = empty($event['excludedYears']) ? null : json_encode($event['excludedYears'], JSON_THROW_ON_ERROR);
+                if ($this->alreadyClosed($db, $row, $hasExceptionsColumn, $exceptions)) {
                     $skipped++;
                     continue;
                 }
-                $newId = $this->insertClosure($db, $row);
+                $newId = $this->insertClosure($db, $row, $exceptions);
                 // Like the form: yearly rows that together close every day
                 // of the year are refused, the event is not kept.
                 if ($this->yearCoverageError($db, $row, null, $coverage) !== null) {
@@ -602,9 +625,14 @@ class LibraryCalendarController
      * change back, so the expiry sweep never reads a calendar whose pickup
      * deadlines were not moved. Null on success, otherwise the message.
      *
+     * A closure removed ($removedClosureId) or edited in place
+     * ($editedClosure: its id and the new values) is read here, under the
+     * lock and before the write, to reconcile the due dates it had moved.
+     *
      * @param callable(): ?string $write
+     * @param array{id: int, start: string, end: string, description: string, yearly: bool, sede: ?int}|null $editedClosure
      */
-    private function commitChange(\mysqli $db, callable $write, ?int $removedClosureId = null, bool $undoExtensions = false): ?string
+    private function commitChange(\mysqli $db, callable $write, ?int $removedClosureId = null, bool $undoExtensions = false, ?array $editedClosure = null): ?string
     {
         $lockName = $this->lockName($db);
         try {
@@ -625,7 +653,7 @@ class LibraryCalendarController
             try {
                 $previous = $removed = $removedCreatedAt = null;
                 if ($removedClosureId !== null) {
-                    $stmt = $db->prepare('SELECT data_inizio, data_fine, ricorrente_annuale, sede_id, created_at FROM calendario_chiusure WHERE id = ?');
+                    $stmt = $db->prepare('SELECT * FROM calendario_chiusure WHERE id = ?');
                     $stmt->bind_param('i', $removedClosureId);
                     $stmt->execute();
                     $closure = $stmt->get_result()->fetch_assoc();
@@ -637,6 +665,7 @@ class LibraryCalendarController
                             'data_fine' => (string) $closure['data_fine'],
                             'ricorrente_annuale' => (int) $closure['ricorrente_annuale'],
                             'sede_id' => $closure['sede_id'] === null ? null : (int) $closure['sede_id'],
+                            'eccezioni_annuali' => $closure['eccezioni_annuali'] ?? null,
                         ];
                         if ($undoExtensions) {
                             // A suspended closure can still have outstanding extensions.
@@ -644,11 +673,35 @@ class LibraryCalendarController
                         }
                     }
                 }
+                $beforeEdit = $editedCreatedAt = null;
+                if ($editedClosure !== null) {
+                    // SELECT *: `attiva` is missing before the holiday-presets migration.
+                    $stmt = $db->prepare('SELECT * FROM calendario_chiusure WHERE id = ?');
+                    $stmt->bind_param('i', $editedClosure['id']);
+                    $stmt->execute();
+                    $stored = $stmt->get_result()->fetch_assoc();
+                    $stmt->close();
+                    // Only an edit that changes which days an applied closure
+                    // closes can free a day: a renamed or suspended one cannot.
+                    if ($stored !== null && (int) ($stored['attiva'] ?? 1) === 1 && (
+                        (string) $stored['data_inizio'] !== $editedClosure['start']
+                        || (string) $stored['data_fine'] !== $editedClosure['end']
+                        || ((int) $stored['ricorrente_annuale'] === 1) !== $editedClosure['yearly']
+                        || ($stored['sede_id'] === null ? null : (int) $stored['sede_id']) !== $editedClosure['sede']
+                    )) {
+                        $editedCreatedAt = (string) $stored['created_at'];
+                        // Read now, not from an instance cached before the lock.
+                        LibraryCalendar::reset();
+                        $beforeEdit = LibraryCalendar::forDb($db);
+                    }
+                }
                 $error = $write();
                 if ($error === null) {
                     // The due date and deadline moves read the new calendar.
                     LibraryCalendar::reset();
-                    if ($previous !== null) {
+                    if ($beforeEdit !== null) {
+                        LibraryCalendar::reconcileEditedClosure($db, $beforeEdit, $undoExtensions, $editedCreatedAt);
+                    } elseif ($previous !== null) {
                         LibraryCalendar::reconcileRemovedClosure($db, $previous, undo: true, closureCreatedAt: $removedCreatedAt);
                     } elseif ($removed !== null) {
                         LibraryCalendar::reconcileRemovedClosure($db, new LibraryCalendar([], [$removed]), undo: false, closureCreatedAt: $removedCreatedAt);
@@ -923,12 +976,17 @@ class LibraryCalendarController
     }
 
     /** @param array{start: string, end: string, description: string, yearly: bool, sede: ?int} $row */
-    private function insertClosure(\mysqli $db, array $row): int
+    private function insertClosure(\mysqli $db, array $row, ?string $exceptions = null): int
     {
         $yearly = $row['yearly'] ? 1 : 0;
         $sede = $row['sede'];
-        $stmt = $db->prepare('INSERT INTO calendario_chiusure (data_inizio, data_fine, descrizione, ricorrente_annuale, sede_id) VALUES (?, ?, ?, ?, ?)');
-        $stmt->bind_param('sssii', $row['start'], $row['end'], $row['description'], $yearly, $sede);
+        if ($exceptions !== null) {
+            $stmt = $db->prepare('INSERT INTO calendario_chiusure (data_inizio, data_fine, descrizione, ricorrente_annuale, sede_id, eccezioni_annuali) VALUES (?, ?, ?, ?, ?, ?)');
+            $stmt->bind_param('sssiis', $row['start'], $row['end'], $row['description'], $yearly, $sede, $exceptions);
+        } else {
+            $stmt = $db->prepare('INSERT INTO calendario_chiusure (data_inizio, data_fine, descrizione, ricorrente_annuale, sede_id) VALUES (?, ?, ?, ?, ?)');
+            $stmt->bind_param('sssii', $row['start'], $row['end'], $row['description'], $yearly, $sede);
+        }
         $stmt->execute();
         $id = (int) $stmt->insert_id;
         $stmt->close();
@@ -937,14 +995,14 @@ class LibraryCalendarController
 
     /**
      * An identical closure is already stored (same interval, recurrence and
-     * branch; a yearly row matches the same month-day span in any year), so
+     * branch; yearly rows must also have the same skipped occurrences), so
      * importing a file twice adds nothing. Holiday preset rows do not count:
      * unticking that holiday later removes them, and the day the file
      * names must stay closed.
      *
      * @param array{start: string, end: string, description: string, yearly: bool, sede: ?int} $row
      */
-    private function alreadyClosed(\mysqli $db, array $row): bool
+    private function alreadyClosed(\mysqli $db, array $row, bool $hasExceptionsColumn, ?string $exceptions): bool
     {
         $yearly = $row['yearly'] ? 1 : 0;
         $sede = $row['sede'] ?? 0;
@@ -952,8 +1010,13 @@ class LibraryCalendarController
         if ($yearly === 1) {
             $from = substr($row['start'], 5);
             $to = substr($row['end'], 5);
-            $stmt = $db->prepare("SELECT 1 FROM calendario_chiusure WHERE ricorrente_annuale = 1 AND DATE_FORMAT(data_inizio, '%m-%d') = ? AND DATE_FORMAT(data_fine, '%m-%d') = ? AND COALESCE(sede_id, 0) = ?{$manual} LIMIT 1");
-            $stmt->bind_param('ssi', $from, $to, $sede);
+            $matchExceptions = $hasExceptionsColumn ? ' AND eccezioni_annuali <=> ?' : '';
+            $stmt = $db->prepare("SELECT 1 FROM calendario_chiusure WHERE ricorrente_annuale = 1 AND DATE_FORMAT(data_inizio, '%m-%d') = ? AND DATE_FORMAT(data_fine, '%m-%d') = ? AND COALESCE(sede_id, 0) = ?{$manual}{$matchExceptions} LIMIT 1");
+            if ($hasExceptionsColumn) {
+                $stmt->bind_param('ssis', $from, $to, $sede, $exceptions);
+            } else {
+                $stmt->bind_param('ssi', $from, $to, $sede);
+            }
         } else {
             $stmt = $db->prepare("SELECT 1 FROM calendario_chiusure WHERE ricorrente_annuale = 0 AND data_inizio = ? AND data_fine = ? AND COALESCE(sede_id, 0) = ?{$manual} LIMIT 1");
             $stmt->bind_param('ssi', $row['start'], $row['end'], $sede);

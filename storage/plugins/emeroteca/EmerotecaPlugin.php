@@ -605,9 +605,10 @@ class EmerotecaPlugin
             fn(): array => $this->ensureAdditiveIndexes()
         );
 
-        // 1.4.0 data repair: fascicoli that inherited their testata's
-        // barcode_base. Runs last — it needs both the barcode columns
-        // (additive step) and consistent tables.
+        // 1.4.0 invariant: no fascicolo carries its own testata's bare
+        // barcode_base. Checked on EVERY run (one COUNT when clean), not
+        // once. Runs last — it needs both the barcode columns (additive
+        // step) and consistent tables.
         $runStep('emeroteca_fascicoli', 'inherited barcode', fn(): bool => $this->ensureFascicoloBarcodeNotInherited());
 
         // A collection that already exists keeps the workflow it has been run
@@ -926,9 +927,15 @@ class EmerotecaPlugin
      * walks fascicolo → annata → testata, so the comparison is always
      * against the issue's own title.
      *
-     * Guarded like the other steps: a COUNT probe first, so on a clean
-     * install (and on every boot afterwards) this costs one query and
-     * writes nothing — the repair effectively runs once.
+     * This is an invariant check, not a one-shot migration: it runs on
+     * every ensureSchema() (activation, version bump, self-heal). A COUNT
+     * probe comes first, so on clean data it costs one query and writes
+     * nothing. The issue form refuses the bare base (IssueAdminController
+     * ::update()), so rows can match again only outside it — direct SQL,
+     * or a testata whose barcode_base is set afterwards to a value one of
+     * its issues already carries. Clearing them loses nothing: by
+     * definition the same digits are still stored on the testata, and
+     * the scan lookup falls back to the title.
      */
     private function ensureFascicoloBarcodeNotInherited(): bool
     {

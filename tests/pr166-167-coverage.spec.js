@@ -111,7 +111,11 @@ async function gotoUpdates(page) {
 // form-urlencoded POST inside the page realm, reusing csrfToken + cookies.
 function apiPost(page, urlPath, params) {
   return page.evaluate(async ({ u, p }) => {
-    const body = new URLSearchParams(Object.assign({ csrf_token: csrfToken }, p)).toString();
+    // The updates page defines a page-realm `csrfToken`; a staff account is
+    // sent to the dashboard instead (the page is for administrators), where
+    // the layout's meta tag carries the same session token.
+    const token = (typeof csrfToken !== 'undefined' ? csrfToken : (document.querySelector('meta[name="csrf-token"]') || {}).content);
+    const body = new URLSearchParams(Object.assign({ csrf_token: token }, p)).toString();
     const r = await fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
     const text = await r.text();
     let j = null; try { j = JSON.parse(text); } catch (e) {}
@@ -793,6 +797,8 @@ test.describe.serial('G4 — Permissions', () => {
   });
 
   test('17. The backup scope selector is admin-only in the UI', async () => {
+    // Staff do not get the updates page at all: they land on the dashboard.
+    expect(staffPage.url()).not.toMatch(/\/admin\/updates(\?|$)/);
     // The scope <select id="backupScope"> is the admin-gated control rendered
     // inside the PHP `if admin` block. (The createBackup() JS function and some
     // i18n labels are emitted for everyone, so only the rendered control is a

@@ -4,10 +4,12 @@ declare(strict_types=1);
 namespace App\Controllers;
 
 use mysqli;
+use App\Support\AfterResponse;
 use App\Support\Csrf;
 use App\Support\Mailer;
 use App\Support\ConfigStore;
 use App\Support\NotificationService;
+use App\Support\RegistrationAttemptNotice;
 use App\Support\RouteTranslator;
 use App\Support\SecureLogger;
 use Psr\Http\Message\ResponseInterface as Response;
@@ -121,6 +123,14 @@ class RegistrationController
             return $response->withHeader('Location', RouteTranslator::route('register') . '?error=password_too_long')->withStatus(302);
         }
 
+        // Fields that would otherwise reach the INSERT unchecked: refuse what
+        // the columns cannot store (one code for all of them) instead of
+        // leaving it to the database. Checked before anything looks at the
+        // address, so a known and an unknown address get the same answer.
+        if (!self::registrationFieldsStorable($nome, $cognome, $email, $telefono, $indirizzo, $cod_fiscale, $dataNascita)) {
+            return $response->withHeader('Location', RouteTranslator::route('register') . '?error=invalid_field')->withStatus(302);
+        }
+
         // Validate password complexity
         if (strlen($password) < 8) {
             return $response->withHeader('Location', RouteTranslator::route('register') . '?error=password_too_short')->withStatus(302);
@@ -129,31 +139,21 @@ class RegistrationController
         if (!preg_match('/[A-Z]/', $password) || !preg_match('/[a-z]/', $password) || !preg_match('/[0-9]/', $password)) {
             return $response->withHeader('Location', RouteTranslator::route('register') . '?error=password_needs_upper_lower_number')->withStatus(302);
         }
-        // Check existing email. The SELECT is wrapped too: mysqli is in exception mode,
-        // so even a read failure here would otherwise throw and 500 the registration.
-        try {
-            $stmt = $db->prepare("SELECT id FROM utenti WHERE email = ? LIMIT 1");
-            $stmt->bind_param('s', $email);
-            $stmt->execute();
-            $emailTaken = $stmt->get_result()->num_rows > 0;
-            $stmt->close();
-        } catch (\Throwable $e) {
-            // \Throwable, not \mysqli_sql_exception: if exceptions were ever off, prepare()
-            // returns false and bind_param() raises a \Error. Log only the errno — never the
-            // raw driver message, which for a duplicate carries the offending email/CF.
-            SecureLogger::error('[Registration] email lookup failed (errno ' . (int) $e->getCode() . ')');
-            return $response->withHeader('Location', RouteTranslator::route('register') . '?error=db')->withStatus(302);
-        }
-        if ($emailTaken) {
-            // Public form: a GENERIC "already registered" message, never field-specific.
-            // Saying which field (email / codice fiscale) is taken would let an anonymous
-            // visitor enumerate members (privacy leak, esp. for the CF). Admin flows keep
-            // the precise messages — see UsersController.
-            return $response->withHeader('Location', RouteTranslator::route('register') . '?error=already_registered')->withStatus(302);
-        }
+        // Hashed before anything touches the database: the bcrypt work is the
+        // slowest step of this request and a known and an unknown address pay
+        // it alike.
+        $hash = password_hash($password, PASSWORD_DEFAULT);
+
+        // There is no lookup of the address here. A known and an unknown
+        // address go through the same preparation, the same tax code check and
+        // the same INSERT; for a known address the INSERT fails on the email
+        // key AFTER the column checks an unknown address goes through, so an
+        // invalid value gets the same error for both, and the duplicate is
+        // answered like a success (see the catch below and
+        // answerExistingAccount()). An anonymous visitor can tell members from
+        // non-members neither from the answer nor from the work done.
 
         $codice_tessera = $this->generateTessera($db);
-        $hash = password_hash($password, PASSWORD_DEFAULT);
         $token = bin2hex(random_bytes(24));
 
         // Default stato: sospeso (richiede approvazione admin). Email da verificare
@@ -251,10 +251,30 @@ class RegistrationController
             $values[] = $cod_fiscale;
         }
 
+        // A tax code that is already on an account is refused before the
+        // INSERT, for a known and an unknown address alike. Left to the INSERT,
+        // a known address could hit the duplicate on its email first and get
+        // the success page where an unknown one gets "already registered" for
+        // the same tax code, which would tell whether the address has an account.
+        if ($cod_fiscale !== null) {
+            try {
+                $stmt = $db->prepare('SELECT 1 FROM utenti WHERE cod_fiscale = ? LIMIT 1');
+                $stmt->bind_param('s', $cod_fiscale);
+                $stmt->execute();
+                $taxCodeTaken = $stmt->get_result()->num_rows > 0;
+                $stmt->close();
+            } catch (\Throwable $e) {
+                SecureLogger::error('[Registration] tax code lookup failed (errno ' . (int) $e->getCode() . ')');
+                return $response->withHeader('Location', RouteTranslator::route('register') . '?error=db')->withStatus(302);
+            }
+            if ($taxCodeTaken) {
+                return $response->withHeader('Location', RouteTranslator::route('register') . '?error=already_registered')->withStatus(302);
+            }
+        }
+
         // mysqli runs in exception mode (ConfigStore), so a failed INSERT throws instead of
         // returning false — an unguarded execute() surfaces as a 500. A UNIQUE violation
-        // (1062) can be on email OR cod_fiscale (both user-entered) — map to the precise
-        // field so the user is told which one is taken; anything else is a generic error.
+        // (1062) can be on email, cod_fiscale or the card code; see the catch below.
         // prepare()/bind_param() are inside the try too: under MYSQLI_REPORT_STRICT they can
         // throw as well, and must route to ?error=db, not bubble up as a 500.
         $stmt = null;
@@ -276,11 +296,28 @@ class RegistrationController
             } catch (\Throwable) {
                 // best-effort — never mask the original error below
             }
-            // Public form: collapse ANY unique-key duplicate (email / cod_fiscale /
-            // codice_tessera) into one GENERIC message so an anonymous visitor can't tell
-            // which field is taken (member enumeration). Only a genuine non-duplicate DB
-            // error falls through to the generic 'db' message + errno-only log.
+            // A duplicate key on the INSERT:
+            // - the email is registered (the normal path for an address that
+            //   already has an account, or a concurrent signup with the same
+            //   address that won the race): answered like a success and the
+            //   holder is notified. Nothing was written: the custom field
+            //   values and the consent row follow a successful INSERT only;
+            // - otherwise the duplicate is on cod_fiscale or the card code and the
+            //   email has no account. No account can be created, and nothing is
+            //   sent to that address (it belongs to no member). The answer stays
+            //   the GENERIC already_registered, which never names the field.
+            // Only a genuine non-duplicate DB error falls through to the generic
+            // 'db' message + errno-only log.
             if ($e instanceof \mysqli_sql_exception && $e->getCode() === 1062) {
+                try {
+                    $emailOnAccount = RegistrationAttemptNotice::emailRegistered($db, $email);
+                } catch (\Throwable $lookup) {
+                    SecureLogger::error('[Registration] email lookup after a duplicate key failed (errno ' . (int) $lookup->getCode() . ')');
+                    return $response->withHeader('Location', RouteTranslator::route('register') . '?error=db')->withStatus(302);
+                }
+                if ($emailOnAccount) {
+                    return $this->answerExistingAccount($response, $db, $email);
+                }
                 $errCode = 'already_registered';
             } else {
                 SecureLogger::error('[Registration] user INSERT failed (errno ' . (int) $e->getCode() . ')');
@@ -299,27 +336,105 @@ class RegistrationController
         // outage, a missing consent_log table on an old install — must NOT turn a
         // successful registration into a 500. Log it and still land the user on success.
         try {
-            // GDPR: Log consent in audit trail (Article 7 compliance)
+            // GDPR: Log consent in audit trail (Article 7 compliance). Stays in the request.
             $this->logConsent($db, $userId, 'privacy_policy', true, $privacy_policy_version, $request);
-
-            // Send notification emails using new service
-            $notificationService = new NotificationService($db);
-            // Send welcome email to user
-            $notificationService->sendUserRegistrationPending($userId);
-            // Notify admins of new registration (email)
-            $notificationService->notifyNewUserRegistration($userId);
-            // Create in-app notification for admins
-            $notificationService->notifyNewUserInApp($userId, trim($nome . ' ' . $cognome), $email);
         } catch (\Throwable $e) {
-            SecureLogger::error('[Registration] post-registration side-effect failed (account ' . $userId . ' was created): ' . $e->getMessage());
+            SecureLogger::error('[Registration] consent log failed (account ' . $userId . ' was created): ' . $e->getMessage());
         }
 
-        // Redirect to success page
-        return $response->withHeader('Location', RouteTranslator::route('register_success'))->withStatus(302);
+        // Mails and the in-app notice run after the answer has gone out (where
+        // the SAPI allows it), so a new signup takes as long as an address that
+        // already has an account, whose notice is deferred the same way.
+        AfterResponse::defer(static function () use ($db, $userId, $nome, $cognome, $email): void {
+            try {
+                $notificationService = new NotificationService($db);
+                // Send welcome email to user
+                $notificationService->sendUserRegistrationPending($userId);
+                // Notify admins of new registration (email)
+                $notificationService->notifyNewUserRegistration($userId);
+                // Create in-app notification for admins
+                $notificationService->notifyNewUserInApp($userId, trim($nome . ' ' . $cognome), $email);
+            } catch (\Throwable $e) {
+                SecureLogger::error('[Registration] post-registration side-effect failed (account ' . $userId . ' was created): ' . $e->getMessage());
+            }
+        });
+
+        return $this->successRedirect($response);
+    }
+
+    /**
+     * The address already has an account: the same redirect and page as a new
+     * signup, and the holder is told by mail (after the answer has gone out)
+     * that someone tried to register with it. Nothing is created or changed.
+     */
+    private function answerExistingAccount(Response $response, mysqli $db, string $email): Response
+    {
+        AfterResponse::defer(static function () use ($db, $email): void {
+            RegistrationAttemptNotice::send($db, $email, 'Registration');
+        });
+
+        return $this->successRedirect($response);
+    }
+
+    /**
+     * The success redirect, shared by a new signup and an address that already
+     * has an account so the two answers stay byte-identical. Called after the
+     * side effects are queued: AfterResponse::finalize() adds the headers that
+     * let mod_php end the response before the queued mail work runs.
+     */
+    private function successRedirect(Response $response): Response
+    {
+        return AfterResponse::finalize(
+            $response->withHeader('Location', RouteTranslator::route('register_success'))->withStatus(302)
+        );
+    }
+
+    /**
+     * Whether the submitted values fit the utenti columns they go to
+     * (installer/database/schema.sql): valid UTF-8, telefono VARCHAR(20),
+     * cod_fiscale VARCHAR(16), indirizzo TEXT (65535 bytes), data_nascita a
+     * real calendar date in Y-m-d. Lengths of VARCHAR columns are counted in
+     * characters, as the column does. nome, cognome and email lengths have
+     * their own, more specific checks. Public: the backend user forms and the
+     * reader's profile apply the same rule to the same columns.
+     */
+    public static function registrationFieldsStorable(
+        string $nome,
+        string $cognome,
+        string $email,
+        string $telefono,
+        string $indirizzo,
+        ?string $codFiscale,
+        ?string $dataNascita
+    ): bool {
+        foreach ([$nome, $cognome, $email, $telefono, $indirizzo, (string) $codFiscale] as $value) {
+            if (!mb_check_encoding($value, 'UTF-8')) {
+                return false;
+            }
+        }
+        if (mb_strlen($telefono, 'UTF-8') > 20 || strlen($indirizzo) > 65535) {
+            return false;
+        }
+        if ($codFiscale !== null && mb_strlen($codFiscale, 'UTF-8') > 16) {
+            return false;
+        }
+        if ($dataNascita !== null) {
+            if (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $dataNascita, $m) !== 1) {
+                return false;
+            }
+            $year = (int) $m[1];
+            if ($year < 1000 || !checkdate((int) $m[2], (int) $m[3], $year)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public function success(Request $request, Response $response): Response
     {
+        // The page announces an administrator's approval only when one is
+        // actually required (Settings -> Registration).
+        $requireApproval = (bool) ConfigStore::get('registration.require_admin_approval', true);
         ob_start();
         require __DIR__ . '/../Views/auth/register_success.php';
         $html = ob_get_clean();
@@ -344,7 +459,7 @@ class RegistrationController
             $db->query("SET SESSION time_zone = '+00:00'");
 
             // Check token: must exist, not be null, and not be expired
-            $stmt = $db->prepare("SELECT id FROM utenti WHERE token_verifica_email = ? AND data_token_verifica IS NOT NULL AND data_token_verifica > NOW() LIMIT 1");
+            $stmt = $db->prepare("SELECT id, stato FROM utenti WHERE token_verifica_email = ? AND data_token_verifica IS NOT NULL AND data_token_verifica > NOW() LIMIT 1");
             $stmt->bind_param('s', $token);
             $stmt->execute();
             $res = $stmt->get_result();
@@ -358,8 +473,11 @@ class RegistrationController
                 // to activate the account.
                 $requireApproval = (bool) ConfigStore::get('registration.require_admin_approval', true);
 
+                // Both writes are bound to the token just read, still valid:
+                // an administrator who suspends or deletes the account in
+                // between clears it, and the link must then do nothing.
                 if ($requireApproval) {
-                    $stmt = $db->prepare("UPDATE utenti SET email_verificata = 1, token_verifica_email = NULL, data_token_verifica = NULL WHERE id = ?");
+                    $stmt = $db->prepare("UPDATE utenti SET email_verificata = 1, token_verifica_email = NULL, data_token_verifica = NULL WHERE id = ? AND token_verifica_email = ? AND data_token_verifica > NOW()");
                 } else {
                     // No admin approval required: activate on email verification, but
                     // ONLY for a genuinely fresh, never-verified registration
@@ -371,15 +489,28 @@ class RegistrationController
                     // BEFORE email_verificata = 1 on purpose: MySQL evaluates SET
                     // assignments left-to-right, so the CASE reads the OLD (0)
                     // value; reversing the order would make it always see 1.
-                    $stmt = $db->prepare("UPDATE utenti SET stato = CASE WHEN stato = 'sospeso' AND email_verificata = 0 THEN 'attivo' ELSE stato END, email_verificata = 1, token_verifica_email = NULL, data_token_verifica = NULL WHERE id = ?");
+                    $stmt = $db->prepare("UPDATE utenti SET stato = CASE WHEN stato = 'sospeso' AND email_verificata = 0 THEN 'attivo' ELSE stato END, email_verificata = 1, token_verifica_email = NULL, data_token_verifica = NULL WHERE id = ? AND token_verifica_email = ? AND data_token_verifica > NOW()");
                 }
-                $stmt->bind_param('i', $uid);
+                $stmt->bind_param('is', $uid, $token);
                 $stmt->execute();
+                $verified = $stmt->affected_rows === 1;
                 $stmt->close();
+                if (!$verified) {
+                    // The token was cleared or replaced since it was read.
+                    return $response->withHeader('Location', RouteTranslator::route('login') . '?error=token_expired')->withStatus(302);
+                }
 
-                // Pending-approval accounts get the "await approval" notice; auto-
-                // activated ones are told they can sign in immediately.
-                $verifiedQuery = $requireApproval ? '?verified=1' : '?verified=1&activated=1';
+                // Pending-approval accounts get the "await approval" notice; the
+                // ones that can sign in are told so. That is decided by the
+                // account, not by the setting: with approval required, an account
+                // the administrator has already activated ("approve and send the
+                // activation email") is active when its holder follows the link.
+                $stateStmt = $db->prepare('SELECT stato FROM utenti WHERE id = ?');
+                $stateStmt->bind_param('i', $uid);
+                $stateStmt->execute();
+                $stateNow = (string) ($stateStmt->get_result()->fetch_row()[0] ?? '');
+                $stateStmt->close();
+                $verifiedQuery = $stateNow === 'attivo' ? '?verified=1&activated=1' : '?verified=1';
                 return $response->withHeader('Location', RouteTranslator::route('login') . $verifiedQuery)->withStatus(302);
             }
             $stmt->close();

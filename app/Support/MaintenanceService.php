@@ -310,6 +310,11 @@ class MaintenanceService
             }
         }
 
+        // Queue reservations whose window is over. The sweeps above can run
+        // first because no promotion path turns such a window into a loan
+        // (ReservationManager::processBookAvailability refuses it), and this
+        // step promotes the queue of every book it frees, so a reader waiting
+        // behind a dead reservation is served in this same pass.
         try {
             $reservationManager = new \App\Controllers\ReservationManager($this->db);
             $results['expired_waitlist_reservations'] = $reservationManager->cancelExpiredReservations();
@@ -1959,11 +1964,16 @@ class MaintenanceService
         }
 
         try {
+            // ORDER BY id: every loan row is locked in the same order by every
+            // run of this sweep, so two overlapping runs (cron and an admin
+            // page) queue behind each other instead of taking the rows in
+            // whatever order their plans return and deadlocking.
             $select = $this->db->prepare("
                 SELECT id, data_scadenza, copia_id FROM prestiti
                 WHERE stato = 'in_corso'
                 AND data_scadenza < ?
                 AND attivo = 1
+                ORDER BY id
                 FOR UPDATE
             ");
             if (!$select) {

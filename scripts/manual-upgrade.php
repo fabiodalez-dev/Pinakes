@@ -13,7 +13,7 @@
  *
  * Safety:
  *   - Creates a full DB backup before any changes
- *   - Preserves: .env, storage/uploads, public/uploads, storage/plugins, covers, etc.
+ *   - Preserves .env, uploads, covers and third-party plugins.
  *   - All migrations are idempotent (safe to run multiple times)
  */
 
@@ -345,7 +345,15 @@ function verifyUpgradeSpace(string $rootPath, array $requirements): void
     }
 }
 
-/** @return array<string, int> Space needed for the actual copy destinations. */
+/**
+ * Space needed for the actual copy destinations.
+ *
+ * The same walk refuses a destination that is a symbolic link, before anything
+ * is written: copyTree() refuses it too, but by then part of the live tree has
+ * already been overwritten, and this script has no file rollback.
+ *
+ * @return array<string, int>
+ */
 function upgradeCopyRequirements(string $source, string $dest, array $preserve): array
 {
     $requirements = [$dest => 4096];
@@ -364,11 +372,70 @@ function upgradeCopyRequirements(string $source, string $dest, array $preserve):
             }
         }
         $target = $dest . '/' . $relative;
+        if (is_link($target)) {
+            throw new RuntimeException('Percorso destinazione simbolico non consentito: ' . $target);
+        }
         $dir = $item->isDir() ? $target : dirname($target);
         $bytes = $item->isDir() ? 4096 : max(4096, (int) ceil($item->getSize() / 4096) * 4096);
         $requirements[$dir] = ($requirements[$dir] ?? 0) + $bytes;
     }
     return $requirements;
+}
+
+/**
+ * Plugin paths the standalone upgrade must leave alone.
+ *
+ * The bundled plugins are part of the release and are copied with it; every
+ * other entry of the package's plugin directory is skipped, and a plugin that
+ * exists only in the installation is never touched by a copy. The whole
+ * directory is preserved, as before, when the package does not say which
+ * plugins are bundled, or when the installed directory is a symbolic link.
+ * A single bundled plugin whose installed directory is a symbolic link is
+ * preserved the same way: the copy never writes through a link, and refusing
+ * the whole upgrade for it would close a route that worked while the whole
+ * directory was preserved. Both link cases are written to the upgrade log.
+ *
+ * @return list<string>
+ */
+function upgradePreservedPluginPaths(string $source, string $dest = ''): array
+{
+    $plugins = 'storage/plugins';
+    if ($dest !== '' && is_link($dest . '/' . $plugins)) {
+        if (isset($GLOBALS['log']) && is_array($GLOBALS['log'])) {
+            $GLOBALS['log'][] = '[ATTENZIONE] ' . $plugins . ' è un collegamento simbolico: i plugin inclusi nel pacchetto non vengono aggiornati. Copiali a mano dal pacchetto.';
+        }
+        return [$plugins];
+    }
+    $manifest = $source . '/app/Support/BundledPlugins.php';
+    // This script also runs on older installations. Read the package's slug
+    // list as data, without loading or executing PHP from the uploaded ZIP.
+    $content = is_file($manifest) ? @file_get_contents($manifest) : false;
+    if (!is_string($content) || preg_match('/public\s+const\s+LIST\s*=\s*\[(.*?)\]\s*;/s', $content, $list) !== 1
+        || !preg_match_all("/'([a-z0-9][a-z0-9-]*)'/", $list[1], $bundled)) {
+        return [$plugins];
+    }
+    $entries = is_dir($source . '/' . $plugins) ? scandir($source . '/' . $plugins) : false;
+    if ($entries === false || array_intersect($entries, $bundled[1]) === []) {
+        return [$plugins];
+    }
+
+    $preserved = array_values(array_diff($entries, ['.', '..', ...$bundled[1]]));
+    if ($dest !== '') {
+        foreach (array_intersect($entries, $bundled[1]) as $entry) {
+            if (!is_link($dest . '/' . $plugins . '/' . $entry)) {
+                continue;
+            }
+            $preserved[] = $entry;
+            if (isset($GLOBALS['log']) && is_array($GLOBALS['log'])) {
+                $GLOBALS['log'][] = '[ATTENZIONE] ' . $plugins . '/' . $entry . ' è un collegamento simbolico: questo plugin incluso nel pacchetto non viene aggiornato. Copialo a mano dal pacchetto.';
+            }
+        }
+    }
+
+    return array_map(
+        static fn(string $entry): string => $plugins . '/' . $entry,
+        $preserved
+    );
 }
 
 /**
@@ -570,12 +637,15 @@ function copyTree(string $src, string $dst, string $rootDst, array $skipRelative
         if (is_link($srcPath)) {
             throw new RuntimeException('Elemento simbolico non consentito nel pacchetto: ' . $srcPath);
         }
+        if (is_link($dstPath)) {
+            throw new RuntimeException('Percorso destinazione simbolico non consentito: ' . $dstPath);
+        }
 
         if (is_dir($srcPath)) {
             $count += copyTree($srcPath, $dstPath, $rootDst, $skipRelative);
         } else {
             $dstDir = dirname($dstPath);
-            if (is_link($dstPath) || is_link($dstDir)) {
+            if (is_link($dstDir)) {
                 throw new RuntimeException('Percorso destinazione simbolico non consentito: ' . $dstPath);
             }
             if (!is_dir($dstDir) && !@mkdir($dstDir, 0755, true) && !is_dir($dstDir)) {
@@ -608,6 +678,89 @@ function copyTree(string $src, string $dst, string $rootDst, array $skipRelative
         }
     }
     return $count;
+}
+
+// ============================================================
+// MIGRATION ERRORS
+//
+// Same rule as Updater::isIgnorableMigrationError() (duplicated: this script
+// runs the migrations before the new autoloader is usable). An error is
+// skipped when the schema already is what the statement wanted; a missing
+// table (1146) only for a statement that DROPS something, never for an
+// UPDATE / INSERT / ALTER ... ADD that did not do its work.
+// 1062 (duplicate entry) is accepted here as it always was on this path.
+// ============================================================
+
+function migrationErrorIsIgnorable(int $errno, string $statement): bool
+{
+    if (in_array($errno, [1060, 1061, 1062, 1050, 1068, 1091, 1022, 1826], true)) {
+        return true;
+    }
+    if ($errno !== 1146) {
+        return false;
+    }
+    $sql = (string) preg_replace('~^(\s+|--[^\n]*\n|/\*.*?\*/)+~s', '', $statement);
+    if (preg_match('/^DROP\s/i', $sql) === 1) {
+        return true;
+    }
+    if (preg_match('/^ALTER\s+(?:IGNORE\s+)?TABLE\s+[`\w.]+\s+(.*)$/is', $sql, $m) === 1) {
+        foreach (explode(',', rtrim(trim($m[1]), ';')) as $clause) {
+            if (preg_match('/^DROP\s/i', trim($clause)) !== 1) {
+                return false;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+// ============================================================
+// POST-UPGRADE SETTINGS BACKFILLS
+//
+// The settings repairs the admin updater runs after its migrations
+// (Updater::runSettingsBackfills(): one list for both paths, so they cannot
+// drift). Called after the new release's files are in place, so the class is
+// the new one. A package that predates the list has nothing to run. Never
+// fatal, like in the admin updater: the migrations are already committed and
+// each repair leaves the installation working; the next upgrade retries.
+// ============================================================
+
+/**
+ * @param array<string, string> $env the installation's .env, as loadEnv() read it
+ * @return list<string> log lines, one per backfill
+ */
+function runSettingsBackfillsAfterUpgrade(\mysqli $db, string $rootPath, array $env): array
+{
+    $autoload = $rootPath . '/vendor/autoload.php';
+    if (!is_file($autoload)) {
+        return ['[WARN] Autoloader non trovato: riparazioni delle impostazioni rinviate'];
+    }
+    require_once $autoload;
+    if (!method_exists(\App\Support\Updater::class, 'runSettingsBackfills')) {
+        return [];
+    }
+    // The repairs encrypt with the application key. This script reads .env
+    // into an array and never into the environment, so hand the key over the
+    // way the application's immutable Dotenv does: a value the process
+    // environment already has wins, .env fills in only what is missing. A
+    // variable the environment defines EMPTY counts as defined (Dotenv keeps
+    // it): SettingsEncryption then moves on to APP_KEY, as the application does.
+    foreach (['PLUGIN_ENCRYPTION_KEY', 'APP_KEY'] as $keyName) {
+        $inProcess = array_key_exists($keyName, $_ENV) || getenv($keyName) !== false;
+        if (!$inProcess && (string) ($env[$keyName] ?? '') !== '') {
+            $_ENV[$keyName] = (string) $env[$keyName];
+        }
+    }
+    if (class_exists(\App\Support\SettingsEncryption::class)) {
+        \App\Support\SettingsEncryption::resetKeyCache();
+    }
+    $lines = [];
+    foreach (\App\Support\Updater::runSettingsBackfills($db) as $label => $problem) {
+        $lines[] = $problem === ''
+            ? '[OK] ' . $label . ' completato'
+            : '[WARN] ' . $label . ' rinviato al prossimo aggiornamento: ' . $problem;
+    }
+    return $lines;
 }
 
 // ============================================================
@@ -1288,7 +1441,7 @@ if ($authenticated && $requestMethod === 'POST' && isset($_FILES['zipfile'])) {
             '.env.backup',
             'storage/uploads',
             'storage/digital', // Digital Library files (#480): may be a symlink to a larger disk
-            'storage/plugins',
+            ...upgradePreservedPluginPaths($extractedRoot, $rootPath),
             'storage/backups',
             'storage/cache',
             'storage/logs',
@@ -1397,10 +1550,7 @@ if ($authenticated && $requestMethod === 'POST' && isset($_FILES['zipfile'])) {
                 // Execute SQL statements individually (quote-aware split)
                 $statements = splitSqlStatements($sql);
                 $migrationFailed = false;
-                // 1060=Duplicate column, 1061=Duplicate key, 1062=Duplicate entry,
-                // 1050=Table exists, 1068=Multiple primary, 1091=Can't DROP,
-                // 1022=Duplicate key (alt), 1826=Duplicate FK, 1146=Table doesn't exist
-                $ignorableErrors = [1060, 1061, 1062, 1050, 1068, 1091, 1022, 1826, 1146];
+                // Ignorable errors: see migrationErrorIsIgnorable().
                 $lastError = '';
                 $lastErrno = 0;
 
@@ -1416,7 +1566,7 @@ if ($authenticated && $requestMethod === 'POST' && isset($_FILES['zipfile'])) {
                     } catch (\mysqli_sql_exception $ex) {
                         $lastErrno = (int) $ex->getCode();
                         $lastError = $ex->getMessage();
-                        if (in_array($lastErrno, $ignorableErrors, true)) {
+                        if (migrationErrorIsIgnorable($lastErrno, $stmtSql)) {
                             continue;
                         }
                         $migrationFailed = true;
@@ -1465,6 +1615,10 @@ if ($authenticated && $requestMethod === 'POST' && isset($_FILES['zipfile'])) {
                 throw new RuntimeException('Backfill contributor non completato');
             }
             $log[] = '[OK] Backfill contributor completato';
+        }
+
+        foreach (runSettingsBackfillsAfterUpgrade($db, $rootPath, $env) as $backfillLine) {
+            $log[] = $backfillLine;
         }
 
         // Match Updater::installUpdate(): add any table or column of
@@ -1655,7 +1809,7 @@ if (PHP_SAPI === 'cli') {
 
                 <ul class="checklist" style="margin-bottom: 1.5rem;">
                     <li>Backup automatico del database prima dell'upgrade</li>
-                    <li>Preserva: copertine, uploads, .env, plugin, configurazioni</li>
+                    <li>Preserva copertine, uploads, .env, plugin di terze parti e configurazioni</li>
                     <li>Esegue le migrazioni DB mancanti automaticamente</li>
                     <li>Le migrazioni sono idempotenti (sicure da rieseguire)</li>
                 </ul>

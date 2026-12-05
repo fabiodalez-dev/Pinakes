@@ -12,7 +12,7 @@ class CollocationRepository
     public function getScaffali(): array
     {
         $rows = [];
-        $res = $this->db->query("SELECT id, codice, nome, COALESCE(ordine,0) AS ordine FROM scaffali ORDER BY ordine ASC, codice ASC");
+        $res = $this->db->query("SELECT id, codice, nome, lettera, COALESCE(ordine,0) AS ordine FROM scaffali ORDER BY ordine ASC, codice ASC");
         if ($res) {
             while ($r = $res->fetch_assoc()) { $rows[] = $r; }
         }
@@ -186,18 +186,6 @@ class CollocationRepository
         return (int)$this->db->insert_id;
     }
 
-    public function createPosizioni(int $scaffale_id, int $mensola_id, int $n): void
-    {
-        $n = max(0, $n);
-        if ($n === 0) return;
-        $stmt = $this->db->prepare("INSERT INTO posizioni (scaffale_id, mensola_id, ordine) VALUES (?, ?, ?)");
-        for ($i=1; $i<=$n; $i++) {
-            $ordine = $i;
-            $stmt->bind_param('iii', $scaffale_id, $mensola_id, $ordine);
-            $stmt->execute();
-        }
-    }
-
     private function getRootByGenere(int $genereId): ?array
     {
         if ($genereId <= 0) return null;
@@ -252,7 +240,11 @@ class CollocationRepository
             }
             $scaffali = $this->getScaffali();
             foreach ($scaffali as $s) {
-                if (empty($prefLetters) || in_array(strtoupper($s['lettera']), $prefLetters, true)) {
+                // `lettera` is the bookcase's range letter; a row without one
+                // (never the case with the current schema) falls back to the
+                // first character of its code instead of failing the request.
+                $letter = strtoupper(mb_substr((string) ($s['lettera'] ?? $s['codice'] ?? ''), 0, 1));
+                if (empty($prefLetters) || in_array($letter, $prefLetters, true)) {
                     $bestScaffale = (int)$s['id'];
                     $reason = 'mappatura radice-genere';
                     break;

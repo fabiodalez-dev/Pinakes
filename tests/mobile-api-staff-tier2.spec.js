@@ -152,9 +152,13 @@ test.describe('Book club management', () => {
         const id = c.json.data.id;
         expect(c.json.data).toMatchObject({ name: `Club ${RUN}`, privacy: 'private', active: true });
         expect(c.json.data.members.map((m) => m.user_id)).toContain(ctx.staffId);
+        // No 'modules' in the body: the club gets the default modules (as the
+        // web form pre-checks them), not an explicit all-off list.
+        expect(c.json.data.modules).toContain('mobile');
         const u = await F.api(request, 'PUT', `/bookclub/staff/clubs/${id}`, { token: ctx.staff, body: { description: 'New desc' } });
         expect(u.status).toBe(200);
         expect(u.json.data).toMatchObject({ name: `Club ${RUN}`, description: 'New desc', privacy: 'private' });
+        expect(u.json.data.modules).toContain('mobile');
         expect((await F.api(request, 'POST', '/bookclub/staff/clubs', { token: ctx.staff, body: { name: '' } })).status).toBe(422);
 
         const w = await F.api(request, 'PUT', `/bookclub/staff/clubs/${id}/workflow`, { token: ctx.staff, body: { states: [

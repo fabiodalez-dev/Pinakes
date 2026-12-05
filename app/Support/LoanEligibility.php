@@ -35,14 +35,23 @@ class LoanEligibility
     /**
      * Verifica l'idoneità di un utente a richiedere/ricevere un prestito.
      *
+     * $lockingRead is for callers that have a transaction open. A plain read
+     * there answers from the snapshot taken at the transaction's first plain
+     * read, so an account suspended after that point (while the caller waited
+     * for the patron's row lock, for instance) still looks active. A locking
+     * read returns the latest committed row whatever the snapshot, and keeps
+     * the row until commit, so the state cannot change under the write that
+     * follows. The debt balance is read the same way. Outside a transaction it
+     * would only wait behind a writer.
+     *
      * @return string|null Codice errore ('user_not_found', 'user_suspended',
      *                     'card_expired', 'debt_block') oppure null se l'utente è idoneo.
      * @phpstan-impure Reads mutable database state; repeated calls can differ.
      */
-    public static function checkUser(\mysqli $db, int $userId): ?string
+    public static function checkUser(\mysqli $db, int $userId, bool $lockingRead = false): ?string
     {
         $stmt = $db->prepare(
-            'SELECT stato, tipo_utente, data_scadenza_tessera FROM utenti WHERE id = ?'
+            'SELECT stato, tipo_utente, data_scadenza_tessera FROM utenti WHERE id = ?' . ($lockingRead ? ' FOR UPDATE' : '')
         );
         $stmt->bind_param('i', $userId);
         $stmt->execute();
@@ -58,7 +67,10 @@ class LoanEligibility
         }
 
         // Debt block (plan §7): threshold of the patron type, else the global one.
-        $debt = (new \App\Services\CirculationPolicy($db))->debtBlockError($userId);
+        // Under $lockingRead the balance is a locking read too: a charge or a
+        // payment committed while the caller waited for the patron's lock
+        // (ledger writers take the same lock) must count.
+        $debt = (new \App\Services\CirculationPolicy($db))->debtBlockError($userId, $lockingRead);
         if ($debt !== null) {
             return $debt;
         }
@@ -128,20 +140,31 @@ class LoanEligibility
      * Matches a real requested start that has arrived — with a '1000-01-01'
      * floor (MySQL's minimum valid DATE) that rejects 0000-00-00 dump rows
      * without embedding the literal a NO_ZERO_DATE server refuses at prepare
-     * time — OR a legacy no-start row while its deadline is still today or in
-     * the future.
+     * time — OR a legacy no-start row, and in both cases only while the window
+     * can still be used: a start that has arrived says nothing about the end,
+     * and a window that is over would become a loan dated in the past. The end
+     * is the one the promotion resolves (requested end, else the legacy
+     * deadline, else the start); a legacy row keeps reading its deadline.
      *
-     * Requires TWO positional placeholders: today, then the oldest legacy
-     * deadline that could still be usable (normally today).
+     * Requires TWO positional placeholders: today, then the oldest stored end
+     * that could still be usable (today; an earlier day only when the days in
+     * between were closed, see LibraryCalendar::legacyReservationDeadlineFloor).
+     * The promotion checks the effective end again under its lock.
      * $alias is the `prenotazioni` table alias: a fixed literal, never user input.
      */
     public static function promotableReservationWhere(string $alias): string
     {
         return "(
-                    ({$alias}.data_inizio_richiesta >= '1000-01-01' AND {$alias}.data_inizio_richiesta <= ?)
-                    OR ({$alias}.data_inizio_richiesta IS NULL
-                        AND {$alias}.data_scadenza_prenotazione IS NOT NULL
-                        AND DATE({$alias}.data_scadenza_prenotazione) >= ?)
+                    (
+                        ({$alias}.data_inizio_richiesta >= '1000-01-01' AND {$alias}.data_inizio_richiesta <= ?)
+                        OR ({$alias}.data_inizio_richiesta IS NULL
+                            AND {$alias}.data_scadenza_prenotazione IS NOT NULL)
+                    )
+                    AND COALESCE(
+                        IF({$alias}.data_inizio_richiesta IS NULL, NULL, {$alias}.data_fine_richiesta),
+                        DATE({$alias}.data_scadenza_prenotazione),
+                        {$alias}.data_inizio_richiesta
+                    ) >= ?
                 )";
     }
 

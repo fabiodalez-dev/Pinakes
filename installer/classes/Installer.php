@@ -88,7 +88,7 @@ class Installer {
         $envContent .= "# Defaults to 'true' when the installation itself ran over HTTPS\n";
         $envContent .= "FORCE_HTTPS=" . (self::isInstallRequestHttps() ? 'true' : 'false') . "\n";
         $envContent .= "\n# Canonical URL (auto-detected during installation)\n";
-        $envContent .= "APP_CANONICAL_URL=" . $this->detectCanonicalUrl() . "\n";
+        $envContent .= "APP_CANONICAL_URL=" . $this->quoteEnvValue($this->detectCanonicalUrl()) . "\n";
 
         // Bind the install in progress to this session BEFORE .env exists: from
         // the moment .env is written the application is live, and only the
@@ -134,6 +134,49 @@ class Installer {
         }
 
         return true;
+    }
+
+    /**
+     * A value loadEnvConfig() read from .env ('' when absent).
+     *
+     * A fresh install has the keys the wizard generated (PLUGIN_ENCRYPTION_KEY)
+     * only in that file: nothing exports them to $_ENV or getenv().
+     */
+    public function getEnvValue(string $key): string
+    {
+        $value = $this->config[$key] ?? '';
+        return is_scalar($value) ? (string) $value : '';
+    }
+
+    /** Session key of the wizard's CSRF token (shared with the ?force login form). */
+    public const CSRF_SESSION_KEY = 'installer_csrf_token';
+
+    /**
+     * The CSRF token of this installer session, created on first use.
+     * installer/index.php requires it on every POST before a step runs.
+     */
+    public static function csrfToken(): string
+    {
+        $token = $_SESSION[self::CSRF_SESSION_KEY] ?? null;
+        if (!is_string($token) || $token === '') {
+            $token = bin2hex(random_bytes(32));
+            $_SESSION[self::CSRF_SESSION_KEY] = $token;
+        }
+        return $token;
+    }
+
+    /** Hidden input carrying csrfToken(), for every POST form of the wizard. */
+    public static function csrfField(): string
+    {
+        return '<input type="hidden" name="csrf_token" value="' . htmlspecialchars(self::csrfToken(), ENT_QUOTES, 'UTF-8') . '">';
+    }
+
+    /** Whether $submitted is this session's token. A session without one accepts nothing. */
+    public static function csrfTokenIsValid(mixed $submitted): bool
+    {
+        $token = $_SESSION[self::CSRF_SESSION_KEY] ?? null;
+        return is_string($token) && $token !== '' && is_string($submitted) && $submitted !== ''
+            && hash_equals($token, $submitted);
     }
 
     /** Escapes phpdotenv 5.6 decodes inside a double-quoted value (besides \" \\ \$). */
@@ -446,6 +489,7 @@ class Installer {
         $database = (string) ($this->config['DB_NAME'] ?? '');
         $username = (string) ($this->config['DB_USER'] ?? 'root');
         $password = (string) ($this->config['DB_PASS'] ?? '');
+        $socket = trim((string) ($this->config['DB_SOCKET'] ?? ''));
 
         $cnf = tempnam(sys_get_temp_dir(), 'pk_inst_cnf_');
         if ($cnf === false) {
@@ -455,9 +499,18 @@ class Installer {
             @chmod($cnf, 0600);
             $escape = static fn (string $v): string => str_replace(['\\', '"'], ['\\\\', '\\"'], $v);
             $lines = "[client]\n"
-                . 'user="' . $escape($username) . "\"\n"
-                . 'host="' . $escape($host) . "\"\n"
-                . 'port=' . $port . "\n";
+                . 'user="' . $escape($username) . "\"\n";
+            if ($socket !== '') {
+                // Same choice as getDatabaseConnection(): a configured socket
+                // wins over host and port. Without it the client tried TCP (or
+                // its own default socket), failed, and every such install went
+                // through the PDO fallback.
+                $lines .= "host=\"localhost\"\n"
+                    . 'socket="' . $escape($socket) . "\"\n";
+            } else {
+                $lines .= 'host="' . $escape($host) . "\"\n"
+                    . 'port=' . $port . "\n";
+            }
             // Same as before: an empty password sends none.
             if ($password !== '') {
                 $lines .= 'password="' . $escape($password) . "\"\n";
@@ -479,6 +532,125 @@ class Installer {
         } finally {
             @unlink($cnf);
         }
+    }
+
+    /**
+     * Split a MySQL script into its statements, the way the mysql client does.
+     *
+     * Quote-aware: a `;`, a `--`, a `#` or a comment opener inside a string
+     * literal or a backtick identifier is text, not syntax (single and double
+     * quotes with backslash and doubled-quote escapes). Outside literals,
+     * `-- ` / `#` line comments and block comments are dropped, a MySQL
+     * conditional comment (/*!50503 ... *\/) is replaced by its body, and
+     * DELIMITER lines switch the terminator (and back).
+     *
+     * @return list<string>
+     */
+    public static function splitSqlStatements(string $sql): array
+    {
+        $sql = str_replace(["\r\n", "\r"], "\n", $sql);
+        $len = strlen($sql);
+
+        $statements = [];
+        $buffer = '';
+        $delimiter = ';';
+        $delimLen = 1;
+        $quote = null; // the open quote character, or null outside a literal
+        $atLineStart = true;
+
+        for ($i = 0; $i < $len; $i++) {
+            $ch = $sql[$i];
+            $next = $i + 1 < $len ? $sql[$i + 1] : '';
+
+            if ($quote !== null) {
+                $buffer .= $ch;
+                if ($ch === '\\' && $quote !== '`' && $i + 1 < $len) {
+                    $buffer .= $sql[++$i];
+                } elseif ($ch === $quote) {
+                    if ($next === $quote) {
+                        $buffer .= $sql[++$i];
+                    } else {
+                        $quote = null;
+                    }
+                }
+                $atLineStart = false;
+                continue;
+            }
+
+            // DELIMITER is a client command: only at the start of a line,
+            // between statements.
+            if ($atLineStart && trim($buffer) === '' && preg_match('/\G[ \t]*DELIMITER[ \t]+(\S+)[ \t]*(?:\n|$)/i', $sql, $m, 0, $i) === 1) {
+                $delimiter = $m[1];
+                $delimLen = strlen($delimiter);
+                $i += strlen($m[0]) - 1;
+                $buffer = '';
+                $atLineStart = true;
+                continue;
+            }
+
+            // Line comments: "-- " (the dashes must be followed by whitespace
+            // or the end of the script) and "#".
+            if ($ch === '#' || ($ch === '-' && $next === '-' && ($i + 2 >= $len || ctype_space($sql[$i + 2])))) {
+                $lineEnd = strpos($sql, "\n", $i);
+                if ($lineEnd === false) {
+                    break;
+                }
+                $i = $lineEnd - 1; // the newline itself is handled below
+                continue;
+            }
+
+            if ($ch === '/' && $next === '*') {
+                $close = strpos($sql, '*/', $i + 2);
+                if ($close === false) {
+                    break;
+                }
+                if ($i + 2 < $len && $sql[$i + 2] === '!') {
+                    // Conditional comment: execute its body (version digits dropped).
+                    $start = $i + 3;
+                    while ($start < $close && ctype_digit($sql[$start])) {
+                        $start++;
+                    }
+                    $buffer .= ' ' . trim(substr($sql, $start, $close - $start)) . ' ';
+                } else {
+                    $buffer .= ' ';
+                }
+                $i = $close + 1;
+                $atLineStart = false;
+                continue;
+            }
+
+            if ($ch === "'" || $ch === '"' || $ch === '`') {
+                $quote = $ch;
+                $buffer .= $ch;
+                $atLineStart = false;
+                continue;
+            }
+
+            if (substr_compare($sql, $delimiter, $i, $delimLen) === 0) {
+                $statement = trim($buffer);
+                if ($statement !== '') {
+                    $statements[] = $statement;
+                }
+                $buffer = '';
+                $i += $delimLen - 1;
+                $atLineStart = false;
+                continue;
+            }
+
+            $buffer .= $ch;
+            if ($ch === "\n") {
+                $atLineStart = true;
+            } elseif ($ch !== ' ' && $ch !== "\t") {
+                $atLineStart = false;
+            }
+        }
+
+        $tail = trim($buffer);
+        if ($tail !== '') {
+            $statements[] = $tail;
+        }
+
+        return $statements;
     }
 
     /**
@@ -508,86 +680,23 @@ class Installer {
         // Get PDO connection
         $pdo = $this->getDatabaseConnection();
 
-        // Split SQL into statements
-        // Remove comments and handle MySQL conditional comments
-        $sql = preg_replace('/--.*$/m', '', $sql); // Remove single-line comments
-        $sql = preg_replace('/\/\*(?!\!).*?\*\//s', '', $sql); // Remove normal multi-line comments (not /*!... */)
-        // Unwrap MySQL conditional comments: /*!40101 SET ... */ becomes just: SET ...
-        $sql = preg_replace('/\/\*!\d+\s*(.*?)\s*\*\//s', '$1', $sql);
+        // Statements that only say "this is already there" are the one kind of
+        // failure an import may step over (a retried install). Anything else
+        // stops it: the old code swallowed up to ten failed statements and went
+        // on to report a successful installation.
+        // 1050 table exists, 1060 duplicate column, 1061 duplicate key name.
+        $ignorable = [1050, 1060, 1061];
 
-        // Split by semicolon, but handle DELIMITER statements
-        $statements = [];
-        $buffer = '';
-        $inDelimiter = false;
-
-        foreach (explode("\n", $sql) as $line) {
-            $trimmed = trim($line);
-
-            // Check for DELIMITER command
-            if (preg_match('/^DELIMITER\s+(.+)$/i', $trimmed, $matches)) {
-                $inDelimiter = true;
-                continue;
-            }
-
-            $buffer .= $line . "\n";
-
-            // Check if statement ends
-            if ($inDelimiter) {
-                // Looking for $$ delimiter
-                if (strpos($trimmed, '$$') !== false) {
-                    $statements[] = trim($buffer);
-                    $buffer = '';
-                    $inDelimiter = false;
-                }
-            } else {
-                // Standard semicolon delimiter
-                if (substr($trimmed, -1) === ';') {
-                    $statements[] = trim($buffer);
-                    $buffer = '';
-                }
-            }
-        }
-
-        // Add remaining buffer if any
-        if (!empty(trim($buffer))) {
-            $statements[] = trim($buffer);
-        }
-
-        // Execute each statement
-        $executedCount = 0;
-        $errors = [];
-
-        foreach ($statements as $statement) {
-            $statement = trim($statement);
-
-            // Skip empty statements
-            if (empty($statement)) {
-                continue;
-            }
-
-            // Skip DELIMITER statements
-            if (preg_match('/^DELIMITER/i', $statement)) {
-                continue;
-            }
-
+        foreach (self::splitSqlStatements($sql) as $statement) {
             try {
                 $pdo->exec($statement);
-                $executedCount++;
             } catch (PDOException $e) {
-                // Some statements might fail (like IF NOT EXISTS checks)
-                // Only collect real errors
-                if (strpos($e->getMessage(), 'already exists') === false) {
-                    $errors[] = "Statement error: " . $e->getMessage();
+                $code = isset($e->errorInfo[1]) ? (int) $e->errorInfo[1] : 0;
+                if (in_array($code, $ignorable, true)) {
+                    continue;
                 }
-            }
-        }
-
-        if (!empty($errors)) {
-            error_log("Schema import warnings: " . implode("\n", $errors));
-            // If too many errors, throw exception with first few errors for debugging
-            if (count($errors) > 10) {
-                $firstErrors = array_slice($errors, 0, 5);
-                throw new Exception(sprintf(__("Troppi errori durante l'import dello schema (%d errori). Primi errori:\n%s"), count($errors), implode("\n", $firstErrors)));
+                error_log('[Installer] Schema import failed: ' . $e->getMessage());
+                throw new Exception(sprintf(__("Errore durante l'import dello schema: %s"), $e->getMessage()), 0, $e);
             }
         }
 
@@ -621,10 +730,9 @@ class Installer {
         // Get PDO connection
         $pdo = $this->getDatabaseConnection();
 
-        // Split SQL into statements (simpler than schema - just INSERT statements)
-        $statements = array_filter(explode(";\n", $sql), function($stmt) {
-            return !empty(trim($stmt));
-        });
+        // Same splitter as the schema: a ";<newline>" inside a seeded text
+        // (an email template, a CMS page) is not the end of the statement.
+        $statements = self::splitSqlStatements($sql);
 
         $executedCount = 0;
         $errors = [];
@@ -968,10 +1076,6 @@ class Installer {
     public function createAdminUser($nome, $cognome, $email, $password) {
 
         $pdo = $this->getDatabaseConnection();
-
-        // Decode HTML entities that might have been added during sanitization
-        $nome = html_entity_decode($nome, ENT_QUOTES, 'UTF-8');
-        $cognome = html_entity_decode($cognome, ENT_QUOTES, 'UTF-8');
 
         // Generate unique codice_tessera
         $codiceTessera = 'ADMIN-' . date('Ymd') . '-' . str_pad((string)rand(1, 999), 3, '0', STR_PAD_LEFT);
@@ -2505,37 +2609,31 @@ HTACCESS;
             $scheme = 'https';
         }
 
+        // First well-formed candidate wins. A header that is not a bare
+        // host[:port] (whitespace, path, query, userinfo, quotes, ...) is
+        // skipped: it would end up as the base of every absolute link, and a
+        // value with whitespace makes the .env unreadable for phpdotenv.
+        // Forwarded headers are honoured without TRUSTED_PROXIES on purpose:
+        // none is configured during an install, and step 5 shows this value
+        // to the operator, who can correct it.
         $host = 'localhost';
-        if (!empty($_SERVER['HTTP_X_FORWARDED_HOST'])) {
-            $host = explode(',', (string)$_SERVER['HTTP_X_FORWARDED_HOST'])[0];
-        } elseif (!empty($_SERVER['HTTP_HOST'])) {
-            $host = (string)$_SERVER['HTTP_HOST'];
-        } elseif (!empty($_SERVER['SERVER_NAME'])) {
-            $host = (string)$_SERVER['SERVER_NAME'];
-        }
-
         $port = null;
-        $host = trim($host);
-        if (preg_match('/^\[(.+)\](?::(\d+))?$/', $host, $matches)) {
-            // Bracketed IPv6 literal, optionally with port
-            $host = '[' . $matches[1] . ']';
-            $port = isset($matches[2]) ? (int) $matches[2] : null;
-        } elseif (substr_count($host, ':') === 1) {
-            // hostname:port or IPv4:port
-            [$hostOnly, $portPart] = explode(':', $host, 2);
-            $host = $hostOnly;
-            $port = is_numeric($portPart) ? (int)$portPart : null;
-        } elseif (strpos($host, ':') !== false) {
-            // Unbracketed IPv6 literal (no explicit port)
-            $host = '[' . trim($host, '[]') . ']';
+        $candidates = [
+            explode(',', (string) ($_SERVER['HTTP_X_FORWARDED_HOST'] ?? ''))[0],
+            (string) ($_SERVER['HTTP_HOST'] ?? ''),
+            (string) ($_SERVER['SERVER_NAME'] ?? ''),
+        ];
+        foreach ($candidates as $candidate) {
+            $parsed = self::parseHostHeader($candidate);
+            if ($parsed !== null) {
+                [$host, $port] = $parsed;
+                break;
+            }
         }
 
         if ($port === null) {
-            if (!empty($_SERVER['HTTP_X_FORWARDED_PORT'])) {
-                $port = (int)$_SERVER['HTTP_X_FORWARDED_PORT'];
-            } elseif (isset($_SERVER['SERVER_PORT']) && is_numeric((string)$_SERVER['SERVER_PORT'])) {
-                $port = (int)$_SERVER['SERVER_PORT'];
-            }
+            $port = self::validPort($_SERVER['HTTP_X_FORWARDED_PORT'] ?? null)
+                ?? self::validPort($_SERVER['SERVER_PORT'] ?? null);
         }
 
         $base = $scheme . '://' . $host;
@@ -2545,6 +2643,60 @@ HTACCESS;
         }
 
         return rtrim($base, '/');
+    }
+
+    /**
+     * Split a Host-style header into [host, port|null]; null when it is not a
+     * bare hostname, IPv4 address or IPv6 literal with an optional port.
+     *
+     * @return array{0: string, 1: int|null}|null
+     */
+    private static function parseHostHeader(string $value): ?array
+    {
+        $value = trim($value);
+        if ($value === '') {
+            return null;
+        }
+
+        if ($value[0] === '[') {
+            // Bracketed IPv6 literal, optionally with a port.
+            if (preg_match('/^\[([0-9A-Fa-f:.]+)\](?::(\d{1,5}))?$/D', $value, $m) !== 1
+                || filter_var($m[1], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) === false
+            ) {
+                return null;
+            }
+            $hostPart = '[' . $m[1] . ']';
+            $portPart = $m[2] ?? '';
+        } elseif (substr_count($value, ':') > 1) {
+            // Unbracketed IPv6 literal: it cannot carry a port.
+            if (filter_var($value, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) === false) {
+                return null;
+            }
+            return ['[' . $value . ']', null];
+        } else {
+            if (preg_match('/^([A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?::(\d{1,5}))?$/D', $value, $m) !== 1) {
+                return null;
+            }
+            $hostPart = $m[1];
+            $portPart = $m[2] ?? '';
+        }
+
+        // An out-of-range port in the header is dropped, not the host with it.
+        return [$hostPart, $portPart === '' ? null : self::validPort($portPart)];
+    }
+
+    /** A TCP port given as digits only, 1-65535; null for anything else. */
+    private static function validPort(mixed $value): ?int
+    {
+        if (!is_string($value) && !is_int($value)) {
+            return null;
+        }
+        $value = (string) $value;
+        if ($value === '' || !ctype_digit($value) || strlen($value) > 5) {
+            return null;
+        }
+        $port = (int) $value;
+        return $port >= 1 && $port <= 65535 ? $port : null;
     }
 
     private function generateEncryptionKey(): string
@@ -3022,7 +3174,9 @@ HTACCESS;
             $defaultSettings = [
                 'enable_client' => '1',           // Enable Z39.50 client for scraping
                 'servers' => $defaultServers,     // Empty for IT, K10plus+SUDOC+DNB for EN
-                'server_enabled' => '1',          // Enable SRU server mode
+                // One switch, stored under its two historical keys in the
+                // formats the admin form writes (PluginController).
+                'server_enabled' => 'true',       // Enable SRU server mode
                 'enable_server' => '1',
                 'max_records' => '100',
                 'default_records' => '10',

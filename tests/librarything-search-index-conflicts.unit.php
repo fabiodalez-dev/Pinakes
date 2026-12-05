@@ -136,8 +136,15 @@ $result = $upsert->invoke($controller, $db, [
     'classificazione_dewey' => '',
 ], null, null);
 
-check(($result['id'] ?? null) === $targetId && ($result['action'] ?? null) === 'updated',
-    'upsert updates the explicit target book');
+// Contract since the flows review of 0.9.7 (D3-A6): an identifier says which
+// book a row is, the file's Book Id does not. This row carries the id of the
+// target book but the ISBN-13 of another one: it is that other book it
+// updates. Before, the Book Id won, and the import then set the other book's
+// ISBN-13 to NULL ("the file is authoritative") and rebuilt its search_index
+// without it — a LibraryThing Book Id that merely equalled a local id was
+// enough to strip an unrelated book of its ISBN.
+check(($result['id'] ?? null) === $conflictId && ($result['action'] ?? null) === 'updated',
+    'upsert updates the book that owns the ISBN13, not the one that shares the Book Id');
 
 $stmt = $db->prepare('SELECT isbn13, search_index FROM libri WHERE id = ?');
 $stmt->bind_param('i', $conflictId);
@@ -145,16 +152,43 @@ $stmt->execute();
 $conflict = $stmt->get_result()->fetch_assoc();
 $stmt->close();
 
-check(($conflict['isbn13'] ?? null) === null, 'conflicting book has ISBN13 cleared');
-check(!str_contains((string) ($conflict['search_index'] ?? ''), $isbn),
-    'conflicting book search_index is rebuilt without the cleared ISBN13');
+check(($conflict['isbn13'] ?? null) === $isbn, 'the owner of the ISBN13 keeps it');
+check(str_contains((string) ($conflict['search_index'] ?? ''), $isbn),
+    'its search_index still carries the ISBN13');
 
-$stmt = $db->prepare('SELECT isbn13 FROM libri WHERE id = ?');
+$stmt = $db->prepare('SELECT isbn13, titolo FROM libri WHERE id = ?');
 $stmt->bind_param('i', $targetId);
 $stmt->execute();
 $target = $stmt->get_result()->fetch_assoc();
 $stmt->close();
-check(($target['isbn13'] ?? null) === $isbn, 'target book receives the authoritative ISBN13');
+check(($target['isbn13'] ?? null) === null && ($target['titolo'] ?? '') === $targetTitle,
+    'the book that merely shares the Book Id is untouched');
+
+// A row whose identifiers belong to two different books is refused: nobody's
+// identifier is cleared to make room for it.
+$isbn10 = (string) random_int(1000000000, 9999999999);
+$stmt = $db->prepare('UPDATE libri SET isbn10 = ? WHERE id = ?');
+$stmt->bind_param('si', $isbn10, $targetId);
+$stmt->execute();
+$stmt->close();
+$refused = false;
+try {
+    $upsert->invoke($controller, $db, [
+        'id' => '', 'titolo' => $tag . '_mixed', 'isbn13' => $isbn, 'isbn10' => $isbn10, 'ean' => '',
+        'sottotitolo' => '', 'anno_pubblicazione' => '', 'lingua' => 'italiano', 'edizione' => '', 'numero_pagine' => '',
+        'descrizione' => '', 'descrizione_plain' => '', 'formato' => 'cartaceo', 'tipo_media' => 'libro', 'prezzo' => '',
+        'collana' => '', 'numero_serie' => '', 'traduttore' => '', 'parole_chiave' => '', 'classificazione_dewey' => '',
+    ], null, null);
+} catch (\RuntimeException $e) {
+    $refused = true;
+}
+check($refused, 'a row carrying the identifiers of two different books is refused');
+$stmt = $db->prepare('SELECT isbn10 FROM libri WHERE id = ?');
+$stmt->bind_param('i', $targetId);
+$stmt->execute();
+$target = $stmt->get_result()->fetch_assoc();
+$stmt->close();
+check(($target['isbn10'] ?? null) === $isbn10, 'and the other book keeps its ISBN10');
 
 ltSicCleanup($db, $tag);
 $db->close();

@@ -49,6 +49,12 @@ $check($book['isbn13'] === '9780140328721' && $book['isbn10'] === '0140328726' &
 $book = $map('0720642442524', ['isbn13' => '0720642442524', 'isbn10' => ['invalid'], 'ean' => '0720642442525']);
 $check(!isset($book['isbn13']) && !isset($book['isbn10']) && $book['ean'] === '0720642442524', 'malformed provider identifiers fall back to the valid lookup barcode');
 
+// validateIsbn() widens the gate only for a usable (enabled + https endpoint
+// + key) plugin; a bare instance must keep the core verdict.
+$check(!$plugin->validateIsbn(false, '720642442524'), 'an unconfigured plugin does not widen the ISBN gate');
+foreach (['enabled' => true, 'apiEndpoint' => 'https://example.test/api/{isbn}', 'apiKey' => 'test-key'] as $prop => $value) {
+    (new ReflectionProperty($plugin, $prop))->setValue($plugin, $value);
+}
 foreach (['720642442524', '0720642442524', '0777 7836 4627'] as $barcode) {
     $check($plugin->validateIsbn(false, $barcode), "$barcode is accepted for the API as a checksum-valid barcode");
 }

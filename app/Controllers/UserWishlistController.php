@@ -61,7 +61,12 @@ final class UserWishlistController
         ob_start();
         require __DIR__ . '/../Views/profile/wishlist.php';
         $content = ob_get_clean();
+        // The layout goes into the response body, not straight to the client:
+        // echoed, the page left before the global middlewares could put the
+        // Content-Security-Policy and the security headers on the response.
+        ob_start();
         require __DIR__ . '/../Views/frontend/layout.php';
+        $response->getBody()->write((string) ob_get_clean());
         return $response;
     }
     public function status(Request $request, Response $response, mysqli $db): Response

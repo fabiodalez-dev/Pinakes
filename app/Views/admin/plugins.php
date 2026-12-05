@@ -256,13 +256,17 @@ unset($workspaceHeader);
                                     $z39Settings = $pluginSettings[$plugin['id']] ?? [];
                                     $z39Servers = json_decode($z39Settings['servers'] ?? '[]', true) ?: [];
                                     $z39ServerCount = count($z39Servers);
+                                    // The state the /api/sru endpoint really applies: either
+                                    // historical key, '1' or 'true' (see endpoint.php).
+                                    $z39ServerOn = in_array($z39Settings['server_enabled'] ?? '', ['1', 'true'], true)
+                                        || in_array($z39Settings['enable_server'] ?? '', ['1', 'true'], true);
                                     ?>
                                     <button type="button"
                                         class="px-4 py-2 bg-gray-100 text-gray-900 border border-gray-300 rounded-lg hover:bg-gray-200 transition-all duration-200 text-sm font-medium"
                                         data-plugin-id="<?= (int)$plugin['id'] ?>"
                                         data-plugin-name="<?= HtmlHelper::e(__($plugin['display_name'])) ?>"
                                         data-settings-url="<?= htmlspecialchars(url('/admin/plugins/' . (int) $plugin['id'] . '/settings'), ENT_QUOTES, 'UTF-8') ?>"
-                                        data-enable-server="<?= ($z39Settings['server_enabled'] ?? 'false') === 'true' ? '1' : '0' ?>"
+                                        data-enable-server="<?= $z39ServerOn ? '1' : '0' ?>"
                                         data-enable-client="<?= ($z39Settings['enable_client'] ?? '0') === '1' ? '1' : '0' ?>"
                                         data-servers="<?= HtmlHelper::e($z39Settings['servers'] ?? '[]') ?>"
                                         data-pk-action="plugins-open-z39">
@@ -1276,11 +1280,12 @@ unset($workspaceHeader);
                 body: formData
             });
 
-            if (!response.ok) {
+            // A refused save answers 500 with the reason in `message`: show it
+            // rather than a bare "HTTP 500".
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok && !result.message) {
                 throw new Error(`HTTP ${response.status}`);
             }
-
-            const result = await response.json();
 
             if (result.success) {
                 await Swal.fire({
@@ -1678,11 +1683,12 @@ unset($workspaceHeader);
                 body: formData
             });
 
-            if (!response.ok) {
+            // A refused save answers 500 with the reason in `message`: let the
+            // else branch below show it instead of the generic catch text.
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok && !data.message) {
                 throw new Error(`HTTP ${response.status}`);
             }
-
-            const data = await response.json();
 
             if (data.success) {
                 await Swal.fire({

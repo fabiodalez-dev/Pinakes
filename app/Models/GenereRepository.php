@@ -540,6 +540,17 @@ class GenereRepository
                 throw new \RuntimeException('Errore nell\'aggiornamento del sottogenere dei libri');
             }
 
+            // Merging a sub-genre into its own parent leaves the books that
+            // had (genre = target, sub-genre = source) with both columns equal:
+            // a genre is not its own sub-genre, so the sub-genre is cleared.
+            // All rows, archived ones included, like the two updates above.
+            // CI-SOFT-DELETE-EXEMPT: same reason as the re-points above.
+            $stmt = $this->db->prepare("UPDATE libri SET sottogenere_id = NULL WHERE genere_id = ? AND sottogenere_id = ?");
+            $stmt->bind_param('ii', $targetId, $targetId);
+            if (!$stmt->execute()) {
+                throw new \RuntimeException('Errore nella pulizia del sottogenere dei libri');
+            }
+
             // Preserve physical shelf placement: posizioni.genere_id is ON DELETE
             // CASCADE and libri.posizione_id is ON DELETE SET NULL, so deleting the
             // source genre would drop its posizioni and strip the shelf from every

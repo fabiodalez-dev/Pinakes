@@ -231,7 +231,9 @@ class EventsController
         }
 
         if (!empty($errors)) {
-            $_SESSION['error_message'] = implode('<br>', $errors);
+            // Plain text: the view escapes what it is given, so a <br> between
+            // two errors was shown as the literal tag.
+            $_SESSION['error_message'] = implode(' · ', $errors);
             return $response->withHeader('Location', url('/admin/cms/events/create'))->withStatus(302);
         }
 
@@ -417,7 +419,9 @@ class EventsController
             if ($updateImage && $featuredImagePath !== null) {
                 $this->deleteUploadedImageFile($featuredImagePath);
             }
-            $_SESSION['error_message'] = implode('<br>', $errors);
+            // Plain text: the view escapes what it is given, so a <br> between
+            // two errors was shown as the literal tag.
+            $_SESSION['error_message'] = implode(' · ', $errors);
             return $response->withHeader('Location', url('/admin/cms/events/edit/' . $id))->withStatus(302);
         }
 

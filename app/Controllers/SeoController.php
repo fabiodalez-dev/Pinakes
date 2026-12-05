@@ -129,7 +129,10 @@ class SeoController
         $lines[] = '- [' . __('Catalogo') . '](' . $baseUrl . RouteTranslator::route('catalog') . '): ' . __('Sfoglia e cerca la collezione completa');
         $lines[] = '- [' . __('Chi Siamo') . '](' . $baseUrl . RouteTranslator::route('about') . '): ' . __('Informazioni sulla biblioteca');
         $lines[] = '- [' . __('Contatti') . '](' . $baseUrl . RouteTranslator::route('contact') . '): ' . __('Informazioni di contatto');
-        if ($eventCount > 0) {
+        // With the events page switched off its URL answers 404 (as the
+        // sitemap already knows): do not point a reader at it.
+        $eventsPageEnabled = (new \App\Models\SettingsRepository($db))->get('cms', 'events_page_enabled', '1') === '1';
+        if ($eventCount > 0 && $eventsPageEnabled) {
             $lines[] = '- [' . __('Eventi') . '](' . $baseUrl . RouteTranslator::route('events') . '): ' . __('Calendario eventi culturali');
         }
         $lines[] = '- [' . __('Privacy') . '](' . $baseUrl . RouteTranslator::route('privacy') . '): ' . __('Informativa sulla privacy');

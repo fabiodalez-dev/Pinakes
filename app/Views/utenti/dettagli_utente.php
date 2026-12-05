@@ -185,10 +185,13 @@ ob_start();
             <i class="fas fa-handshake mr-2"></i>
             <?= __("Nuovo Prestito") ?>
         </a>
+        <?php // Offered only where the edit form will open (staff: their own account). ?>
+        <?php if (\App\Support\UserRoleAssignment::canEdit($utente ?? [])): ?>
         <a href="<?= htmlspecialchars(url('/admin/users/edit/' . $id), ENT_QUOTES, 'UTF-8') ?>" class="px-4 py-2 bg-gray-800 text-white hover:bg-gray-700 rounded-lg transition-colors duration-200 inline-flex items-center">
             <i class="fas fa-pencil-alt mr-2"></i>
             <?= __("Modifica Utente") ?>
         </a>
+        <?php endif; ?>
     </div>
   <?php
 $workspaceHeader['context'] = (string) ob_get_clean();
@@ -234,9 +237,11 @@ unset($workspaceHeader);
             <i class="fas fa-th mr-2"></i><?= __("Foglio A4") ?>
           </a>
           <?php endif; ?>
+          <?php if (\App\Support\UserRoleAssignment::canEdit($utente ?? [])): ?>
           <a href="<?= htmlspecialchars(url('/admin/users/edit/' . $id) . '#patron-photo-widget', ENT_QUOTES, 'UTF-8') ?>" class="btn-secondary">
             <i class="fas fa-camera mr-2"></i><?= $photoUrl !== null ? __("Cambia foto") : __("Aggiungi foto") ?>
           </a>
+          <?php endif; ?>
           <?php if ($photoUrl !== null): ?>
           <form method="POST" action="<?= htmlspecialchars(url('/admin/users/' . $id . '/photo/delete'), ENT_QUOTES, 'UTF-8') ?>" id="delete-photo-form"
                 data-swal-confirm="<?= htmlspecialchars(__('La foto verrà eliminata definitivamente. Continuare?'), ENT_QUOTES, 'UTF-8') ?>"

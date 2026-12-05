@@ -22,6 +22,16 @@ class RecensioniRepository
     public function canUserReview(int $userId, int $libroId): bool
     {
         try {
+            // A book taken out of the catalogue has no page left to review on.
+            $stmt = $this->db->prepare('SELECT 1 FROM libri WHERE id = ? AND deleted_at IS NULL');
+            $stmt->bind_param('i', $libroId);
+            $stmt->execute();
+            $bookIsLive = $stmt->get_result()->fetch_row() !== null;
+            $stmt->close();
+            if (!$bookIsLive) {
+                return false;
+            }
+
             // Verifica se l'utente ha già recensito questo libro
             $stmt = $this->db->prepare("
                 SELECT COUNT(*) as count
@@ -282,6 +292,9 @@ class RecensioniRepository
     public function approveReview(int $reviewId, int $adminId): bool
     {
         try {
+            if (!$this->reviewExists($reviewId)) {
+                return false;
+            }
             $stmt = $this->db->prepare("
                 UPDATE recensioni
                 SET stato = 'approvata',
@@ -309,11 +322,31 @@ class RecensioniRepository
     }
 
     /**
+     * An UPDATE or DELETE that matches no row still "succeeds": without this
+     * check the admin was told a review that does not exist had been approved.
+     * Asked up front rather than read from affected_rows, which is also 0 for
+     * a real review approved twice within the same second.
+     */
+    private function reviewExists(int $reviewId): bool
+    {
+        $stmt = $this->db->prepare('SELECT 1 FROM recensioni WHERE id = ?');
+        $stmt->bind_param('i', $reviewId);
+        $stmt->execute();
+        $exists = $stmt->get_result()->fetch_row() !== null;
+        $stmt->close();
+
+        return $exists;
+    }
+
+    /**
      * Rifiuta una recensione
      */
     public function rejectReview(int $reviewId, int $adminId): bool
     {
         try {
+            if (!$this->reviewExists($reviewId)) {
+                return false;
+            }
             $stmt = $this->db->prepare("
                 UPDATE recensioni
                 SET stato = 'rifiutata',
@@ -346,6 +379,9 @@ class RecensioniRepository
     public function deleteReview(int $reviewId): bool
     {
         try {
+            if (!$this->reviewExists($reviewId)) {
+                return false;
+            }
             $stmt = $this->db->prepare("DELETE FROM recensioni WHERE id = ?");
             $stmt->bind_param('i', $reviewId);
             $result = $stmt->execute();
@@ -401,7 +437,9 @@ class RecensioniRepository
     public function countPendingReviews(): int
     {
         try {
-            $stmt = $this->db->prepare("SELECT COUNT(*) as count FROM recensioni WHERE stato = 'pendente'");
+            // Same population as the admin list (getAllReviews): reviews of
+            // live books only, or the counter promises rows the list never shows.
+            $stmt = $this->db->prepare("SELECT COUNT(*) as count FROM recensioni r JOIN libri l ON r.libro_id = l.id AND l.deleted_at IS NULL WHERE r.stato = 'pendente'");
             $stmt->execute();
             $result = $stmt->get_result();
             $row = $result->fetch_assoc();

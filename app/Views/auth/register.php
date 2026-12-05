@@ -70,10 +70,14 @@ $registerRoute = route_path('register');
                   <?= __('Devi accettare la Privacy Policy per procedere') ?>
                 <?php elseif ($_GET['error'] === 'name_too_long'): ?>
                   <?= __('Nome o cognome troppo lungo (massimo 100 caratteri)') ?>
+                <?php elseif ($_GET['error'] === 'invalid_field'): ?>
+                  <?= __('Controlla i dati inseriti: un valore non è valido o è troppo lungo.') ?>
                 <?php elseif ($_GET['error'] === 'email_too_long'): ?>
                   <?= __('Email troppo lunga (massimo 255 caratteri)') ?>
+                <?php elseif ($_GET['error'] === 'rate_limit'): ?>
+                  <?= __('Troppi tentativi. Attendi qualche minuto prima di riprovare') ?>
                 <?php elseif ($_GET['error'] === 'password_too_long'): ?>
-                  <?= __('Password troppo lunga (massimo 128 caratteri)') ?>
+                  <?= __('La password non può superare i 72 byte: le lettere accentate e alcuni simboli ne occupano più di uno.') ?>
                 <?php elseif ($_GET['error'] === 'password_too_short'): ?>
                   <?= __('La password deve essere lunga almeno 8 caratteri') ?>
                 <?php elseif ($_GET['error'] === 'password_needs_upper_lower_number'): ?>

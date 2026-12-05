@@ -53,14 +53,12 @@ class AuthMiddleware implements MiddlewareInterface
 
         // Utente non autenticato
         if (!$user) {
-            $res = new SlimResponse(302);
-            $loginUrl = RouteTranslator::route('login') . '?error=auth_required';
-            return $res->withHeader('Location', $loginUrl);
+            return $this->requireLogin($request);
         }
 
         // FIX: Array vuoto = nessun ruolo permesso = DENY
         if ($this->roles === []) {
-            return $this->denyAccess($request, $user);
+            return $this->denyAccess($request, false);
         }
 
         $verdict = \App\Support\SessionRoleRevalidator::resolve($this->db);
@@ -70,7 +68,7 @@ class AuthMiddleware implements MiddlewareInterface
         // exactly the stale-role trust this check exists to remove.
         if ($verdict['status'] === \App\Support\SessionRoleRevalidator::ERROR
             || $verdict['status'] === \App\Support\SessionRoleRevalidator::NO_SESSION) {
-            return $this->denyAccess($request, $user);
+            return $this->denyAccess($request, false);
         }
 
         // The account is gone or no longer active. The session is no longer
@@ -79,30 +77,80 @@ class AuthMiddleware implements MiddlewareInterface
         if ($verdict['status'] === \App\Support\SessionRoleRevalidator::ABSENT
             || $verdict['stato'] !== 'attivo') {
             unset($_SESSION['user']);
-            $loginUrl = RouteTranslator::route('login') . '?error=auth_required';
-            return (new SlimResponse(302))->withHeader('Location', $loginUrl);
+            return $this->requireLogin($request);
         }
 
         if (!in_array($verdict['role'], $this->roles, true)
             && !($this->roles !== ['admin'] && \App\Support\Permissions::allowsPath($request->getUri()->getPath(), null, $request->getMethod()))) {
-            return $this->denyAccess($request, $_SESSION['user'] ?? $user);
+            return $this->denyAccess($request);
         }
 
         return $handler->handle($request);
     }
 
-    private function denyAccess(Request $request, array $user): Response
+    /**
+     * Whether the caller reads the answer with code rather than with a browser
+     * window: an /api/ route, an XHR call, or a fetch() asking for JSON. Same
+     * rule as AdminAuthMiddleware, so a refusal reaches JavaScript as JSON it
+     * can report instead of a redirect to an HTML page it cannot.
+     *
+     * The path is compared without the install's base path: on a subfolder
+     * install the request path is /pinakes/api/…, which never starts with /api/.
+     */
+    private function wantsJson(Request $request): bool
     {
-        $res = new SlimResponse(403);
+        $path = $request->getUri()->getPath();
+        $base = rtrim(\App\Support\HtmlHelper::getBasePath(), '/');
+        if ($base !== '' && str_starts_with($path, $base . '/')) {
+            $path = substr($path, strlen($base));
+        }
 
-        if (str_starts_with($request->getUri()->getPath(), '/api/')) {
-            $res->getBody()->write(json_encode([
+        return str_starts_with($path, '/api/')
+            || strtolower($request->getHeaderLine('X-Requested-With')) === 'xmlhttprequest'
+            || str_contains($request->getHeaderLine('Accept'), 'application/json');
+    }
+
+    /** Nobody is signed in (any more): JSON 401 for code, the login page for a browser. */
+    private function requireLogin(Request $request): Response
+    {
+        if ($this->wantsJson($request)) {
+            $res = new SlimResponse(401);
+            $res->getBody()->write((string) json_encode([
+                'error' => true,
+                'message' => __('Autenticazione richiesta.'),
+                'code' => 'UNAUTHENTICATED',
+            ], JSON_UNESCAPED_UNICODE));
+            return $res->withHeader('Content-Type', 'application/json');
+        }
+
+        $loginUrl = RouteTranslator::route('login') . '?error=auth_required';
+        return (new SlimResponse(302))->withHeader('Location', $loginUrl);
+    }
+
+    /**
+     * Signed in, but not allowed here. A browser is sent to its own profile
+     * page (as AdminAuthMiddleware does), never to a page that does not exist.
+     * $accountKnown is false when the database could not say who this is: the
+     * profile page would refuse the same way and redirect back to itself, so
+     * that case gets a plain 403 instead.
+     */
+    private function denyAccess(Request $request, bool $accountKnown = true): Response
+    {
+        if ($this->wantsJson($request)) {
+            $res = new SlimResponse(403);
+            $res->getBody()->write((string) json_encode([
                 'error' => __('Insufficient privileges'),
                 'code' => 'FORBIDDEN'
             ], JSON_UNESCAPED_UNICODE));
             return $res->withHeader('Content-Type', 'application/json');
         }
 
-        return (new SlimResponse(302))->withHeader('Location', '/403?reason=insufficient_privileges');
+        if (!$accountKnown) {
+            $res = new SlimResponse(403);
+            $res->getBody()->write(__('Accesso negato. Permessi insufficienti.'));
+            return $res->withHeader('Cache-Control', 'no-store');
+        }
+
+        return (new SlimResponse(302))->withHeader('Location', RouteTranslator::route('profile'));
     }
 }

@@ -626,6 +626,27 @@ final class ConfigStore
             if (!empty($raw['contacts'])) {
                 self::$dbSettingsCache['contacts'] = [];
                 foreach ($raw['contacts'] as $key => $value) {
+                    if ($key === 'recaptcha_secret_key') {
+                        // Stored encrypted (ENC:v2:) since 0.9.7 and decrypted
+                        // HERE, per request, like the SMTP password above —
+                        // so every form that verifies reCAPTCHA through
+                        // ConfigStore gets the usable secret without having
+                        // to know how it is stored. A reader left to decrypt
+                        // on its own is a form that refuses every visitor.
+                        // Clear text saved by an earlier release passes
+                        // through decrypt() unchanged.
+                        $decrypted = SettingsEncryption::decrypt((string) $value, 'contacts', 'recaptcha_secret_key');
+                        if ($decrypted === null) {
+                            // Fail closed: the ciphertext is kept as the
+                            // "secret", Google refuses it and the forms
+                            // refuse the submission. An empty value here
+                            // would switch the verification off instead.
+                            SecureLogger::error('ConfigStore: recaptcha_secret_key decryption failed');
+                            $decrypted = (string) $value;
+                        }
+                        self::$dbSettingsCache['contacts'][$key] = $decrypted;
+                        continue;
+                    }
                     self::$dbSettingsCache['contacts'][$key] = (string) $value;
                 }
             }

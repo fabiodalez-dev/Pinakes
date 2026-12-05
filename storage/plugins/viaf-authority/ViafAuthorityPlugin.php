@@ -41,6 +41,9 @@ class ViafAuthorityPlugin
     /** VIAF AutoSuggest base URL */
     private const VIAF_SUGGEST_URL = 'https://viaf.org/viaf/AutoSuggest?query=';
 
+    /** Candidate rows scored per reconciliation query (independent of its limit). */
+    private const RECONCILE_POOL = 50;
+
     /** HTTP timeout for external API requests (seconds) */
     private const API_TIMEOUT = 5;
 
@@ -478,7 +481,7 @@ class ViafAuthorityPlugin
             if ($viafId === '' || $term === '') { continue; }
 
             // VIAF AutoSuggest returns raw 16-digit ISNI without spaces
-            $rawIsni = preg_replace('/\s+/', '', (string) ($item['isni'] ?? ''));
+            $rawIsni = self::canonicalIsni((string) ($item['isni'] ?? ''));
             $isniId  = ($rawIsni !== '' && self::isValidIsni($rawIsni)) ? $rawIsni : null;
             $isniUri = $isniId !== null ? 'https://isni.org/isni/' . $isniId : null;
 
@@ -554,7 +557,7 @@ class ViafAuthorityPlugin
         $body   = (array) ($request->getParsedBody() ?? []);
         $id     = (int) ($args['id'] ?? 0);
         $viafId = trim((string) ($body['viaf_id'] ?? ''));
-        $isniRaw = (string) preg_replace('/\s+/', '', trim((string) ($body['isni_id'] ?? '')));
+        $isniRaw = self::canonicalIsni((string) ($body['isni_id'] ?? ''));
 
         $invalid = self::authorityInputError($viafId, $isniRaw);
         if ($invalid !== null) {
@@ -627,7 +630,7 @@ class ViafAuthorityPlugin
 
         $body    = (array) ($request->getParsedBody() ?? []);
         $id      = (int) ($args['id'] ?? 0);
-        $isniRaw = preg_replace('/\s+/', '', trim((string) ($body['isni_id'] ?? '')));
+        $isniRaw = self::canonicalIsni((string) ($body['isni_id'] ?? ''));
 
         if ($isniRaw !== '' && !self::isValidIsni($isniRaw)) {
             return $this->json($response, ['error' => true, 'message' => __('ISNI non valido (check digit errato o formato errato).')], 400);
@@ -740,7 +743,7 @@ class ViafAuthorityPlugin
     public function storeAuthorityOnCreate(int $authorId, array $data = []): void
     {
         $viafId  = trim((string) ($data['viaf_id'] ?? ''));
-        $isniRaw = (string) preg_replace('/\s+/', '', trim((string) ($data['isni_id'] ?? '')));
+        $isniRaw = self::canonicalIsni((string) ($data['isni_id'] ?? ''));
         if ($authorId <= 0 || ($viafId === '' && $isniRaw === '')) {
             return;
         }
@@ -798,6 +801,19 @@ class ViafAuthorityPlugin
         $checkDigit = (12 - $remainder) % 11;
         $expected   = $checkDigit === 10 ? 'X' : (string) $checkDigit;
         return strtoupper($digits[15]) === $expected;
+    }
+
+    /**
+     * The stored form of an ISNI: the 16-character string, upper-case check
+     * character, without the spaces or hyphens people type it with. This is
+     * the same normalisation isValidIsni() applies before its check, so a
+     * value the validator accepts always fits autori.isni_id VARCHAR(16) and
+     * every spelling of one ISNI lands on the same UNIQUE slot and URI.
+     * Returns '' for empty input.
+     */
+    private static function canonicalIsni(string $raw): string
+    {
+        return strtoupper((string) preg_replace('/[\s-]+/', '', trim($raw)));
     }
 
     /**
@@ -944,9 +960,22 @@ class ViafAuthorityPlugin
         foreach ($queries as $qid => $qdata) {
             if (!is_array($qdata)) { $results[(string) $qid] = ['result' => []]; continue; }
             $queryStr = trim((string) ($qdata['query'] ?? ''));
-            $limit    = min((int) ($qdata['limit'] ?? 3), 10);
+            // A missing, zero, negative or non-numeric limit means the client
+            // gave no usable limit: fall back to the advertised default.
+            $limit = (int) ($qdata['limit'] ?? 3);
+            if ($limit < 1) {
+                $limit = 3;
+            }
+            $limit = min($limit, 10);
             if ($queryStr === '') { $results[(string) $qid] = ['result' => []]; continue; }
-            $results[(string) $qid] = ['result' => $this->reconcileSearch($queryStr, $limit)];
+            // One failing query must not take the whole batch down; the log
+            // line keeps a failure distinguishable from "no match".
+            try {
+                $results[(string) $qid] = ['result' => $this->reconcileSearch($queryStr, $limit)];
+            } catch (\Throwable $e) {
+                SecureLogger::error('[ViafAuthority] reconcile query failed: ' . $e->getMessage());
+                $results[(string) $qid] = ['result' => []];
+            }
         }
 
         return $this->reconcileJson($response, $results);
@@ -965,20 +994,26 @@ class ViafAuthorityPlugin
      */
     private function reconcileSearch(string $query, int $limit): array
     {
+        $limit = max(1, min($limit, 10));
         // F080: use a non-backslash ESCAPE char ('!') to avoid ambiguity around
         // MySQL string-literal backslash processing and NO_BACKSLASH_ESCAPES sql_mode.
         // ESCAPE expects a single character — passing '!' is unambiguous in every mode.
         $escaped = strtr($query, ['!' => '!!', '%' => '!%', '_' => '!_']);
         $like    = '%' . $escaped . '%';
+        // Score a fixed pool of the most promising rows, independent of the
+        // caller's limit: the exact (or case/accent-insensitive) match first,
+        // then the tightest substring matches. Truncating alphabetically before
+        // scoring could drop the exact author from the candidates.
+        $pool  = self::RECONCILE_POOL;
         $stmt  = $this->db->prepare(
             "SELECT id, nome, viaf_id, viaf_uri, isni_id
                FROM autori
               WHERE nome LIKE ? ESCAPE '!'
-           ORDER BY nome
+           ORDER BY (nome = ?) DESC, CHAR_LENGTH(nome) ASC, nome ASC
               LIMIT ?"
         );
         if ($stmt === false) { return []; }
-        $stmt->bind_param('si', $like, $limit);
+        $stmt->bind_param('ssi', $like, $query, $pool);
         $stmt->execute();
         $res = $stmt->get_result();
         $rows = [];
@@ -1026,7 +1061,9 @@ class ViafAuthorityPlugin
             $out[] = $entry;
         }
 
-        usort($out, static fn ($a, $b) => $b['score'] <=> $a['score']);
+        usort($out, static function (array $a, array $b): int {
+            return ($b['score'] <=> $a['score']) ?: strcasecmp((string) $a['name'], (string) $b['name']);
+        });
         return array_slice($out, 0, $limit);
     }
 

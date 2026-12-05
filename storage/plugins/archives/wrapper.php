@@ -39,6 +39,18 @@ if (!class_exists('ArchivesPlugin', false)) {
             return $this->instance->expectedTables();
         }
 
+        /**
+         * Must be a real method, not left to __call: PluginManager probes the
+         * self-heal surface with method_exists(), which does not see __call.
+         * Without it the archival_units.published declaration is never read.
+         *
+         * @return list<array{table: string, column: string}>
+         */
+        public function expectedColumns(): array
+        {
+            return $this->instance->expectedColumns();
+        }
+
         public function onDeactivate(): void
         {
             $this->instance->onDeactivate();
@@ -47,6 +59,9 @@ if (!class_exists('ArchivesPlugin', false)) {
 
         public function onInstall(): void
         {
+            // Runs ensureSchema() and throws on failure: let it propagate so
+            // PluginManager reports a failed install instead of a silent one.
+            $this->instance->onInstall();
             \App\Support\SecureLogger::debug('[Archives] Plugin installed');
         }
 

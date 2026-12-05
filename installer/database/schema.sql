@@ -117,6 +117,7 @@ CREATE TABLE `calendario_chiusure` (
   `data_fine` date NOT NULL,
   `descrizione` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
   `ricorrente_annuale` tinyint(1) NOT NULL DEFAULT '0',
+  `eccezioni_annuali` text COLLATE utf8mb4_unicode_ci,
   `sede_id` int DEFAULT NULL,
   `regola_festivita` varchar(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `attiva` tinyint(1) NOT NULL DEFAULT '1',

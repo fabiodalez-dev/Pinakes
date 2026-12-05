@@ -151,8 +151,10 @@ unset($workspaceHeader);
             <div class="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4">
                 <?php foreach ($pickupLoans as $loan): ?>
                     <?php
-                    $isExpired = !empty($loan['pickup_deadline']) && $loan['pickup_deadline'] < $today;
-                    $isExpiringSoon = !empty($loan['pickup_deadline']) && $loan['pickup_deadline'] === $today;
+                    // The deadline confirmPickup() applies (closed days run to the reopening).
+                    $pickupDeadline = $loan['effective_pickup_deadline'] ?? $loan['pickup_deadline'] ?? null;
+                    $isExpired = !empty($pickupDeadline) && $pickupDeadline < $today;
+                    $isExpiringSoon = !empty($pickupDeadline) && $pickupDeadline === $today;
                     ?>
                     <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border <?= $isExpired ? 'border-red-300 dark:border-red-700' : ($isExpiringSoon ? 'border-amber-300 dark:border-amber-700' : 'border-gray-200 dark:border-gray-700') ?> overflow-hidden hover:shadow-md transition-shadow" data-pickup-card>
                         <div class="p-4">
@@ -173,10 +175,10 @@ unset($workspaceHeader);
                                             <i class="fas fa-user w-4 text-center mr-1 text-blue-500"></i>
                                             <?= htmlspecialchars($loan['utente_nome']) ?>
                                         </p>
-                                        <?php if (!empty($loan['pickup_deadline'])): ?>
+                                        <?php if (!empty($pickupDeadline)): ?>
                                         <p class="<?= $isExpired ? 'text-red-600 dark:text-red-400' : ($isExpiringSoon ? 'text-amber-600 dark:text-amber-400' : 'text-gray-600 dark:text-gray-400') ?> flex items-center">
                                             <i class="fas fa-hourglass-half w-4 text-center mr-1"></i>
-                                            <?= __("Scadenza:") ?> <?= format_date($loan['pickup_deadline'], false, '/') ?>
+                                            <?= __("Scadenza:") ?> <?= format_date($pickupDeadline, false, '/') ?>
                                             <?php if ($isExpired): ?>
                                                 <span class="ml-1 text-[10px] bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300 px-1.5 py-0.5 rounded"><?= __("Scaduto") ?></span>
                                             <?php elseif ($isExpiringSoon): ?>

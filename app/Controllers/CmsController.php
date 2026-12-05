@@ -68,9 +68,36 @@ class CmsController
             }
         }
 
+        // The page is written once, in the library's own language. A visitor
+        // who switched to a language it was never translated into gets that
+        // text rather than a 404 for a page that exists.
+        $installationLocale = \App\Support\I18n::getInstallationLocale();
+        if (!$page && $installationLocale !== $currentLocale) {
+            $pageId = CmsHelper::getPageIdFromSlug($slug);
+            $variants = $pageId !== null ? CmsHelper::getSlugsForPage($pageId) : [$slug];
+            $placeholders = implode(',', array_fill(0, count($variants), '?'));
+            $types = str_repeat('s', count($variants) + 1);
+            $params = $variants;
+            $params[] = $installationLocale;
+            $stmt = $db->prepare(
+                "SELECT id, slug, title, content, image, meta_description, locale
+                 FROM cms_pages
+                 WHERE slug IN ($placeholders) AND locale = ? AND is_active = 1
+                 LIMIT 1"
+            );
+            $stmt->bind_param($types, ...$params);
+            $stmt->execute();
+            $page = $stmt->get_result()->fetch_assoc();
+            $stmt->close();
+        }
+
         if (!$page) {
-            $response->getBody()->write('Pagina non trovata');
-            return $response->withStatus(404);
+            // The site's own 404 page, in the visitor's language.
+            ob_start();
+            $requestedPath = $request->getUri()->getPath();
+            include __DIR__ . '/../Views/errors/404.php';
+            $response->getBody()->write((string) ob_get_clean());
+            return $response->withHeader('Content-Type', 'text/html; charset=UTF-8')->withStatus(404);
         }
 
         // Passa i dati alla view
@@ -238,12 +265,31 @@ class CmsController
             if (empty($url)) {
                 return true; // Empty URLs are allowed
             }
+            // No control characters: browsers drop tabs and newlines inside a
+            // scheme, so `java\tscript:` would still run.
+            if (preg_match('/[\x00-\x1F\x7F]/', $url)) {
+                return false;
+            }
             // Allow only relative URLs starting with / or valid full URLs
             if (preg_match('/^\/[^\/]/', $url)) {
                 return true; // Relative URL
             }
+            // A button that writes to or calls the library. Allow-listed by
+            // shape (an address, a phone number), so no other scheme and no
+            // entity-encoded `javascript&#58;` can pass as one; the views
+            // print these as they are instead of through url().
+            if (preg_match('/^mailto:[^\s@<>"\'&]+@[^\s@<>"\'&?]+(\?[^\s<>"\']*)?$/i', $url)) {
+                return true;
+            }
+            if (preg_match('/^tel:\+?[0-9][0-9 .\-()\/]{2,30}$/i', $url)) {
+                return true;
+            }
+            // filter_var() alone calls `javascript://x/%0aalert(1)` a valid URL:
+            // it has a scheme, a host and a path. The link is printed on the
+            // public home page, so only the web schemes are accepted.
             if (filter_var($url, FILTER_VALIDATE_URL)) {
-                return true; // Valid full URL
+                $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
+                return $scheme === 'http' || $scheme === 'https';
             }
             return false;
         };

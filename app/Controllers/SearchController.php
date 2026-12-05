@@ -100,7 +100,12 @@ class SearchController
             $conditions = [$cond['sql']];
             $params = $cond['params'];
             $types = $cond['types'];
-            $sql = "SELECT id, nome AS label FROM editori WHERE " . implode(' AND ', $conditions) . " ORDER BY nome";
+            // The route is public. An operator session keeps the whole match
+            // list — the staff book form resolves a scraped publisher by name
+            // through here, and a cut list would make it create a duplicate —
+            // while anyone else gets a capped one, as on /api/search/autori.
+            $limitSql = $this->isCatalogueSession($request) ? '' : ' LIMIT ' . self::AJAX_BOOK_RESULT_LIMIT;
+            $sql = "SELECT id, nome AS label FROM editori WHERE " . implode(' AND ', $conditions) . " ORDER BY nome" . $limitSql;
             $stmt = $db->prepare($sql);
             $stmt->bind_param($types, ...$params);
             $stmt->execute();

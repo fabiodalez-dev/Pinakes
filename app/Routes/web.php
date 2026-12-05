@@ -73,6 +73,44 @@ return function (App $app): void {
     };
 
 
+    // Catalogue-only mode has no circulation: a route that creates or changes
+    // a loan request or a reservation refuses, or it would write a row that
+    // staff, whose loan screens are closed in that mode, can never process.
+    // Added FIRST on a route, so it runs after authentication and CSRF: a
+    // visitor who is not signed in goes to the login, not to this refusal.
+    // Cancelling, returning and renewing are not gated here: what already
+    // exists must still be closable.
+    $noCirculationInCatalogueMode = static function (bool $adminRoute): \Closure {
+        // Not static: Slim binds a closure middleware to the container.
+        return function (
+            \Psr\Http\Message\ServerRequestInterface $request,
+            \Psr\Http\Server\RequestHandlerInterface $handler
+        ) use ($adminRoute): \Psr\Http\Message\ResponseInterface {
+            if (!\App\Support\ConfigStore::isCatalogueMode()) {
+                return $handler->handle($request);
+            }
+            $message = __('Funzione non disponibile in modalità catalogo.');
+            $path = $request->getUri()->getPath();
+            $wantsJson = str_contains($path, '/api/')
+                || strtolower($request->getHeaderLine('X-Requested-With')) === 'xmlhttprequest'
+                || str_contains($request->getHeaderLine('Accept'), 'application/json');
+            if ($wantsJson) {
+                // Same status and code as the Mobile API and the module gate.
+                $refusal = new Response(404);
+                $refusal->getBody()->write((string) json_encode([
+                    'success' => false,
+                    'error' => 'feature_disabled',
+                    'code' => 'feature_disabled',
+                    'message' => $message,
+                ], JSON_UNESCAPED_UNICODE));
+                return $refusal->withHeader('Content-Type', 'application/json');
+            }
+            $_SESSION['error_message'] = $message;
+            return (new Response(302))->withHeader('Location', $adminRoute ? url('/admin/dashboard') : RouteTranslator::route('user_dashboard'));
+        };
+    };
+
+
     // ==========================================
     // Plugin Routes Hook (register early)
     // ==========================================
@@ -352,6 +390,19 @@ return function (App $app): void {
     foreach ($supportedLocales as $locale) {
         $registerRouteIfUnique('POST', RouteTranslator::getRouteForLocale('logout', $locale), $logoutHandler, [new CsrfMiddleware()]);
     }
+    // The same paths followed by GET (a bookmark, a link in an old mail, the
+    // legacy /logout or /esci redirect further down, which lands here) sign
+    // nobody out, for the reason above, but must not end on an error page: the
+    // visitor goes to their account page, where the sign-out button is (or to
+    // the login page, if nobody is signed in). Registered before the legacy
+    // redirects, which skip a path that already has a GET route.
+    $logoutGetHandler = function ($request, $response) {
+        return $response->withHeader('Location', RouteTranslator::route('profile'))->withStatus(302);
+    };
+    $registerRouteIfUnique('GET', '/logout', $logoutGetHandler);
+    foreach ($supportedLocales as $locale) {
+        $registerRouteIfUnique('GET', RouteTranslator::getRouteForLocale('logout', $locale), $logoutGetHandler);
+    }
 
     // User profile (multi-language variants)
     foreach ($supportedLocales as $locale) {
@@ -553,12 +604,12 @@ return function (App $app): void {
         $db = $app->getContainer()->get('db');
         $controller = new UserActionsController();
         return $controller->loan($request, $response, $db);
-    })->add(new CsrfMiddleware())->add(new AuthMiddleware(['admin', 'staff', 'standard', 'premium']));
+    })->add($noCirculationInCatalogueMode(false))->add(new CsrfMiddleware())->add(new AuthMiddleware(['admin', 'staff', 'standard', 'premium']));
     $app->post('/user/reserve', function ($request, $response) use ($app) {
         $db = $app->getContainer()->get('db');
         $controller = new UserActionsController();
         return $controller->reserve($request, $response, $db);
-    })->add(new CsrfMiddleware())->add(new AuthMiddleware(['admin', 'staff', 'standard', 'premium']));
+    })->add($noCirculationInCatalogueMode(false))->add(new CsrfMiddleware())->add(new AuthMiddleware(['admin', 'staff', 'standard', 'premium']));
 
     // Rotte frontend per gestire le prenotazioni dell'utente (slug '/prenotazioni')
 
@@ -584,7 +635,7 @@ return function (App $app): void {
         $db = $app->getContainer()->get('db');
         $controller = new UserActionsController();
         return $controller->changeReservationDate($request, $response, $db);
-    })->add(new CsrfMiddleware())->add(new AuthMiddleware(['admin', 'staff', 'standard', 'premium']));
+    })->add($noCirculationInCatalogueMode(false))->add(new CsrfMiddleware())->add(new AuthMiddleware(['admin', 'staff', 'standard', 'premium']));
 
     // User reservations count (for badge)
     // If authenticated (via session user), returns JSON {count: N}
@@ -1649,7 +1700,9 @@ return function (App $app): void {
     $app->post('/api/libri/{id:\d+}/fetch-cover', function ($request, $response, $args) use ($app) {
         $controller = new LibriController();
         $db = $app->getContainer()->get('db');
-        return $controller->fetchCover($request, $response, $db, (int) $args['id']);
+        // Top-level HTTP entry: the controller may release the session lock
+        // (see ScrapeController::byIsbn for the same marker and its reasons).
+        return $controller->fetchCover($request->withAttribute('session.release_lock', true), $response, $db, (int) $args['id']);
     })->add(new CsrfMiddleware())->add(new \App\Middleware\RateLimitMiddleware(30, 60))->add(new AdminAuthMiddleware()); // 30 requests per minute for bulk operations
 
     // CSV Import routes
@@ -1729,24 +1782,26 @@ return function (App $app): void {
 
     // LibraryThing Plugin Routes
 
-    // Plugin Administration
+    // Plugin Administration — administrators only: install/uninstall add and
+    // DROP the LibraryThing columns of `libri`. (Import/export below stay
+    // open to staff.)
     $app->get('/admin/plugins/librarything', function ($request, $response) use ($app) {
         $controller = new \App\Controllers\LibraryThingImportController();
         $db = $app->getContainer()->get('db');
         return $controller->showAdminPage($request, $response, $db);
-    })->add(new AdminAuthMiddleware());
+    })->add(new AuthMiddleware(['admin']));
 
     $app->post('/admin/plugins/librarything/install', function ($request, $response) use ($app) {
         $controller = new \App\Controllers\LibraryThingImportController();
         $db = $app->getContainer()->get('db');
         return $controller->install($request, $response, $db);
-    })->add(new CsrfMiddleware())->add(new AdminAuthMiddleware());
+    })->add(new CsrfMiddleware())->add(new AuthMiddleware(['admin']));
 
     $app->post('/admin/plugins/librarything/uninstall', function ($request, $response) use ($app) {
         $controller = new \App\Controllers\LibraryThingImportController();
         $db = $app->getContainer()->get('db');
         return $controller->uninstall($request, $response, $db);
-    })->add(new CsrfMiddleware())->add(new AdminAuthMiddleware());
+    })->add(new CsrfMiddleware())->add(new AuthMiddleware(['admin']));
 
     // Import/Export
     $app->get('/admin/books/import/librarything', function ($request, $response) {
@@ -1826,7 +1881,7 @@ return function (App $app): void {
     $app->post('/admin/books/sync-covers', function ($request, $response) use ($app) {
         $controller = new LibriController();
         $db = $app->getContainer()->get('db');
-        return $controller->syncCovers($request, $response, $db);
+        return $controller->syncCovers($request->withAttribute('session.release_lock', true), $response, $db);
     })
         ->add(new \App\Middleware\RateLimitMiddleware(1, 120)) // 1 req / 120s
         ->add(new CsrfMiddleware())
@@ -1846,7 +1901,7 @@ return function (App $app): void {
     $app->post('/admin/books/bulk-enrich/start', function ($request, $response) use ($app) {
         $db = $app->getContainer()->get('db');
         $controller = new \App\Controllers\BulkEnrichController();
-        return $controller->start($request, $response, $db);
+        return $controller->start($request->withAttribute('session.release_lock', true), $response, $db);
     })->add(new \App\Middleware\RateLimitMiddleware(1, 120)) // 1 req / 2 min
       ->add(new CsrfMiddleware())
       ->add(new AdminAuthMiddleware());
@@ -2138,7 +2193,7 @@ return function (App $app): void {
         $controller = new PrestitiController();
         $db = $app->getContainer()->get('db');
         return $controller->update($request, $response, $db, (int) $args['id']);
-    })->add(new CsrfMiddleware())->add(new AdminAuthMiddleware());
+    })->add($noCirculationInCatalogueMode(true))->add(new CsrfMiddleware())->add(new AdminAuthMiddleware());
     $app->post('/prestiti/close/{id:\d+}', function ($request, $response, $args) use ($app) {
         $controller = new PrestitiController();
         $db = $app->getContainer()->get('db');
@@ -2387,7 +2442,7 @@ return function (App $app): void {
         $db = $app->getContainer()->get('db');
         $controller = new ReservationsAdminController();
         return $controller->store($request, $response, $db);
-    })->add(new CsrfMiddleware())->add(new AdminAuthMiddleware());
+    })->add($noCirculationInCatalogueMode(true))->add(new CsrfMiddleware())->add(new AdminAuthMiddleware());
     $app->get('/admin/reservations/edit/{id:\\d+}', function ($request, $response, $args) use ($app) {
         $db = $app->getContainer()->get('db');
         $controller = new ReservationsAdminController();
@@ -2397,6 +2452,17 @@ return function (App $app): void {
         $db = $app->getContainer()->get('db');
         $controller = new ReservationsAdminController();
         return $controller->update($request, $response, $db, (int) $args['id']);
+    })->add(function (
+        \Psr\Http\Message\ServerRequestInterface $request,
+        \Psr\Http\Server\RequestHandlerInterface $handler
+    ) use ($noCirculationInCatalogueMode): \Psr\Http\Message\ResponseInterface {
+        // This form also cancels: what already exists must still be closable
+        // in catalogue-only mode, so only the other updates are refused there.
+        $posted = (array) ($request->getParsedBody() ?? []);
+        if ((string) ($posted['stato'] ?? '') === 'annullata') {
+            return $handler->handle($request);
+        }
+        return $noCirculationInCatalogueMode(true)($request, $handler);
     })->add(new CsrfMiddleware())->add(new AdminAuthMiddleware());
 
     // Book availability endpoint
@@ -2463,8 +2529,8 @@ return function (App $app): void {
         $days = (int) (($request->getQueryParams()['days'] ?? 60));
         if ($days < 1)
             $days = 30;
-        if ($days > 180)
-            $days = 180;
+        if ($days > \App\Controllers\ReservationsController::REQUEST_START_HORIZON_DAYS)
+            $days = \App\Controllers\ReservationsController::REQUEST_START_HORIZON_DAYS;
         $controller = new \App\Controllers\ReservationsController($db);
         // Exclude the requesting user's own reservations, like the mobile
         // calendar and the server-side write gate already do: without it the
@@ -2629,7 +2695,8 @@ return function (App $app): void {
         $controller = new \App\Controllers\SearchController();
         $db = $app->getContainer()->get('db');
         return $controller->publishers($request, $response, $db);
-    });
+    // The middleware tells an operator session (full list) from anyone else (capped).
+    })->add(new SessionRoleRefreshMiddleware(null, $app->getContainer()));
     // PII endpoint: only admin/staff may enumerate users (Bug-hunt #3-1).
     // Pre-fix this route was unauthenticated and leaked first/last name +
     // tessera codes via search.
@@ -2759,7 +2826,8 @@ return function (App $app): void {
         $controller = new \App\Controllers\SearchController();
         $db = $app->getContainer()->get('db');
         return $controller->locations($request, $response, $db);
-    });
+    // Shelf codes are internal: only the staff book list asks for them.
+    })->add(new AdminAuthMiddleware());
 
     // API for Generi (Genres)
     $app->get('/api/search/generi', function ($request, $response) use ($app) {
@@ -3212,7 +3280,10 @@ return function (App $app): void {
             $db = $app->getContainer()->get('db');
             $controller = new \App\Controllers\ReservationsController($db);
             return $controller->createReservation($request, $response, $args);
-        }, [new AuthMiddleware(['admin', 'staff', 'standard', 'premium']), new CsrfMiddleware()]);
+        // Added in this order, so the last one runs first (LIFO): authentication,
+        // then CSRF. Reversed, a visitor who is not signed in was answered with
+        // the CSRF error instead of "sign in".
+        }, [$noCirculationInCatalogueMode(false), new CsrfMiddleware(), new AuthMiddleware(['admin', 'staff', 'standard', 'premium'])]);
     }
 
     // API endpoint for AJAX catalog filtering (all language variants)
@@ -3315,7 +3386,12 @@ return function (App $app): void {
             $db = $app->getContainer()->get('db');
             $controller = new \App\Controllers\ContactController();
             return $controller->submitForm($request, $response, $db);
-        }, [new CsrfMiddleware()]);
+        // One bucket for every spelling of the route: the form is anonymous
+        // and each accepted post stores a row and notifies the staff. The
+        // submit routes are POST-only, so a browser over the limit is sent to
+        // the contacts page — the one ContactController redirects to for every
+        // other outcome — and not back to a path that has no GET.
+        }, [new CsrfMiddleware(), new \App\Middleware\RateLimitMiddleware(10, 600, 'contact_submit', RouteTranslator::route('contact'))]);
 
         // Handle hybrid URLs for contact submit (Italian base + English action and vice versa)
         // This occurs when users switch languages mid-session: their browser may have
@@ -3327,13 +3403,13 @@ return function (App $app): void {
                 $db = $app->getContainer()->get('db');
                 $controller = new \App\Controllers\ContactController();
                 return $controller->submitForm($request, $response, $db);
-            }, [new CsrfMiddleware()]);
+            }, [new CsrfMiddleware(), new \App\Middleware\RateLimitMiddleware(10, 600, 'contact_submit', RouteTranslator::route('contact'))]);
         } elseif ($locale === 'en_US') {
             $registerRouteIfUnique('POST', '/contact/invia', function ($request, $response) use ($app) {
                 $db = $app->getContainer()->get('db');
                 $controller = new \App\Controllers\ContactController();
                 return $controller->submitForm($request, $response, $db);
-            }, [new CsrfMiddleware()]);
+            }, [new CsrfMiddleware(), new \App\Middleware\RateLimitMiddleware(10, 600, 'contact_submit', RouteTranslator::route('contact'))]);
         }
     }
 
@@ -3504,7 +3580,11 @@ return function (App $app): void {
         $response->getBody()->write($img);
         return \App\Support\SsrfGuard::proxiedImageHeaders($response, $mimeType)
             ->withHeader('Cache-Control', 'public, max-age=3600');
-    });
+    })
+        // Public and unauthenticated: each call makes this server fetch an
+        // image from a third party, so one address gets a bounded number.
+        // Generous for the book form's previews (cached for an hour above).
+        ->add(new \App\Middleware\RateLimitMiddleware(60, 60));
 
     // Plugin image proxy endpoint - More permissive for plugin extensibility
     // Allows any HTTPS domain but protects against SSRF attacks.
@@ -3756,7 +3836,9 @@ return function (App $app): void {
         $db = $app->getContainer()->get('db');
         $controller = new \App\Controllers\PublicApiController();
         return $controller->searchBooks($request, $response, $db);
-    })->add(new \App\Middleware\ApiKeyMiddleware($app->getContainer()->get('db')));
+    })->add(new \App\Middleware\ApiKeyMiddleware($app->getContainer()->get('db')))
+      // Outermost, so a caller guessing keys is throttled before the key lookup.
+      ->add(new \App\Middleware\RateLimitMiddleware(60, 60, 'public_api_search'));
 
     // ==========================================
     // Plugin Management Routes (Admin Only)
@@ -4002,22 +4084,9 @@ return function (App $app): void {
     // /admin/libri/modifica/5 → /admin/books/edit/5 in a single round-trip.
     // ==========================================
 
-    /** @var array<string,string> $adminSegmentMap Italian primary segment → English */
-    $adminSegmentMap = [
-        'libri'        => 'books',
-        'prestiti'     => 'loans',
-        'utenti'       => 'users',
-        'collane'      => 'series',
-        'autori'       => 'authors',
-        'generi'       => 'genres',
-        'editori'      => 'publishers',
-        'prenotazioni' => 'reservations',
-        'collocazione' => 'placement',
-        'recensioni'   => 'reviews',
-        'statistiche'  => 'statistics',
-        'presenze'     => 'attendance',
-        'fornitori'    => 'suppliers',
-    ];
+    // Italian primary segment → English. One list, shared with BackendPermissionsMiddleware, which judges such a
+    // path as the English route it redirects to.
+    $adminSegmentMap = \App\Middleware\BackendPermissionsMiddleware::LEGACY_ADMIN_SEGMENTS;
 
     /** @var array<string,string> $actionSegmentMap Italian action words → English */
     $actionSegmentMap = [

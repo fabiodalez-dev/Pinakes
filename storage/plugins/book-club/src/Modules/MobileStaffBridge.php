@@ -138,12 +138,13 @@ final class MobileStaffBridge
             if ($moderate) {
                 $form['moderate_proposals'] = '1';
             }
-            $modules = array_key_exists('modules', $json) && is_array($json['modules'])
+            // The admin form always writes settings.modules from what it is
+            // posted, and an explicit [] means every module off. So always
+            // post a list: the client's when it sent one, otherwise the list
+            // in effect (the stored one, or the defaults the web form pre-checks).
+            $form['modules'] = array_key_exists('modules', $json) && is_array($json['modules'])
                 ? array_values(array_filter($json['modules'], 'is_string'))
-                : (is_array($settings['modules'] ?? null) ? $settings['modules'] : null);
-            if ($modules !== null) {
-                $form['modules'] = $modules;
-            }
+                : $this->effectiveModules($settings);
 
             $outcome = $this->delegate(static fn (AdminController $c): ResponseInterface => $c->save(
                 \App\Plugins\MobileApi\Support\Delegation::request('POST', '/admin/book-club/new', $form),
@@ -340,7 +341,7 @@ final class MobileStaffBridge
             'active' => (int) ($club['is_active'] ?? 0) === 1,
             'moderate_proposals' => (bool) ($settings['moderate_proposals'] ?? false),
             'max_proposals_per_member' => isset($settings['max_proposals_per_member']) ? (int) $settings['max_proposals_per_member'] : null,
-            'modules' => is_array($settings['modules'] ?? null) ? array_values($settings['modules']) : [],
+            'modules' => $this->effectiveModules(is_array($settings) ? $settings : []),
             'member_count' => isset($club['member_count']) ? (int) $club['member_count'] : null,
             'created_at' => (string) ($club['created_at'] ?? ''),
         ];
@@ -356,6 +357,30 @@ final class MobileStaffBridge
             'workflow' => $this->repo->workflowStates($club),
             'members'  => array_map(fn (array $m): array => $this->mapMember($m), $this->repo->listMembers((int) $club['id'])),
         ];
+    }
+
+    /**
+     * Module slugs in effect for a club, as Registry::clubEnabled() decides:
+     * the stored list when there is one (an explicit [] stays [], a club
+     * deliberately switched all off), otherwise each module's default, which
+     * is what the web form pre-checks for a club with no stored list.
+     *
+     * @param array<string, mixed> $settings decoded club settings
+     * @return list<string>
+     */
+    private function effectiveModules(array $settings): array
+    {
+        if (array_key_exists('modules', $settings) && is_array($settings['modules'])) {
+            return array_values(array_map('strval', array_filter($settings['modules'], 'is_scalar')));
+        }
+        $slugs = [];
+        foreach (Registry::all($this->db) as $module) {
+            if ($module->defaultEnabled()) {
+                $slugs[] = $module->slug();
+            }
+        }
+
+        return $slugs;
     }
 
     /**

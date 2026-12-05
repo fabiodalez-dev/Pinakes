@@ -42,7 +42,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             // Handle logo upload (optional)
             if (isset($_FILES['logo_file']) && $_FILES['logo_file']['error'] !== UPLOAD_ERR_NO_FILE) {
-                if ($validator->validateFileUpload($_FILES['logo_file'])) {
+                // Same limits as Installer::uploadLogo() and the admin logo
+                // upload: raster PNG/JPG/WEBP, 2 MB.
+                if ($validator->validateFileUpload($_FILES['logo_file'], ['image/jpeg', 'image/png', 'image/webp'], 2 * 1024 * 1024)) {
                     $logoPath = $installer->uploadLogo($_FILES['logo_file']);
                     // Save to database - ConfigStore reads 'logo_path' and maps to app.logo
                     $installer->saveSetting('app', 'logo_path', $logoPath);
@@ -94,6 +96,7 @@ renderHeader(5, __('Impostazioni Applicazione'));
 <?php endif; ?>
 
 <form method="POST" action="index.php?step=5" enctype="multipart/form-data">
+    <?= Installer::csrfField() ?>
     <div class="form-group">
         <label class="form-label"><?= __("Nome Applicazione") ?> *</label>
         <input type="text" name="app_name" class="form-input" value="<?= htmlspecialchars($appName) ?>" required>
@@ -135,11 +138,11 @@ renderHeader(5, __('Impostazioni Applicazione'));
     <div class="form-group" style="margin-top: 30px;">
         <label class="form-label"><?= __("Logo Applicazione (opzionale)") ?></label>
         <div class="file-upload-wrapper">
-            <input type="file" id="logo_file" name="logo_file" accept="image/jpeg,image/png,image/gif,image/webp">
+            <input type="file" id="logo_file" name="logo_file" accept="image/jpeg,image/png,image/webp">
             <label for="logo_file" class="file-upload-label">
                 <i class="fas fa-cloud-upload-alt"></i>
                 <div><?= __("Clicca o trascina per caricare un logo") ?></div>
-                <small style="color: #a0aec0;"><?= __("JPG, PNG, GIF, WEBP - Max 5MB") ?></small>
+                <small style="color: #a0aec0;"><?= __("JPG, PNG, WEBP - Max 2MB") ?></small>
             </label>
         </div>
         <div id="logo-preview" style="margin-top: 15px; text-align: center;"></div>

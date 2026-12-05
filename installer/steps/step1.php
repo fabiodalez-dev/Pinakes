@@ -58,7 +58,13 @@ $publicUploadsPath = $baseDir . '/public/uploads';
 if (!is_dir($publicUploadsPath)) {
     @mkdir($publicUploadsPath, 0777, true);
     // Create .htaccess to disable script execution
-    @file_put_contents($publicUploadsPath . '/.htaccess', "php_flag engine off\n");
+    // php_flag exists only under mod_php: anywhere else (PHP-FPM, LiteSpeed) a
+    // bare directive makes every request under /uploads a 500.
+    @file_put_contents(
+        $publicUploadsPath . '/.htaccess',
+        "<IfModule mod_php.c>\n    php_flag engine off\n</IfModule>\n"
+        . "<IfModule mod_php7.c>\n    php_flag engine off\n</IfModule>\n"
+    );
 }
 
 $directories = [
@@ -137,6 +143,7 @@ renderHeader(1, __('Benvenuto'));
             <?= __("Questo funziona se PHP ha i privilegi sufficienti sul server.") ?>
         </p>
         <form method="POST" action="index.php?step=1" style="margin-bottom: 15px;">
+            <?= Installer::csrfField() ?>
             <button type="submit" name="fix_permissions" class="btn btn-warning" style="min-width: 250px;">
                 <i class="fas fa-tools"></i> <?= __("Correggi Permessi Automaticamente") ?>
             </button>

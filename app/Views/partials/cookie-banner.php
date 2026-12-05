@@ -21,7 +21,13 @@ $bannerSuppressed = ($cookieBannerEnabled === false || $cookieBannerEnabled === 
 // floating cookie icon and the preferences panel still exist, and a visitor
 // who wants the map has a way to ask for it.
 $hasMapIframe = !empty(ConfigStore::get('contacts.google_maps_embed'));
-$consentedContentPresent = $hasMapIframe;
+// The same holds for the analytics and marketing scripts of Settings ›
+// Advanced: custom-js.php injects them only once their category is accepted.
+// Without the manager nobody can accept anything, so with the banner off they
+// were configured, shown as active in the settings, and never ran.
+$hasAnalyticsCode = !empty(ConfigStore::get('advanced.custom_js_analytics'));
+$hasMarketingCode = !empty(ConfigStore::get('advanced.custom_js_marketing'));
+$consentedContentPresent = $hasMapIframe || $hasAnalyticsCode || $hasMarketingCode;
 
 if ($bannerSuppressed && !$consentedContentPresent) {
     return; // Nothing needs consent and no banner was asked for.
@@ -37,24 +43,39 @@ if (!defined('SILKTIDE_COOKIE_BANNER_JS_LOADED')) {
     echo '<script' . csp_nonce_attr() . ' src="' . htmlspecialchars(assetUrl('/js/silktide-consent-manager.js'), ENT_QUOTES, 'UTF-8') . '"></script>';
 }
 
-$hasAnalyticsCode = !empty(ConfigStore::get('advanced.custom_js_analytics'));
 $showAnalytics = (bool)ConfigStore::get('cookie_banner.show_analytics', true) || $hasAnalyticsCode || $hasMapIframe;
-$showMarketing = (bool)ConfigStore::get('cookie_banner.show_marketing', true);
-$cookieBannerTexts = [
-    'banner_description' => (string)ConfigStore::get('cookie_banner.banner_description', '<p>Utilizziamo i cookie per migliorare la tua esperienza. Continuando a visitare questo sito, accetti il nostro uso dei cookie.</p>'),
-    'accept_all_text' => (string)ConfigStore::get('cookie_banner.accept_all_text', 'Accetta tutti'),
-    'reject_non_essential_text' => (string)ConfigStore::get('cookie_banner.reject_non_essential_text', 'Rifiuta non essenziali'),
-    'preferences_button_text' => (string)ConfigStore::get('cookie_banner.preferences_button_text', 'Preferenze'),
-    'save_selected_text' => (string)ConfigStore::get('cookie_banner.save_selected_text', 'Accetta selezionati'),
-    'preferences_title' => (string)ConfigStore::get('cookie_banner.preferences_title', 'Personalizza le tue preferenze sui cookie'),
-    'preferences_description' => (string)ConfigStore::get('cookie_banner.preferences_description', '<p>Rispettiamo il tuo diritto alla privacy. Puoi scegliere di non consentire alcuni tipi di cookie. Le tue preferenze si applicheranno all\'intero sito web.</p>'),
-    'cookie_essential_name' => (string)ConfigStore::get('cookie_banner.cookie_essential_name', 'Cookie Essenziali'),
-    'cookie_essential_description' => (string)ConfigStore::get('cookie_banner.cookie_essential_description', 'Questi cookie sono necessari per il funzionamento del sito e non possono essere disabilitati.'),
-    'cookie_analytics_name' => (string)ConfigStore::get('cookie_banner.cookie_analytics_name', 'Cookie Analitici'),
-    'cookie_analytics_description' => (string)ConfigStore::get('cookie_banner.cookie_analytics_description', 'Questi cookie ci aiutano a capire come i visitatori interagiscono con il sito web.'),
-    'cookie_marketing_name' => (string)ConfigStore::get('cookie_banner.cookie_marketing_name', 'Cookie di Marketing'),
-    'cookie_marketing_description' => (string)ConfigStore::get('cookie_banner.cookie_marketing_description', 'Questi cookie vengono utilizzati per fornire annunci personalizzati.'),
+// A marketing script needs its category to exist, exactly as analytics does:
+// with the switch off there was nothing to accept and the script never ran.
+$showMarketing = (bool)ConfigStore::get('cookie_banner.show_marketing', true) || $hasMarketingCode;
+// The texts an administrator never rewrote are the built-in Italian ones: those
+// — and only those — are served in the visitor's language. A customised text
+// is the library's own wording and is printed as written.
+$cookieBannerBuiltIn = [
+    'banner_description' => '<p>Utilizziamo i cookie per migliorare la tua esperienza. Continuando a visitare questo sito, accetti il nostro uso dei cookie.</p>',
+    'accept_all_text' => 'Accetta tutti',
+    'reject_non_essential_text' => 'Rifiuta non essenziali',
+    'preferences_button_text' => 'Preferenze',
+    'save_selected_text' => 'Accetta selezionati',
+    'preferences_title' => 'Personalizza le tue preferenze sui cookie',
+    'preferences_description' => '<p>Rispettiamo il tuo diritto alla privacy. Puoi scegliere di non consentire alcuni tipi di cookie. Le tue preferenze si applicheranno all\'intero sito web.</p>',
+    'cookie_essential_name' => 'Cookie Essenziali',
+    'cookie_essential_description' => 'Questi cookie sono necessari per il funzionamento del sito e non possono essere disabilitati.',
+    'cookie_analytics_name' => 'Cookie Analitici',
+    'cookie_analytics_description' => 'Questi cookie ci aiutano a capire come i visitatori interagiscono con il sito web.',
+    'cookie_marketing_name' => 'Cookie di Marketing',
+    'cookie_marketing_description' => 'Questi cookie vengono utilizzati per fornire annunci personalizzati.',
 ];
+$cookieBannerTexts = [];
+foreach ($cookieBannerBuiltIn as $cookieBannerKey => $cookieBannerDefault) {
+    $cookieBannerValue = (string) ConfigStore::get('cookie_banner.' . $cookieBannerKey, $cookieBannerDefault);
+    if ($cookieBannerValue === $cookieBannerDefault) {
+        // The two HTML defaults are translated by their sentence, keeping the <p>.
+        $cookieBannerValue = preg_match('#^<p>(.*)</p>$#s', $cookieBannerDefault, $cookieBannerMatch) === 1
+            ? '<p>' . __($cookieBannerMatch[1]) . '</p>'
+            : __($cookieBannerDefault);
+    }
+    $cookieBannerTexts[$cookieBannerKey] = $cookieBannerValue;
+}
 
 ?>
 <!-- Silktide Consent Manager -->
