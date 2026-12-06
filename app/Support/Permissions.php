@@ -6,7 +6,19 @@ namespace App\Support;
 /** Capabilities are independent of reader membership (standard/premium). */
 final class Permissions
 {
-    public const ALL = ['backend.access', 'catalog.manage', 'loans.manage', 'digital.manage', 'digital.access', 'users.manage', 'settings.manage', 'inventory.manage'];
+    public const ALL = ['backend.access', 'catalog.manage', 'loans.manage', 'loans.self', 'digital.manage', 'digital.access', 'users.manage', 'settings.manage', 'inventory.manage'];
+
+    /**
+     * Recording circulation on one's own account (issue #555). SelfDealingGuard refuses
+     * it by default; this capability lifts the refusal. It only means something next to
+     * loans.manage, and it is the one right Staff does not get from its blanket built-in
+     * rights: Staff holds it only while the administrator ticks it in /admin/roles
+     * (loans/staff_self_circulation), so an upgrade changes nothing by itself.
+     */
+    public const SELF_CIRCULATION = 'loans.self';
+
+    /** system_settings row (category loans) holding the Staff option of /admin/roles. */
+    public const STAFF_SELF_CIRCULATION_SETTING = 'staff_self_circulation';
 
     /** @return array<string, string> */
     public static function labels(): array
@@ -15,6 +27,7 @@ final class Permissions
             'backend.access' => __('Accesso al backend'),
             'catalog.manage' => __('Catalogazione'),
             'loans.manage' => __('Gestione prestiti'),
+            'loans.self' => __('Prestiti sul proprio account'),
             'digital.manage' => __('Gestione allegati digitali'),
             'digital.access' => __('Apertura allegati riservati'),
             'users.manage' => __('Gestione utenti'),
@@ -41,6 +54,12 @@ final class Permissions
         if (in_array('digital.manage', $permissions, true)) {
             $permissions[] = 'digital.access';
         }
+        // Lending to oneself without lending at all grants nothing: dropped, so the
+        // matrix shows the effective rights. The role form refuses it with a message
+        // before it gets here (CustomRoleRepository::validated()).
+        if (!in_array('loans.manage', $permissions, true)) {
+            $permissions = array_diff($permissions, [self::SELF_CIRCULATION]);
+        }
         return array_values(array_intersect(self::ALL, $permissions));
     }
 
@@ -65,7 +84,26 @@ final class Permissions
                 }
             }
         }
+        if (($user['tipo_utente'] ?? '') === 'staff' && self::staffSelfCirculation($db)) {
+            $user['permissions'][] = self::SELF_CIRCULATION;
+            $user['permissions'] = array_values(array_unique($user['permissions']));
+        }
         return $user;
+    }
+
+    /**
+     * Whether the administrator lets Staff record circulation on its own account. Off
+     * unless saved as '1', and off when it cannot be read: an unreadable option must
+     * cost Staff this one grant, never every right hydrate() resolves.
+     */
+    public static function staffSelfCirculation(\mysqli $db): bool
+    {
+        try {
+            return (new \App\Models\SettingsRepository($db))->get('loans', self::STAFF_SELF_CIRCULATION_SETTING, '0') === '1';
+        } catch (\Throwable $e) {
+            SecureLogger::error('[Permissions] staff self-circulation option unreadable', ['error' => $e->getMessage()]);
+            return false;
+        }
     }
 
     /** Fresh account + role for public pages, downloads and bearer-token consumers. */
@@ -94,6 +132,13 @@ final class Permissions
         $user ??= $_SESSION['user'] ?? [];
         if (!in_array($permission, self::ALL, true) || ($user['stato'] ?? 'attivo') !== 'attivo') { return false; }
         if (($user['tipo_utente'] ?? '') === 'admin') { return true; }
+        // Lending to oneself is granted, never inherited: Staff included, it is read from
+        // the hydrated identity, and only next to the right to lend at all.
+        if ($permission === self::SELF_CIRCULATION) {
+            $granted = $user['permissions'] ?? [];
+            return is_array($granted) && in_array(self::SELF_CIRCULATION, $granted, true)
+                && self::can('loans.manage', $user);
+        }
         // Staff keeps its historical privileges. Custom roles live on reader accounts.
         if (($user['tipo_utente'] ?? '') === 'staff') { return true; }
         if ($permission === 'digital.access' && !empty($user['accesso_digitale'])) { return true; }

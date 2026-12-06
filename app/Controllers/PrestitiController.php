@@ -186,9 +186,11 @@ class PrestitiController
         $oldPdf = $oldSubmitted ? (isset($old['scarica_pdf']) && $old['scarica_pdf'] === '1') : true;
 
         // "Me" button: the logged-in staff/admin as a borrower (teacher self-checkout).
+        // Offered only to whom the desk would let record it: an administrator, or an
+        // operator granted "Prestiti sul proprio account" (SelfDealingGuard, #555).
         $meUserId = 0;
         $meUserName = '';
-        if (!empty($_SESSION['user']['id'])) {
+        if (!empty($_SESSION['user']['id']) && !\App\Support\SelfDealingGuard::blocks((int) $_SESSION['user']['id'])) {
             $me = $resolveUserLabel($db, (int) $_SESSION['user']['id']);
             if ($me) {
                 $meUserId = (int) $me['id'];
