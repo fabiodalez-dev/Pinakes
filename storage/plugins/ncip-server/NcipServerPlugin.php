@@ -739,6 +739,11 @@ class NcipServerPlugin
 
         // Authenticate caller from HTTP Basic auth
         $caller = $this->authenticate($request);
+        if ($caller !== null) {
+            // The capabilities the separation of duties reads (SelfDealingGuard): an
+            // administrator may let Staff record circulation on its own account (#555).
+            $caller = \App\Support\Permissions::hydrate($caller, $this->db);
+        }
 
         // Determine the message type (first child element after NCIPMessage root)
         $messageType = $this->detectMessageType($xml);

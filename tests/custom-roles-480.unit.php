@@ -65,7 +65,12 @@ try {
     $_SESSION['user'] = P::viewer($admin, $db);
     $check(P::mayConfigure(), 'administrator can configure all settings');
     foreach ([$admin, $staff] as $id) {
-        foreach (P::ALL as $permission) { $check(P::can($permission, P::viewer($id, $db)), "built-in operator {$id}: {$permission}"); }
+        foreach (P::ALL as $permission) {
+            // #555: lending to oneself is the one right Staff holds only while the
+            // administrator's Staff option in /admin/roles is on.
+            $expected = !($id === $staff && $permission === P::SELF_CIRCULATION) || P::staffSelfCirculation($db);
+            $check(P::can($permission, P::viewer($id, $db)) === $expected, "built-in operator {$id}: {$permission}");
+        }
     }
     foreach (P::ALL as $permission) { $check(!P::can($permission, P::viewer($reader, $db)), "reader denied: {$permission}"); }
     foreach ([[$catalog, 'catalog.manage'], [$loans, 'loans.manage'], [$files, 'digital.access']] as [$id, $own]) {

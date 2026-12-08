@@ -9479,5 +9479,8 @@
   "La password non può superare i 72 byte: le lettere accentate e alcuni simboli ne occupano più di uno.": "The password cannot exceed 72 bytes: accented letters and some symbols take more than one.",
   "La chiave segreta reCAPTCHA salvata non è leggibile con la chiave di cifratura attuale: i moduli protetti rifiutano ogni invio. Inseriscila di nuovo.": "The saved reCAPTCHA secret key cannot be read with the current encryption key: protected forms reject every submission. Enter it again.",
   "Riga non importata: il Book Id %d corrisponde a un libro del catalogo con un altro titolo.": "Row not imported: Book Id %d matches a catalogue book with a different title.",
-  "Patch post-installazione: SQL non applicato: %s": "Post-install patch: SQL not applied: %s"
+  "Patch post-installazione: SQL non applicato: %s": "Post-install patch: SQL not applied: %s",
+  "Prestiti sul proprio account": "Loans on own account",
+  "Il ruolo «%s»: «Prestiti sul proprio account» richiede anche «Gestione prestiti».": "The role “%s”: “Loans on own account” also requires “Loans management”.",
+  "Prestiti sul proprio account permette a un operatore di registrare prestiti, prenotazioni, restituzioni, rinnovi e movimenti di cassa a proprio nome. Senza questo permesso deve chiederlo a un altro operatore o a un amministratore. Richiede Gestione prestiti; per lo Staff si attiva dalla sua riga.": "Loans on own account lets an operator record loans, reservations, returns, renewals and ledger entries in their own name. Without it, they have to ask another operator or an administrator. It requires Loans management; for Staff it is turned on from the Staff row."
 }

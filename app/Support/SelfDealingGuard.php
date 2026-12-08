@@ -12,7 +12,11 @@ namespace App\Support;
  * whose borrower is their own account: approving or rejecting their own request,
  * creating a loan or a reservation for themselves, recording pickup, return,
  * renewal or extension of their own loan, or moving money on their own ledger
- * (payment, charge, waiver). Administrators are exempt.
+ * (payment, charge, waiver). Administrators are exempt, and so is an operator
+ * the administrator granted "Prestiti sul proprio account" (Permissions::
+ * SELF_CIRCULATION, issue #555): a custom role ticked in /admin/roles, or Staff
+ * while the Staff option there is on. The grant is read from the hydrated
+ * identity, so an operator array without it is refused as before.
  *
  * Only the operator paths call this guard. What a reader may do on their own
  * account from the user area (request a loan, cancel their reservation, an
@@ -39,7 +43,7 @@ final class SelfDealingGuard
     public static function blocks(int $targetUserId, ?array $operator = null): bool
     {
         $operator ??= (isset($_SESSION['user']) && is_array($_SESSION['user'])) ? $_SESSION['user'] : [];
-        if (($operator['tipo_utente'] ?? '') === 'admin') {
+        if (($operator['tipo_utente'] ?? '') === 'admin' || Permissions::can(Permissions::SELF_CIRCULATION, $operator)) {
             return false;
         }
         $operatorId = is_numeric($operator['id'] ?? null) ? (int) $operator['id'] : 0;

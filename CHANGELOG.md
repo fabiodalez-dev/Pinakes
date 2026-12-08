@@ -2,6 +2,10 @@
 
 Full version-by-version history for Pinakes. The README shows only the last three releases; everything older lives here.
 
+## [Unreleased]
+
+- Roles (#555): a new permission, "Loans on own account", lets an operator record loans, reservations, returns, renewals and ledger entries on their own account, which the loan desk refuses since 0.9.6. An administrator ticks it on a custom role in `/admin/roles`, where it requires "Loans management", or on the Staff row for every Staff account. The permission is off by default. It applies on the web and in the staff app. The Staff option also applies to NCIP writes, which are reserved for administrators and Staff. The "Me" button of the new-loan form appears when the desk accepts the loan.
+
 ## [0.9.7-beta.3]
 
 - The ICS import help text no longer says that EXDATE disables a yearly recurrence: the years excluded with EXDATE or moved with RECURRENCE-ID stay open, the rest of the series repeats every year.

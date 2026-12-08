@@ -2,6 +2,7 @@
 use App\Support\Csrf;
 $roles = $roles ?? [];
 $labels = $labels ?? \App\Support\Permissions::labels();
+$staffSelfCirculation = (bool) ($staffSelfCirculation ?? false);
 $e = static fn (mixed $value): string => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
 $workspaceHeader = ['title' => __('Ruoli e permessi'), 'context' => __('Scegli quali sezioni può usare ogni ruolo. Assegna il ruolo dalla scheda utente.')];
 require __DIR__ . '/../partials/workspace-header.php';
@@ -26,6 +27,8 @@ require __DIR__ . '/../partials/workspace-header.php';
               // Staff keeps its historical rights: users it may not delete or promote, and
               // the settings without the administrator-only tabs.
               if ($system === 'staff' && in_array($permission, ['users.manage', 'settings.manage'], true)): ?><span><?= __('Diritti esistenti') ?></span><?php
+              // Lending to oneself is the one Staff right the administrator grants (#555).
+              elseif ($system === 'staff' && $permission === \App\Support\Permissions::SELF_CIRCULATION): ?><input type="hidden" name="staff_self_circulation" value="0"><label class="roles-check"><input type="checkbox" name="staff_self_circulation" value="1" <?= $staffSelfCirculation ? 'checked' : '' ?>><span class="sr-only"><?= $e(__('Staff') . ': ' . $label) ?></span></label><?php
               else: $enabled = $system !== 'reader'; ?><span aria-label="<?= $e($enabled ? __('Consentito') : __('Non consentito')) ?>"><?= $enabled ? '✓' : '—' ?></span><?php endif; ?></td><?php endforeach; ?>
             <td>—</td><td>—</td>
           </tr>
@@ -52,6 +55,7 @@ require __DIR__ . '/../partials/workspace-header.php';
     </div>
     <p><?= __('Gestire gli allegati richiede anche Catalogazione per modificare i file nella scheda libro. Gestione utenti permette di modificare i lettori, ma non di concedere privilegi o cambiare gli account degli operatori.') ?></p>
     <p><?= __('Gestione allegati digitali comprende anche l’apertura degli allegati riservati: chi può cambiare la visibilità di un file può comunque aprirlo, quindi i due permessi vengono salvati insieme.') ?></p>
+    <p><?= __('Prestiti sul proprio account permette a un operatore di registrare prestiti, prenotazioni, restituzioni, rinnovi e movimenti di cassa a proprio nome. Senza questo permesso deve chiederlo a un altro operatore o a un amministratore. Richiede Gestione prestiti; per lo Staff si attiva dalla sua riga.') ?></p>
     <div class="pk-form-actions"><button type="submit" class="ui-button btn-primary"><?= __('Salva ruoli e permessi') ?></button></div>
   </form>
 </div>

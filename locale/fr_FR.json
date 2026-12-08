@@ -9479,5 +9479,8 @@
   "La password non può superare i 72 byte: le lettere accentate e alcuni simboli ne occupano più di uno.": "Le mot de passe ne peut pas dépasser 72 octets (bytes) : les lettres accentuées et certains symboles en occupent plus d’un.",
   "La chiave segreta reCAPTCHA salvata non è leggibile con la chiave di cifratura attuale: i moduli protetti rifiutano ogni invio. Inseriscila di nuovo.": "La clé secrète reCAPTCHA enregistrée ne peut pas être lue avec la clé de chiffrement actuelle : les formulaires protégés refusent tout envoi. Saisissez-la à nouveau.",
   "Riga non importata: il Book Id %d corrisponde a un libro del catalogo con un altro titolo.": "Ligne non importée : le Book Id %d correspond à un livre du catalogue portant un autre titre.",
-  "Patch post-installazione: SQL non applicato: %s": "Correctif post-installation : SQL non appliqué : %s"
+  "Patch post-installazione: SQL non applicato: %s": "Correctif post-installation : SQL non appliqué : %s",
+  "Prestiti sul proprio account": "Emprunts sur son propre compte",
+  "Il ruolo «%s»: «Prestiti sul proprio account» richiede anche «Gestione prestiti».": "Le rôle « %s » : « Emprunts sur son propre compte » nécessite aussi « Gestion des emprunts ».",
+  "Prestiti sul proprio account permette a un operatore di registrare prestiti, prenotazioni, restituzioni, rinnovi e movimenti di cassa a proprio nome. Senza questo permesso deve chiederlo a un altro operatore o a un amministratore. Richiede Gestione prestiti; per lo Staff si attiva dalla sua riga.": "Emprunts sur son propre compte permet à un opérateur d’enregistrer à son propre nom des emprunts, des réservations, des retours, des prolongations et des mouvements de caisse. Sans ce droit, il doit le demander à un autre opérateur ou à un administrateur. Il nécessite Gestion des emprunts ; pour l’Équipe, il s’active depuis sa ligne."
 }

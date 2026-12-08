@@ -9479,5 +9479,8 @@
   "La password non può superare i 72 byte: le lettere accentate e alcuni simboli ne occupano più di uno.": "Adgangskoden må ikke overstige 72 byte: bogstaver med accent og nogle symboler fylder mere end én.",
   "La chiave segreta reCAPTCHA salvata non è leggibile con la chiave di cifratura attuale: i moduli protetti rifiutano ogni invio. Inseriscila di nuovo.": "Den gemte hemmelige reCAPTCHA-nøgle kan ikke læses med den aktuelle krypteringsnøgle: beskyttede formularer afviser alle indsendelser. Indtast den igen.",
   "Riga non importata: il Book Id %d corrisponde a un libro del catalogo con un altro titolo.": "Rækken blev ikke importeret: Book Id %d svarer til en bog i kataloget med en anden titel.",
-  "Patch post-installazione: SQL non applicato: %s": "Patch efter installation: SQL ikke anvendt: %s"
+  "Patch post-installazione: SQL non applicato: %s": "Patch efter installation: SQL ikke anvendt: %s",
+  "Prestiti sul proprio account": "Udlån på egen konto",
+  "Il ruolo «%s»: «Prestiti sul proprio account» richiede anche «Gestione prestiti».": "Rollen “%s”: “Udlån på egen konto” kræver også “Udlånsadministration”.",
+  "Prestiti sul proprio account permette a un operatore di registrare prestiti, prenotazioni, restituzioni, rinnovi e movimenti di cassa a proprio nome. Senza questo permesso deve chiederlo a un altro operatore o a un amministratore. Richiede Gestione prestiti; per lo Staff si attiva dalla sua riga.": "Udlån på egen konto lader en medarbejder registrere udlån, reservationer, afleveringer, fornyelser og kassebevægelser i eget navn. Uden denne rettighed skal medarbejderen bede en anden medarbejder eller en administrator om det. Den kræver Udlånsadministration; for Personale slås den til i rækken Personale."
 }
