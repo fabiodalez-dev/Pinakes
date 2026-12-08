@@ -74,5 +74,28 @@ foreach (['/biblioteca%20test', '/biblioteca test'] as $base) {
 $check(MaintenanceGate::stripBasePath('/biblioteca/login', '/biblioteca') === '/login', 'a plain base path is removed');
 $check(MaintenanceGate::stripBasePath('/login', '') === '/login', 'no base path: unchanged');
 
+echo "E. The front controller next to an older app/ without the gate\n";
+// A failed update rolled back by a release that did not restore public/index.php.
+// Its real maintenance block runs in a child where the class cannot be loaded.
+$from = strpos($index, '// Check for maintenance mode (created during updates)');
+$to = strpos($index, '    if (!$isAllowed) {', (int) $from);
+$check($from !== false && $to !== false, 'the maintenance block is where this test expects it');
+$block = substr($index, (int) $from, (int) $to - (int) $from);
+$block = str_replace("__DIR__ . '/../storage/.maintenance'", '__FILE__', $block);
+$child = tempnam(sys_get_temp_dir(), 'mgate');
+file_put_contents($child, "<?php\nnamespace App\\Support { class HtmlHelper { public static function getBasePath(): string { return \$_SERVER['BASE']; } }"
+    . " class RouteTranslator { public static function route(string \$k): string { return ['login' => '/accedi', 'logout' => '/esci'][\$k]; } } }\n"
+    . "namespace {\n\$_SERVER['REQUEST_URI'] = \$argv[1]; \$_SERVER['BASE'] = \$argv[2];\n" . $block . "    echo \$isAllowed ? 'passes' : 'held';\n}\n}\n");
+foreach ([
+    ['/admin/updates/status', '', 'passes'], ['/biblioteca/admin/updates', '/biblioteca', 'passes'], ['/biblioteca/accedi?x=1', '/biblioteca', 'passes'],
+    ['/assets/main.css', '', 'passes'], ['/login', '', 'passes'],
+    ['/', '', 'held'], ['/login/x/42', '', 'held'], ['/admin/updates/42', '', 'held'], ['/admin/updatesx', '', 'held'], ['/admin/books', '', 'held'],
+] as [$uri, $base, $expected]) {
+    $output = [];
+    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($child) . ' ' . escapeshellarg($uri) . ' ' . escapeshellarg($base) . ' 2>&1', $output);
+    $check(implode("\n", $output) === $expected, "{$base}|{$uri}: {$expected} (" . substr(implode(' ', $output), 0, 120) . ')');
+}
+unlink($child);
+
 echo "\n{$passed} passed, {$failed} failed\n";
 exit($failed === 0 ? 0 : 1);

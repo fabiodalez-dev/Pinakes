@@ -241,6 +241,22 @@ namespace {
         $check($leftovers === [], 'no staging directory is left behind');
 
         // -------------------------------------------------------------------
+        echo "A2. storage/plugins is itself a link to a shared directory\n";
+        // -------------------------------------------------------------------
+        $root = $mkRoot('a2');
+        $shared = $tmpRoot . '/a2-shared-plugins';
+        rename($root . '/storage/plugins', $shared);
+        symlink($shared, $root . '/storage/plugins');
+        $updater = $mkUpdater($root);
+        $backup = (string) $call($updater, 'backupAppFiles');
+        $applyUpdate($root);
+        $call($updater, 'restoreAppFiles', [$backup]);
+        $check(is_link($root . '/storage/plugins') && readlink($root . '/storage/plugins') === $shared, 'storage/plugins is still the link');
+        $check(file_get_contents($shared . '/z39-server/plugin.json') === 'old bundled plugin', 'the shared directory is back to the old plugins');
+        $check(!file_exists($shared . '/brand-new/plugin.json'), 'a bundled plugin the update added is gone from it');
+        $check(file_get_contents($shared . '/my-own/plugin.json') === 'user plugin', 'a plugin the user installed is untouched');
+
+        // -------------------------------------------------------------------
         echo "B. No room for the staged copy: the rollback restores in place\n";
         // -------------------------------------------------------------------
         $root = $mkRoot('b');

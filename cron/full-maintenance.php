@@ -17,6 +17,10 @@
  * Oppure ogni 6 ore per maggiore copertura:
  * 0 0,6,12,18 * * * /usr/bin/php /path/to/biblioteca/cron/full-maintenance.php
  *
+ * Se un'altra esecuzione (per esempio il cron delle notifiche, che parte alla
+ * stessa ora) tiene il lock, lo script aspetta fino a 10 minuti invece di
+ * saltare il giro. --lock-wait=N cambia l'attesa, in secondi (0 = non aspettare).
+ *
  */
 
 declare(strict_types=1);
@@ -152,12 +156,20 @@ try {
 
     // Run all maintenance tasks
     logMessage("Running all maintenance tasks...");
-    $results = $maintenance->runAll();
+    // The notifications cron holds the same lock while it sends its e-mails and
+    // does none of this work: started in the same minute, it must delay this
+    // run, not cancel it.
+    $lockWait = 600;
+    foreach ($argv ?? [] as $argument) {
+        if (preg_match('/^--lock-wait=(\d{1,5})$/', (string) $argument, $match) === 1) {
+            $lockWait = (int) $match[1];
+        }
+    }
+    $results = $maintenance->runAll($lockWait);
 
-    // Another sweep (admin button, login hook, the other cron) holds the
-    // maintenance lock: runAll() did nothing and returned only the skip
-    // marker, none of the counters read below. Not a failure: the work is
-    // being done by the run that holds the lock.
+    // The maintenance lock was still busy after the wait: runAll() did nothing
+    // and returned only the skip marker, none of the counters read below. Not a
+    // failure: the next run does the work.
     if (!empty($results['skipped'])) {
         logMessage("Maintenance skipped: another maintenance run is in progress (" . $results['reason'] . ")");
         // Monitoring reads the --json block: it gets the skip marker too.

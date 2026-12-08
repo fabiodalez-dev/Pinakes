@@ -97,7 +97,36 @@ class MaintenanceService
         // Mark as running
         $_SESSION[$cacheKey] = $now;
 
-        return $this->runAll();
+        $result = $this->runAll();
+        if (($result['skipped'] ?? false) === true) {
+            // Nothing was done: the lock is also held by the notifications cron,
+            // which only sends e-mails. Give the claim back, or the next hour
+            // would count as maintained. Only while it is still this run's claim.
+            unset($_SESSION[$cacheKey]);
+            try {
+                $expired = (string) max(0, $now - $cooldownSeconds - 1);
+                $claim = (string) $now;
+                $release = $this->db->prepare("UPDATE system_settings SET setting_value = ? WHERE category = 'maintenance' AND setting_key = 'last_run' AND setting_value = ?");
+                $release->bind_param('ss', $expired, $claim);
+                $release->execute();
+                $release->close();
+            } catch (\Throwable $e) {
+                SecureLogger::warning('MaintenanceService: cooldown claim not released', ['error' => $e->getMessage()]);
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * 0.9.7: the repairs of stored settings. An update from the admin page still
+     * runs the previous release's Updater (already in memory), which does not
+     * know them: this pass is where those installs get them. Idempotent; each
+     * one logs its own failure and is tried again.
+     */
+    private function repairStoredSettings(): void
+    {
+        Updater::runSettingsBackfills($this->db);
     }
 
     /** Apply retention independently of new visit collection when explicitly enabled. */
@@ -119,9 +148,12 @@ class MaintenanceService
      * overdue loan updates, expired pickups, notifications, and ICS calendar generation.
      * Each task is wrapped in try-catch to prevent failures from blocking others.
      *
+     * @param int $lockWaitSeconds How long to wait for a run in progress to end.
+     *        0 for a web request; the cron waits, because the notifications cron
+     *        holds the same lock and does none of this work.
      * @return array{skipped: true, reason: 'in_progress'}|array{scheduled_loans_activated: int, invalid_ready_pickups_repaired: int, expired_waitlist_reservations: int, reservations_converted: int, expired_reservations: int, expired_pickups: int, overdue_loans_updated: int, expiration_warnings: int, overdue_notifications: int, loan_recalls: int, pickup_reminders: int, card_expiry_warnings: int, wishlist_notifications: int, reservation_notifications_retried: int, pickup_notifications_retried: int, queued_emails_retried: int, ics_generated: bool, attendance_purged?: int, holiday_rows_added?: int, due_dates_moved?: int, errors: array} Results for each maintenance task, or the skip marker when another connection holds the maintenance lock
      */
-    public function runAll(): array
+    public function runAll(int $lockWaitSeconds = 0): array
     {
         // Lock condiviso per l'INTERA esecuzione (review #416): il claim
         // timestamp di runIfNeeded() marca l'inizio ma non protegge la durata —
@@ -133,7 +165,7 @@ class MaintenanceService
         // Copre OGNI punto d'ingresso: bottone admin, login-hook e cron.
         $haveLock = null; // true = acquisito, false = occupato, null = indeterminabile (fail-open)
         try {
-            $lockRes = $this->db->query("SELECT GET_LOCK(CONCAT('pinakes_maintenance_', DATABASE()), 0)");
+            $lockRes = $this->db->query("SELECT GET_LOCK(CONCAT('pinakes_maintenance_', DATABASE()), " . max(0, $lockWaitSeconds) . ')');
             $lockRow = $lockRes instanceof \mysqli_result ? $lockRes->fetch_row() : null;
             if (is_array($lockRow)) {
                 $haveLock = ((int) ($lockRow[0] ?? 0)) === 1;
@@ -192,6 +224,12 @@ class MaintenanceService
             }
         } catch (\Throwable $e) {
             $results['errors'][] = 'contributorBackfill: ' . $e->getMessage();
+        }
+
+        try {
+            $this->repairStoredSettings();
+        } catch (\Throwable $e) {
+            $results['errors'][] = 'settingsBackfills: ' . $e->getMessage();
         }
 
         // 0.9.0 (plan §7): convert any prestiti.sanzione the migration's

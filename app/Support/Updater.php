@@ -3278,6 +3278,14 @@ class Updater
      */
     private function restoreDirectory(string $sourcePath, string $destPath): void
     {
+        // The directory itself is a link (storage/plugins shared between
+        // installations, say): a rename would move the link and leave a private
+        // copy in its place. Write into the directory it points to.
+        if (is_link($destPath)) {
+            $this->restoreDirectoryInPlace($sourcePath, $destPath);
+            return;
+        }
+
         // Siblings of the destination: same filesystem, so rename() works.
         $suffix = bin2hex(random_bytes(4));
         $sibling = dirname($destPath) . '/.' . basename($destPath);

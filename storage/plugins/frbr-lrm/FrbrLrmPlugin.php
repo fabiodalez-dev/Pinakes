@@ -248,6 +248,22 @@ class FrbrLrmPlugin
     }
 
     /**
+     * Whether healOrphanedExpressions() still has rows to repair. Read by
+     * PluginManager on its same-version pass: an update from the admin page runs
+     * the OLD class of an active plugin, so ensureSchema() alone never got there.
+     */
+    public function needsDataRepair(): bool
+    {
+        $result = $this->db->query(
+            "SELECT EXISTS(SELECT 1 FROM espressioni e INNER JOIN opere o ON o.id = e.opera_id
+                            WHERE o.deleted_at IS NOT NULL AND e.deleted_at IS NULL)
+                 OR EXISTS(SELECT 1 FROM libri l INNER JOIN espressioni e ON e.id = l.espressione_id
+                            WHERE e.deleted_at IS NOT NULL)"
+        );
+        return $result instanceof \mysqli_result && (int) ($result->fetch_row()[0] ?? 0) === 1;
+    }
+
+    /**
      * Before 1.0.2, soft-deleting an opera left its espressioni live. Give
      * those rows the opera's deleted_at and detach any book still pointing at
      * them. Idempotent plain DML; a failure is logged and never blocks

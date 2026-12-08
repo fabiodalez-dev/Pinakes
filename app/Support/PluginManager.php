@@ -137,12 +137,30 @@ class PluginManager
      * bibliodoc 2026-08-24). Plugins that declare nothing never trigger a
      * rebuild. Each probe is one read-only information_schema query, no locks —
      * safe on every boot.
+     *
+     * The same trap holds for a one-off repair of stored DATA that a release adds
+     * to ensureSchema(): a plugin declares it with `needsDataRepair(): bool`, a
+     * cheap read that is true while rows are still to be repaired.
      */
     private function bundledSchemaIncomplete(object $instance): bool
     {
         return $this->expectedTablesMissing($instance)
             || $this->expectedColumnsMissing($instance)
-            || $this->expectedForeignKeysMissing($instance);
+            || $this->expectedForeignKeysMissing($instance)
+            || $this->dataRepairPending($instance);
+    }
+
+    /** True when a plugin says stored rows still need the repair its ensureSchema() does. */
+    private function dataRepairPending(object $instance): bool
+    {
+        if (!method_exists($instance, 'needsDataRepair')) {
+            return false;
+        }
+        try {
+            return $instance->needsDataRepair() === true;
+        } catch (\Throwable) {
+            return false; // cannot prove it: never churn onActivate() on every pass
+        }
     }
 
     /**

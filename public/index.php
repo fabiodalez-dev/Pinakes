@@ -139,7 +139,15 @@ if (file_exists($maintenanceFile)) {
     $requestUri = $_SERVER['REQUEST_URI'] ?? '/';
     // Strip base path for subfolder installations (consistent with Slim app)
     $maintenanceBasePath = \App\Support\HtmlHelper::getBasePath();
-    $requestUri = \App\Support\MaintenanceGate::stripBasePath($requestUri, $maintenanceBasePath);
+    // A failed update rolled back by a release that did not restore this file
+    // leaves it next to an older app/ without MaintenanceGate: the narrow rule
+    // below then keeps the update page reachable instead of a fatal error.
+    $hasMaintenanceGate = class_exists(\App\Support\MaintenanceGate::class);
+    if ($hasMaintenanceGate) {
+        $requestUri = \App\Support\MaintenanceGate::stripBasePath($requestUri, $maintenanceBasePath);
+    } elseif ($maintenanceBasePath !== '' && str_starts_with($requestUri, $maintenanceBasePath . '/')) {
+        $requestUri = substr($requestUri, strlen($maintenanceBasePath));
+    }
     // Allow update endpoints and static assets during maintenance, plus the
     // login/logout routes so an admin can ALWAYS authenticate while the site is
     // locked and reach the recovery UI. Without this the update lock locks out
@@ -153,7 +161,14 @@ if (file_exists($maintenanceFile)) {
     } catch (\Throwable) {
         // The gate's own defaults (/login, /logout) cover the fallback case.
     }
-    $isAllowed = \App\Support\MaintenanceGate::allows($requestUri, $maintenanceAuthRoutes);
+    if ($hasMaintenanceGate) {
+        $isAllowed = \App\Support\MaintenanceGate::allows($requestUri, $maintenanceAuthRoutes);
+    } else {
+        $maintenancePath = rawurldecode((string) parse_url($requestUri, PHP_URL_PATH));
+        $isAllowed = preg_match('#^/[^/]+/[^/]+/\d+/?$#', $maintenancePath) !== 1
+            && (preg_match('#^/(admin/updates(/|$)|assets/)#', $maintenancePath) === 1
+                || in_array(rtrim($maintenancePath, '/'), ['/favicon.ico', '/login', '/logout', ...$maintenanceAuthRoutes], true));
+    }
 
     if (!$isAllowed) {
         $maintenanceData = json_decode(file_get_contents($maintenanceFile), true);

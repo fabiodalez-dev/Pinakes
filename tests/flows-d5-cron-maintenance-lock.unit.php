@@ -16,6 +16,12 @@ declare(strict_types=1);
  *      asked for the MySQL lock, so it could run in the middle of a sweep
  *      started from the admin, a login or the other cron.
  *
+ * Review before 0.9.7-beta.4: the notifications cron holds that lock too, for as
+ * long as its e-mails take, and does none of the maintenance work. Started in
+ * the same minute it cancelled the maintenance run, and an administrator's login
+ * spent the hourly cooldown on a run that did nothing. The maintenance cron now
+ * waits for the lock, and a skipped run gives the cooldown back.
+ *
  * Runs the REAL scripts as subprocesses while this test holds the lock. They
  * are pointed at an EMPTY sandbox database (DB_* in their environment win over
  * .env; the test refuses to start if config.local.php would redirect them), so
@@ -125,7 +131,7 @@ try {
     echo "M3a. full-maintenance.php while a sweep holds the lock\n";
     // -----------------------------------------------------------------------
     $failedBefore = $failed;
-    $run = $runCron('full-maintenance.php');
+    $run = $runCron('full-maintenance.php', '--lock-wait=0');
     $check(str_contains($run['out'], 'Database connected successfully'), 'setup: the script reached the maintenance call');
     $check(!str_contains($run['out'], 'Undefined array key') && !str_contains($run['out'], 'PHP Warning') && !str_contains($run['out'], 'Warning: '), 'no PHP warning in the output');
     $check(!str_contains($run['out'], 'Maintenance completed:') && !str_contains($run['out'], 'Total database actions'), 'it does not report a completed run with zero counters');
@@ -136,7 +142,7 @@ try {
     // Monitoring that runs the script with --json reads the result block: a
     // skipped run must still print it, saying it was skipped and why.
     $failedBefore = $failed;
-    $run = $runCron('full-maintenance.php', '--json');
+    $run = $runCron('full-maintenance.php', '--json --lock-wait=0');
     $jsonPart = strstr($run['out'], '--- JSON OUTPUT ---');
     $decoded = $jsonPart === false ? null : json_decode(trim(substr($jsonPart, strlen('--- JSON OUTPUT ---'))), true);
     $check(is_array($decoded) && ($decoded['skipped'] ?? null) === true && ($decoded['reason'] ?? '') !== '', 'with --json a skipped run still prints the result, with skipped and reason');
@@ -165,6 +171,35 @@ try {
     $free = (int) $holder->query("SELECT IS_FREE_LOCK(CONCAT('pinakes_maintenance_', DATABASE()))")->fetch_row()[0];
     $check($free === 1, 'the lock is free again once the script has ended');
     $showOnFailure($run, $failedBefore);
+
+    // -----------------------------------------------------------------------
+    echo "Full maintenance waits for a notifications run instead of skipping\n";
+    // -----------------------------------------------------------------------
+    // A child process holds the lock for 3 seconds, as the notifications cron does.
+    $holdCode = 'mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);'
+        . '$s=getenv("DB_SOCKET");$d=new mysqli(getenv("DB_HOST")?:"localhost",getenv("DB_USER"),getenv("DB_PASS"),getenv("DB_NAME"),(int)(getenv("DB_PORT")?:3306),$s?:null);'
+        . 'echo $d->query("SELECT GET_LOCK(CONCAT(\'pinakes_maintenance_\', DATABASE()), 0)")->fetch_row()[0],"\n";flush();sleep(3);';
+    $child = proc_open([PHP_BINARY, '-r', $holdCode], [1 => ['pipe', 'w']], $pipes);
+    $check(trim((string) fgets($pipes[1])) === '1', 'setup: the notifications stand-in holds the lock');
+    $failedBefore = $failed;
+    $run = $runCron('full-maintenance.php', '--lock-wait=60');
+    fclose($pipes[1]);
+    proc_close($child);
+    $check(stripos($run['out'], 'Maintenance skipped') === false && str_contains($run['out'], 'Maintenance completed:'), 'the run is delayed, not cancelled');
+    $showOnFailure($run, $failedBefore);
+
+    // -----------------------------------------------------------------------
+    echo "A login that finds the lock busy does not spend the cooldown\n";
+    // -----------------------------------------------------------------------
+    $holder->query('CREATE TABLE system_settings (id INT AUTO_INCREMENT PRIMARY KEY, category VARCHAR(50) NOT NULL, setting_key VARCHAR(100) NOT NULL, setting_value TEXT, UNIQUE KEY u (category, setting_key))');
+    $holder->query("SELECT GET_LOCK(CONCAT('pinakes_maintenance_', DATABASE()), 0)");
+    $login = $connect($sandbox);
+    $_SESSION = [];
+    $result = (new \App\Support\MaintenanceService($login))->runIfNeeded(60);
+    $check(($result['reason'] ?? null) === 'in_progress', 'the login finds the lock busy');
+    $lastRun = (int) ($holder->query("SELECT setting_value FROM system_settings WHERE category='maintenance' AND setting_key='last_run'")->fetch_row()[0] ?? 0);
+    $check(time() - $lastRun >= 3600 && !isset($_SESSION['maintenance_last_run']), 'the next login tries again instead of waiting an hour');
+    $login->close();
 } finally {
     $holder->close();
     $admin->query("DROP DATABASE IF EXISTS `{$sandbox}`");

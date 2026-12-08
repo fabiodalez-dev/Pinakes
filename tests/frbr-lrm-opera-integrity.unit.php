@@ -191,7 +191,14 @@ try {
     // Old-version state: opera deleted, expression left live, book linked.
     $db->query("UPDATE opere SET deleted_at = '2021-05-06 07:08:09' WHERE id = {$opC}");
     $check($esp->getById($e5) === null, 'an orphaned expression is already hidden by the parent join');
+    // An update from the admin page bumps the version with the OLD class loaded:
+    // only PluginManager's same-version pass, in a later request, can repair.
+    $manager = (new ReflectionClass(\App\Support\PluginManager::class))->newInstanceWithoutConstructor();
+    (new ReflectionProperty(\App\Support\PluginManager::class, 'db'))->setValue($manager, $db);
+    $incomplete = new ReflectionMethod(\App\Support\PluginManager::class, 'bundledSchemaIncomplete');
+    $check($incomplete->invoke($manager, $plugin) === true, 'the same-version pass sees that rows are still to be repaired');
     $schema = $plugin->ensureSchema();
+    $check($incomplete->invoke($manager, $plugin) === false, '… and nothing to do once they are, so it does not repeat');
     $check($schema['failed'] === [], 'ensureSchema() reports no failure');
     $check($scalar("SELECT deleted_at FROM espressioni WHERE id = {$e5}") === '2021-05-06 07:08:09', "the orphan gets the opera's deleted_at");
     $check($link($bookC)['espressione_id'] === null, 'the book is detached from the orphan');
