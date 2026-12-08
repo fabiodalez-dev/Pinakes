@@ -263,12 +263,10 @@ test.describe.serial('CSV import update-fields checkboxes (#380)', () => {
   });
 
   test('unchecked families are true no-ops and do not create orphan entities', async ({ page }) => {
-    test.setTimeout(150000);
+    test.setTimeout(300000);
     await loginAsAdmin(page);
 
-    const csv = 'id;titolo;isbn13;autori;traduttore;genere;editore;parole_chiave;descrizione\n'
-      + `${F_BOOK_ID};${TITLE_3};${F_ISBN_2};${AUTHOR_C};${TRANSLATOR_3};${GENRE_3};${PUBLISHER_3};${KW_3};${DESC_3}\n`;
-    const chunk = await runFieldsImport(page, csv, [
+    const everyFamily = [
       'authors',
       'contributors',
       'publisher',
@@ -287,7 +285,17 @@ test.describe.serial('CSV import update-fields checkboxes (#380)', () => {
       'prezzo',
       'collana',
       'dewey',
-    ]);
+    ];
+    const header = 'id;titolo;isbn13;autori;traduttore;genere;editore;parole_chiave;descrizione\n';
+    const rest = `${AUTHOR_C};${TRANSLATOR_3};${GENRE_3};${PUBLISHER_3};${KW_3};${DESC_3}\n`;
+    // Recognised by id and title, with another ISBN and other authors: none of
+    // them is written. (An id whose title, ISBN and authors are ALL of another
+    // book is another book: tests/review-0.9.7-beta4-imports.unit.php.)
+    let chunk = await runFieldsImport(page, `${header}${F_BOOK_ID};${TITLE_2};${F_ISBN_2};${rest}`, everyFamily);
+    expect(chunk.updated).toBe(1);
+    expect(dbQuery(`SELECT COUNT(*) FROM libri WHERE isbn13='${sqlEscape(F_ISBN_2)}'`)).toBe('0');
+    // Recognised by ISBN, with another title: the title is not written.
+    chunk = await runFieldsImport(page, `${header}${F_BOOK_ID};${TITLE_3};${F_ISBN};${rest}`, everyFamily);
     expect(chunk.updated).toBe(1);
 
     expect(bookField('isbn13')).toBe(F_ISBN);
