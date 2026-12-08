@@ -1147,10 +1147,6 @@ class LoanApprovalController
                 return $response->withHeader('Content-Type', 'application/json')->withStatus(400);
             }
 
-            // Snapshot AFTER the FOR UPDATE lock: taken earlier it could
-            // capture a concurrent transition and misattribute the diff.
-            $activityBefore = \App\Support\ActivityLog::loadLoanSnapshot($db, $loanId);
-
             // Eligibility is mutable: a reader may be suspended or their card
             // may expire after approval but before physically collecting the
             // copy. Recheck at the final hand-off while holding the user row, so
@@ -1160,9 +1156,6 @@ class LoanApprovalController
             $userLockStmt->bind_param('i', $utenteId);
             $userLockStmt->execute();
             $userLockStmt->close();
-            // Locking read: the audit snapshot above was this transaction's first
-            // plain read, so a plain one here would not see a suspension that
-            // committed while the lock was awaited.
             $eligibilityError = \App\Support\LoanEligibility::checkUser($db, $utenteId, true);
             if ($eligibilityError !== null) {
                 $db->rollback();
@@ -1172,6 +1165,10 @@ class LoanApprovalController
                 ]));
                 return $response->withHeader('Content-Type', 'application/json')->withStatus(403);
             }
+
+            // A plain read before the reader lock can make MariaDB reject that lock
+            // if the row changed after the transaction's snapshot was taken.
+            $activityBefore = \App\Support\ActivityLog::loadLoanSnapshot($db, $loanId);
 
             // Block if no copy assigned (data integrity issue - legacy/migration problem)
             if (empty($loan['copia_id'])) {
