@@ -487,7 +487,7 @@ unset($workspaceHeader);
           <p class="text-sm text-gray-500" id="custom-holidays-empty"><?= __("Nessuna festività della biblioteca.") ?></p>
         <?php else: ?>
           <div class="overflow-x-auto">
-            <table class="min-w-full divide-y divide-gray-200" id="custom-holidays">
+            <table class="min-w-full divide-y divide-gray-200 pk-stack-table" id="custom-holidays">
               <thead class="bg-gray-50">
                 <tr>
                   <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"><?= __("Nome") ?></th>
@@ -697,7 +697,7 @@ unset($workspaceHeader);
           </div>
         <?php else: ?>
           <div class="overflow-x-auto">
-            <table class="min-w-full divide-y divide-gray-200">
+            <table class="min-w-full divide-y divide-gray-200 pk-stack-table">
               <thead class="bg-gray-50">
                 <tr>
                   <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"><?= __("Periodo") ?></th>

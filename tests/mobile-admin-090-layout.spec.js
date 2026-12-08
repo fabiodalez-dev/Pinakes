@@ -49,6 +49,10 @@ test.describe.serial('0.9.0 admin pages on a phone', () => {
     sessionId = F.dbInt(`SELECT id FROM inventario_sessioni WHERE nome='${TAG} revisione'`);
     F.dbQuery(`INSERT INTO fornitori (nome, referente, email, telefono) VALUES ('${TAG} Libreria', 'Mario Rossi', 'ordini@example.test', '0612345678')`);
     supplierId = F.dbInt(`SELECT id FROM fornitori WHERE nome='${TAG} Libreria'`);
+    // Without a closure and a library holiday the calendar shows no table at all.
+    // Far away and suspended, so that no due date moves while the suite runs.
+    F.dbQuery(`INSERT INTO calendario_chiusure (data_inizio, data_fine, descrizione) VALUES ('2099-08-10', '2099-08-20', '${TAG} chiusura estiva')`);
+    F.dbQuery(`INSERT INTO festivita_personalizzate (nome, tipo, mese, giorno, attiva) VALUES ('${TAG} festa del patrono', 'fixed', 6, 29, 0)`);
     patron = F.createPatron(TAG);
     book = F.createTitle(`${TAG} mobile`, 'libro', 1);
     F.dbQuery(`UPDATE copie SET stato='prestato' WHERE id=${book.copyIds[0]}`);
@@ -56,6 +60,8 @@ test.describe.serial('0.9.0 admin pages on a phone', () => {
   });
 
   test.afterAll(async () => {
+    try { F.dbQuery(`DELETE FROM calendario_chiusure WHERE descrizione='${TAG} chiusura estiva'`); } catch { /* */ }
+    try { F.dbQuery(`DELETE FROM festivita_personalizzate WHERE nome='${TAG} festa del patrono'`); } catch { /* */ }
     try { F.dbQuery(`DELETE FROM inventario_sessioni WHERE id=${sessionId}`); } catch { /* */ }
     try { F.dbQuery(`DELETE FROM fornitori WHERE id=${supplierId}`); } catch { /* */ }
     try { F.dbQuery(`DELETE FROM movimenti_lettore WHERE utente_id=${patron.id}`); } catch { /* */ }
@@ -97,6 +103,18 @@ test.describe.serial('0.9.0 admin pages on a phone', () => {
     const prev = await page.locator('#calendar-prev').boundingBox();
     const next = await page.locator('#calendar-next').boundingBox();
     expect(prev && next && Math.abs(prev.y - next.y) < 4 && next.x > prev.x + prev.width).toBe(true);
+  });
+
+  test('the closures and the library holidays read as cards, with their buttons in reach', async ({ page }) => {
+    await F.loginAsAdmin(page);
+    await page.goto('/admin/calendar');
+    for (const [name, button] of [[`${TAG} chiusura estiva`, 'delete-closure'], [`${TAG} festa del patrono`, 'delete-custom-holiday']]) {
+      const row = page.locator('main table tbody tr', { hasText: name });
+      await expect(row).toBeVisible();
+      await expect(row.locator('td').nth(2).locator('.pk-stack-label')).toHaveText(/\S/);
+      const box = await row.locator(`[data-action="${button}"]`).boundingBox();
+      expect(box && box.x >= 0 && box.x + box.width <= page.viewportSize().width, `${button} inside the screen`).toBe(true);
+    }
   });
 
   test('a table stacks as cards, each value under its column name', async ({ page }) => {
