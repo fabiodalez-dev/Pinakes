@@ -472,6 +472,23 @@ unset($workspaceHeader);
 
 <script<?= csp_nonce_attr() ?>>
 document.addEventListener('DOMContentLoaded', function() {
+    // Same keys as the summary CsvImportController::processChunk() leaves for
+    // the page banner, so the popup and the banner agree in every language.
+    const T = <?= json_encode([
+        'summary' => __("%d libri importati, %d aggiornati"),
+        'authors' => __(", %d autori creati"),
+        'publishers' => __(", %d editori creati"),
+        'scraped' => __(", %d libri arricchiti con scraping"),
+        'errors' => __(", %d errori"),
+    ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+    const fmt = (format, ...args) => {
+        let next = 0;
+        return format.replace(/%%|%(?:([1-9]\d*)\$)?d/g, (placeholder, position) => {
+            if (placeholder === '%%') return '%';
+            const index = position === undefined ? next++ : Number(position) - 1;
+            return String(args[index] ?? '');
+        });
+    };
 
     if (typeof Uppy === 'undefined') {
         console.error('Uppy is not loaded! Check vendor.bundle.js');
@@ -629,11 +646,11 @@ document.addEventListener('DOMContentLoaded', function() {
                 // Complete!
                 updateProgress(100, <?= json_encode(__("Completato!"), JSON_HEX_TAG) ?>, '');
                 setTimeout(() => {
-                    let message = `Import completato: ${stats.imported} nuovi, ${stats.updated} aggiornati`;
-                    if (stats.authors_created > 0) message += `, ${stats.authors_created} autori creati`;
-                    if (stats.publishers_created > 0) message += `, ${stats.publishers_created} editori creati`;
-                    if (stats.scraped > 0) message += `, ${stats.scraped} arricchiti con scraping`;
-                    if (stats.errors > 0) message += `, ${stats.errors} errori`;
+                    let summary = fmt(T.summary, stats.imported, stats.updated);
+                    if (stats.authors_created > 0) summary += fmt(T.authors, stats.authors_created);
+                    if (stats.publishers_created > 0) summary += fmt(T.publishers, stats.publishers_created);
+                    if (stats.scraped > 0) summary += fmt(T.scraped, stats.scraped);
+                    if (stats.errors > 0) summary += fmt(T.errors, stats.errors);
 
                     // Append error details if available
                     const escapeHtml = (value) => String(value)
@@ -642,6 +659,7 @@ document.addEventListener('DOMContentLoaded', function() {
                         .replace(/>/g, '&gt;')
                         .replace(/"/g, '&quot;')
                         .replace(/'/g, '&#39;');
+                    let message = escapeHtml(summary);
 
                     if (stats.error_details.length > 0) {
                         const maxShow = 10;
