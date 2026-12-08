@@ -647,6 +647,13 @@ class ReservationsAdminController
                 return $response->withHeader('Location', url('/admin/reservations/create') . '?error=book_not_found')->withStatus(302);
             }
 
+            // Canonical lock order: book -> reader -> duplicate checks
+            // (why: see PrestitiController::store()).
+            $userLockStmt = $db->prepare('SELECT id FROM utenti WHERE id = ? FOR UPDATE');
+            $userLockStmt->bind_param('i', $utenteId);
+            $userLockStmt->execute();
+            $userLockStmt->close();
+
             $dupReservationStmt = $db->prepare("
                 SELECT id
                 FROM prenotazioni
@@ -682,10 +689,6 @@ class ReservationsAdminController
             }
             $dupLoanStmt->close();
 
-            $userLockStmt = $db->prepare('SELECT id FROM utenti WHERE id = ? FOR UPDATE');
-            $userLockStmt->bind_param('i', $utenteId);
-            $userLockStmt->execute();
-            $userLockStmt->close();
             // Borrower scope on the write as well as on the picker (createForm):
             // a custom role queues reservations for reader accounts only (the
             // app's create delegates here too). Same answer as an account that

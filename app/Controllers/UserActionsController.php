@@ -801,12 +801,18 @@ class UserActionsController
             }
             $lockStmt->close();
 
-            // Every read from here to the patron's row lock is a locking one.
-            // The availability check further down is made of plain reads, and
-            // the first plain read creates the REPEATABLE READ snapshot: made
-            // before that lock, the reservation and active-loan limits counted
-            // under it would miss what a parallel request of the same reader
-            // (for another title) committed while this one waited for the lock.
+            // Canonical lock order: book -> reader -> duplicate checks
+            // (why: see PrestitiController::store()).
+            // No plain read before the patron's row lock either: the first one
+            // creates the REPEATABLE READ snapshot and, made before that lock, the
+            // reservation and active-loan limits counted under it would miss what a
+            // parallel request of the same reader (for another title) committed
+            // while this one waited for the lock.
+            $userLockStmt = $db->prepare("SELECT id FROM utenti WHERE id = ? FOR UPDATE");
+            $userLockStmt->bind_param('i', $utenteId);
+            $userLockStmt->execute();
+            $userLockStmt->get_result();
+            $userLockStmt->close();
 
             // Check for existing active loan from this user for this book:
             // predicato unico in LoanMultiplicityPolicy (dedup dei 3 entry-point).
@@ -837,11 +843,6 @@ class UserActionsController
             // Revalidate eligibility while holding the user row. The fast check
             // before the transaction improves feedback, but an administrator can
             // suspend the patron between that check and this INSERT.
-            $userLockStmt = $db->prepare("SELECT id FROM utenti WHERE id = ? FOR UPDATE");
-            $userLockStmt->bind_param('i', $utenteId);
-            $userLockStmt->execute();
-            $userLockStmt->get_result();
-            $userLockStmt->close();
             if (($eligibilityError = \App\Support\LoanEligibility::checkUser($db, $utenteId, true)) !== null) {
                 $db->rollback();
                 // debt_block keeps its own message; any other refusal is not_eligible.
@@ -1095,12 +1096,17 @@ class UserActionsController
             }
             $lockStmt->close();
 
-            // Every read from here to the patron's row lock is a locking one
-            // (the duplicate-reservation check, a plain read, comes after it).
-            // The first plain read creates the REPEATABLE READ snapshot: made
-            // before that lock, the reservation limit counted under it would
-            // miss a reservation the same reader queued for another title
-            // while this request waited for the lock.
+            // Canonical lock order: book -> reader -> duplicate checks
+            // (why: see PrestitiController::store()).
+            // No plain read before the patron's row lock either: the first one
+            // creates the REPEATABLE READ snapshot and, made before that lock, the
+            // reservation limit counted under it would miss a reservation the same
+            // reader queued for another title while this request waited for it.
+            $userLockStmt = $db->prepare("SELECT id FROM utenti WHERE id = ? FOR UPDATE");
+            $userLockStmt->bind_param('i', $utenteId);
+            $userLockStmt->execute();
+            $userLockStmt->get_result();
+            $userLockStmt->close();
 
             // Prestito aperto sullo stesso titolo: predicato unico in
             // LoanMultiplicityPolicy (dedup). operationWillBindCopy=false — una
@@ -1112,11 +1118,6 @@ class UserActionsController
 
             // Revalidate under the user lock so a concurrent suspension/card
             // expiry cannot race the pre-transaction eligibility check.
-            $userLockStmt = $db->prepare("SELECT id FROM utenti WHERE id = ? FOR UPDATE");
-            $userLockStmt->bind_param('i', $utenteId);
-            $userLockStmt->execute();
-            $userLockStmt->get_result();
-            $userLockStmt->close();
             if (($eligibilityError = \App\Support\LoanEligibility::checkUser($db, $utenteId, true)) !== null) {
                 $db->rollback();
                 // debt_block keeps its own message; any other refusal is not_eligible.

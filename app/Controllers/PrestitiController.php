@@ -369,12 +369,28 @@ class PrestitiController
                 return $response->withHeader('Location', url('/admin/loans/create') . '?error=book_not_found')->withStatus(302);
             }
 
+            // The reader's row right after the book's, before the duplicate checks.
+            // Those are locking reads by book AND reader: when MySQL serves them
+            // from the reader index they also lock the gap where the reader's next
+            // reservation goes, so taking this lock after them deadlocks with a
+            // request of the same reader for another title. Every path that
+            // creates or edits a loan or a reservation uses this order:
+            // book -> reader -> duplicate checks.
+            // The book lock only excludes requests for the SAME book: this one also
+            // keeps two loans of the reader on different books from both passing
+            // the limit. Il lock è INCONDIZIONATO (M7): prima viveva nel ramo
+            // maxLoans>0, quindi con il default 0 un utente_id inesistente arrivava
+            // all'INSERT e moriva sulla FK con un 500 invece di un errore pulito.
+            $userLockStmt = $db->prepare("SELECT id FROM utenti WHERE id = ? FOR UPDATE");
+            $userLockStmt->bind_param('i', $utente_id);
+            $userLockStmt->execute();
+            $userLockStmt->get_result();
+            $userLockStmt->close();
+
             // By default the historical borrower/title uniqueness rule remains.
             // The opt-in policy relaxes it only for this staff flow, which always
             // resolves and locks a physical copy before INSERT. Pending/copyless
             // commitments still block, as do active queue reservations below.
-            // (Every read up to the borrower's row lock is a locking one: see
-            // the note on $multiplicityPolicy above.)
             if ($multiplicityPolicy->hasBlockingLoan($libro_id, $utente_id, true)) {
                 $db->rollback();
                 return $response->withHeader('Location', url('/admin/loans/create') . '?error=duplicate_reservation')->withStatus(302);
@@ -396,19 +412,6 @@ class PrestitiController
                 return $response->withHeader('Location', url('/admin/loans/create') . '?error=duplicate_reservation')->withStatus(302);
             }
             $dupReservationStmt->close();
-
-            // Serialize concurrent same-user requests: the libri lock above only
-            // mutually-excludes requests for the SAME book, so two store() calls
-            // for the same user on different books could both read activeCount
-            // below the limit and both insert. Locking the user row prevents it.
-            // Il lock è INCONDIZIONATO (M7): prima viveva nel ramo maxLoans>0,
-            // quindi con il default 0 un utente_id inesistente arrivava all'INSERT
-            // e moriva sulla FK con un 500 invece di un errore pulito.
-            $userLockStmt = $db->prepare("SELECT id FROM utenti WHERE id = ? FOR UPDATE");
-            $userLockStmt->bind_param('i', $utente_id);
-            $userLockStmt->execute();
-            $userLockStmt->get_result();
-            $userLockStmt->close();
 
             // Borrower scope on the write, not only on the picker: a custom role
             // records loans for reader accounts only, never for an administrator

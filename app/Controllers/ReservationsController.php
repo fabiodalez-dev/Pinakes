@@ -380,6 +380,14 @@ class ReservationsController
             }
             $stmt->close();
 
+            // Canonical lock order: book -> reader -> duplicate checks
+            // (why: see PrestitiController::store()).
+            $userLockStmt = $this->db->prepare("SELECT id FROM utenti WHERE id = ? FOR UPDATE");
+            $userLockStmt->bind_param('i', $userId);
+            $userLockStmt->execute();
+            $userLockStmt->get_result();
+            $userLockStmt->close();
+
             // Check for existing active loan from this user for this book:
             // predicato unico in LoanMultiplicityPolicy (dedup dei 3 entry-point,
             // dentro la transazione dopo il lock per evitare il TOCTOU).
@@ -408,14 +416,9 @@ class ReservationsController
             }
             $dupReservationStmt->close();
 
-            // The pre-transaction eligibility check is only a fast fail. Lock
-            // and re-check the patron before creating the durable request so a
-            // concurrent suspension/card expiry cannot slip through the gap.
-            $userLockStmt = $this->db->prepare("SELECT id FROM utenti WHERE id = ? FOR UPDATE");
-            $userLockStmt->bind_param('i', $userId);
-            $userLockStmt->execute();
-            $userLockStmt->get_result();
-            $userLockStmt->close();
+            // The pre-transaction eligibility check is only a fast fail: re-check
+            // the patron, whose row is locked above, before creating the durable
+            // request, so a concurrent suspension/card expiry cannot slip through.
             $eligibilityError = \App\Support\LoanEligibility::checkUser($this->db, $userId, true);
             if ($eligibilityError !== null) {
                 $this->db->rollback();

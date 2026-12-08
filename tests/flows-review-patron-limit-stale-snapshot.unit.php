@@ -29,6 +29,9 @@ declare(strict_types=1);
  *   8 pickup               confirmPickup(), a charge over the debt threshold meanwhile
  *   9 pickup               confirmPickup(), the debt paid meanwhile
  *  10 pickup               confirmPickup(), the patron type (debt threshold) changed meanwhile
+ *  11 lock order           every path that creates a loan or a reservation locks book, reader,
+ *                          then the duplicate checks: at the reader lock it holds nothing that
+ *                          makes the same reader's reservation of another title wait
  *
  * Fresh isolated schema (SettingsReview25 harness: real controllers, two
  * real MySQL sessions, production triggers); creates and drops its own
@@ -173,10 +176,10 @@ $cases['1 desk loan: the limit counts the loan another desk recorded while this 
     $mine = $t->book();
     $theirs = $t->book();
     $committed = false;
-    // The desk's own locking reads on this reader's loans would make the
-    // competing INSERT wait, so the competitor commits one step earlier:
-    // after the book lock, before the first of those reads.
-    $t->db->beforeBorrowerTitleLock = static function () use ($t, $theirs, &$committed): void {
+    // Also the lock order: were the desk's locking reads on this reader's loans
+    // and reservations taken before the reader's row, they would hold up the
+    // competitor here (and the two would deadlock).
+    $t->db->beforeUserLock = static function () use ($t, $theirs, &$committed): void {
         frplCompetingLoan($t, $theirs, $t->reader);
         $committed = true;
     };
@@ -216,8 +219,7 @@ $cases['3 reader request: no request is stored once the limit is reached meanwhi
     $mine = $t->book();
     $theirs = $t->book();
     $committed = false;
-    // As in case 1: before the request's own locking reads on this reader's loans.
-    $t->db->beforeBorrowerTitleLock = static function () use ($t, $theirs, &$committed): void {
+    $t->db->beforeUserLock = static function () use ($t, $theirs, &$committed): void {
         frplCompetingLoan($t, $theirs, $t->reader);
         $committed = true;
     };
@@ -238,7 +240,7 @@ $cases['4 reader reservation: the reservation limit counts the one queued meanwh
     $theirs = $t->book();
     $t->loan($theirs, $t->day(5), ['reader' => $t->secondReader, 'start' => $t->day(-2)]);
     $committed = false;
-    $t->db->beforeBorrowerTitleLock = static function () use ($t, $theirs, $reader, &$committed): void {
+    $t->db->beforeUserLock = static function () use ($t, $theirs, $reader, &$committed): void {
         $t->other->query("INSERT INTO prenotazioni (libro_id,utente_id,data_inizio_richiesta,data_fine_richiesta,data_scadenza_prenotazione,stato,queue_position)
             VALUES ({$theirs['id']},{$reader},'{$t->day(10)}','{$t->day(20)}','{$t->day(20)} 23:59:59','attiva',1)");
         $committed = true;
@@ -374,6 +376,67 @@ $cases['10 pickup: a patron type changed while the desk waited applies its own d
     $response = (new LoanApprovalController())->confirmPickup($t->request('/admin/loans/confirm-pickup', ['loan_id' => $loan]), new Response(), $t->db);
     SettingsReview25::check($moved, 'The patron type change must commit before the patron lock');
     SettingsReview25::eq($t->scalar("SELECT stato FROM prestiti WHERE id={$loan}"), 'da_ritirare', 'A 5.00 debt over the new type\'s 1.00 threshold blocks the hand-off: ' . (string) $response->getBody());
+};
+
+$cases['11 lock order: at the reader lock, nothing yet makes the same reader\'s other reservation wait'] = static function (SettingsReview25 $t): void {
+    require_once dirname(__DIR__) . '/storage/plugins/ncip-server/NcipServerPlugin.php';
+    $ncip = static function (string $method, array $arguments) use ($t): void {
+        $plugin = (new ReflectionClass(\App\Plugins\NcipServer\NcipServerPlugin::class))->newInstanceWithoutConstructor();
+        (new ReflectionProperty($plugin, 'db'))->setValue($plugin, $t->db);
+        (new ReflectionMethod($plugin, $method))->invokeArgs($plugin, $arguments);
+    };
+    $paths = [
+        'desk loan' => static fn (array $b) => (new PrestitiController())->store($t->request('/admin/loans/store', [
+            'utente_id' => (string) $t->reader, 'libro_id' => (string) $b['id'], 'copy_code' => '',
+            'data_prestito' => $t->today, 'data_scadenza' => $t->day(14), 'consegna_immediata' => '1',
+            'loan_submission_token' => OneTimeFormToken::issue('loan.create'),
+        ]), new Response(), $t->db),
+        'desk reservation' => static fn (array $b) => (new ReservationsAdminController())->store($t->request('/admin/reservations/store', [
+            'utente_id' => (string) $t->reader, 'libro_id' => (string) $b['id'],
+            'data_prenotazione' => $t->day(10), 'data_scadenza' => $t->day(20),
+        ]), new Response(), $t->db),
+        'reader request' => static function (array $b) use ($t): void {
+            frplAsReader($t->reader);
+            (new UserActionsController())->loan($t->request('/user/loan', ['libro_id' => (string) $b['id']]), new Response(), $t->db);
+        },
+        'reader reservation' => static function (array $b) use ($t): void {
+            frplAsReader($t->reader);
+            (new UserActionsController())->reserve($t->request('/user/reserve', ['libro_id' => (string) $b['id'], 'desired_date' => $t->day(10)]), new Response(), $t->db);
+        },
+        'book page request' => static function (array $b) use ($t): void {
+            frplAsReader($t->reader);
+            (new \App\Controllers\ReservationsController($t->db))->createReservation(
+                $t->request('/api/libro/' . $b['id'] . '/reservation', ['start_date' => $t->day(1), 'end_date' => $t->day(10)]), new Response(), ['id' => $b['id']]);
+        },
+        'NCIP CheckOutItem' => static function (array $b) use ($t, $ncip): void {
+            $due = $t->day(14);
+            $why = null;
+            $ncip('createLoanAtomic', [$b['id'], $t->reader, &$due, $t->operator, &$why]);
+        },
+        'NCIP RequestItem' => static function (array $b) use ($t, $ncip): void {
+            $why = null;
+            $ncip('createRequestItemNcip', [$b['id'], $t->reader, null, 'lock-order', &$why]);
+        },
+    ];
+    $held = [];
+    foreach ($paths as $name => $run) {
+        $t->reset();
+        $mine = $t->book();
+        $theirs = $t->book();
+        $reached = false;
+        $t->db->beforeUserLock = static function () use ($t, $theirs, $name, &$reached, &$held): void {
+            $reached = true;
+            try {
+                $t->other->query("INSERT INTO prenotazioni (libro_id,utente_id,data_inizio_richiesta,data_fine_richiesta,data_scadenza_prenotazione,stato,queue_position)
+                    VALUES ({$theirs['id']},{$t->reader},'{$t->day(10)}','{$t->day(20)}','{$t->day(20)} 23:59:59','attiva',1)");
+            } catch (mysqli_sql_exception $e) {
+                $held[] = $name . ' (' . $e->getCode() . ')';
+            }
+        };
+        $run($mine);
+        SettingsReview25::check($reached, $name . ' must reach the reader lock');
+    }
+    SettingsReview25::eq($held, [], 'Paths that hold the reader\'s reservations before the reader\'s row');
 };
 
 if (realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? '')) !== __FILE__) {

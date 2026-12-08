@@ -1942,6 +1942,13 @@ class NcipServerPlugin
                 return null;
             }
 
+            // Canonical lock order: book -> reader -> duplicate checks
+            // (why: see PrestitiController::store()).
+            $userLock = $this->db->prepare('SELECT id FROM utenti WHERE id = ? FOR UPDATE');
+            $userLock->bind_param('i', $userId);
+            $userLock->execute();
+            $userLock->close();
+
             // NCIP ItemId is currently a title-level libri.id, not a physical
             // copy identifier, and CheckOutItem carries no request idempotency
             // key. Keep this path strict even when the interactive staff UI
@@ -1966,10 +1973,6 @@ class NcipServerPlugin
                 return null;
             }
 
-            $userLock = $this->db->prepare('SELECT id FROM utenti WHERE id = ? FOR UPDATE');
-            $userLock->bind_param('i', $userId);
-            $userLock->execute();
-            $userLock->close();
             if (\App\Support\LoanEligibility::checkUser($this->db, $userId) !== null) {
                 $failureReason = 'ineligible';
                 $this->db->rollback();
@@ -2181,6 +2184,13 @@ class NcipServerPlugin
                 return null;
             }
 
+            // Canonical lock order: book -> reader -> duplicate checks
+            // (why: see PrestitiController::store()).
+            $userLock = $this->db->prepare('SELECT id FROM utenti WHERE id = ? FOR UPDATE');
+            $userLock->bind_param('i', $userId);
+            $userLock->execute();
+            $userLock->close();
+
             // A RequestItem is a BARE request (no copy is bound), so the
             // multiplicity policy stays strict regardless of the opt-in —
             // operationWillBindCopy=false reproduces exactly the historical
@@ -2204,10 +2214,6 @@ class NcipServerPlugin
                 return null;
             }
 
-            $userLock = $this->db->prepare('SELECT id FROM utenti WHERE id = ? FOR UPDATE');
-            $userLock->bind_param('i', $userId);
-            $userLock->execute();
-            $userLock->close();
             if (\App\Support\LoanEligibility::checkUser($this->db, $userId) !== null) {
                 $failureReason = 'ineligible';
                 $this->db->rollback();
