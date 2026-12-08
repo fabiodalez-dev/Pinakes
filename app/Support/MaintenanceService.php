@@ -122,10 +122,14 @@ class MaintenanceService
      * 0.9.7: the repairs of stored settings. An update from the admin page still
      * runs the previous release's Updater (already in memory), which does not
      * know them: this pass is where those installs get them. Idempotent; each
-     * one logs its own failure and is tried again.
+     * one logs its own failure and is tried again. Without an encryption key
+     * neither can do anything: not even tried, or every pass would log an error.
      */
     private function repairStoredSettings(): void
     {
+        if (!SettingsEncryption::isAvailable()) {
+            return;
+        }
         Updater::runSettingsBackfills($this->db);
     }
 
