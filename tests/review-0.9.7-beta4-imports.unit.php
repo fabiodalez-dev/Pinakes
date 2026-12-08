@@ -196,24 +196,20 @@ $json = $send('application/json');
 $t->check($json->getStatusCode() === 429 && is_array(json_decode((string) $json->getBody(), true)), 'a script keeps the JSON answer');
 
 $t->section('D. The maintenance pass runs the settings repairs');
-$saved = $db->query("SELECT setting_value FROM system_settings WHERE category='contacts' AND setting_key='recaptcha_secret_key'")->fetch_row();
-$t->onCleanup(static function () use ($db, $saved): void {
-    $db->query("DELETE FROM system_settings WHERE category='contacts' AND setting_key='recaptcha_secret_key'");
-    if ($saved !== null) {
-        $stmt = $db->prepare("INSERT INTO system_settings (category, setting_key, setting_value) VALUES ('contacts', 'recaptcha_secret_key', ?)");
-        $stmt->bind_param('s', $saved[0]);
-        $stmt->execute();
-    }
-    \App\Support\ConfigStore::clearCache();
-});
-$db->query("REPLACE INTO system_settings (category, setting_key, setting_value) VALUES ('contacts', 'recaptcha_secret_key', 'clear-text-secret')");
-// A key of this process only: the slot's .env may have none.
-$_ENV['PLUGIN_ENCRYPTION_KEY'] = 'beta4-' . $t->run;
-putenv('PLUGIN_ENCRYPTION_KEY=' . $_ENV['PLUGIN_ENCRYPTION_KEY']);
-$source = new ReflectionMethod(\App\Support\MaintenanceService::class, 'repairStoredSettings');
-$source->invoke(new \App\Support\MaintenanceService($db));
-$stored = (string) $t->scalar("SELECT setting_value FROM system_settings WHERE category='contacts' AND setting_key='recaptcha_secret_key'");
-$t->check(str_starts_with($stored, 'ENC:'), 'a reCAPTCHA secret left in clear text is encrypted');
+// On a throw-away database: the repairs rewrite settings with this process's key.
+require_once __DIR__ . '/helpers/hardening-sandbox-db.php';
+$sandbox = hardeningSandboxDb('b4rep');
+if ($sandbox === null) {
+    $t->check(false, 'sandbox database available');
+} else {
+    $t->onCleanup($sandbox['drop']);
+    $_ENV['PLUGIN_ENCRYPTION_KEY'] = 'beta4-' . $t->run;
+    putenv('PLUGIN_ENCRYPTION_KEY=' . $_ENV['PLUGIN_ENCRYPTION_KEY']);
+    $sandbox['db']->query("INSERT INTO system_settings (category, setting_key, setting_value) VALUES ('contacts', 'recaptcha_secret_key', 'clear-text-secret')");
+    (new ReflectionMethod(\App\Support\MaintenanceService::class, 'repairStoredSettings'))->invoke(new \App\Support\MaintenanceService($sandbox['db']));
+    $stored = (string) $sandbox['db']->query("SELECT setting_value FROM system_settings WHERE category='contacts' AND setting_key='recaptcha_secret_key'")->fetch_row()[0];
+    $t->check(str_starts_with($stored, 'ENC:'), 'a reCAPTCHA secret left in clear text is encrypted');
+}
 $sweep = (string) file_get_contents($t->root . '/app/Support/MaintenanceService.php');
 $t->check(substr_count($sweep, '$this->repairStoredSettings()') === 1, 'and runAll() calls it');
 
