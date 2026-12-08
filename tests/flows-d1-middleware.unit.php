@@ -210,7 +210,7 @@ try {
     // ─────────────────────────────────────────────────────────────────────
     $resetSession();
     $form = ['Accept' => 'text/html,application/xhtml+xml', 'Content-Type' => 'application/x-www-form-urlencoded'];
-    $limit = new RateLimitMiddleware(1, 60, 'flows-d1-' . $tag . '-form');
+    $limit = new RateLimitMiddleware(1, 60, 'flows-d1-' . $tag . '-form', RateLimitMiddleware::SAME_PAGE);
     $limit->process(flowsRequest('POST', '/pinakes' . $login, ['email' => 'x'], $form), $handler);
     [$ok, $r] = $reached(static fn () => $limit->process(flowsRequest('POST', '/pinakes' . $login, ['email' => 'x'], $form), $handler));
     $location = $r->getHeaderLine('Location');
@@ -219,7 +219,7 @@ try {
     flowsCheck(str_starts_with($location, '/pinakes' . $login) && str_contains($location, 'error=rate_limit'),
         'M8.2 … back to the same page with error=rate_limit', $location);
 
-    $limit = new RateLimitMiddleware(1, 60, 'flows-d1-' . $tag . '-reset');
+    $limit = new RateLimitMiddleware(1, 60, 'flows-d1-' . $tag . '-reset', RateLimitMiddleware::SAME_PAGE);
     $resetPath = '/pinakes' . RouteTranslator::route('reset_password');
     $referer = 'https://library.example' . $resetPath . '?token=abc123';
     $limit->process(flowsRequest('POST', $resetPath, ['token' => 'abc123'], $form + ['Referer' => $referer]), $handler);
@@ -227,7 +227,7 @@ try {
     $location = $r->getHeaderLine('Location');
     flowsCheck(str_contains($location, 'token=abc123') && str_contains($location, 'error=rate_limit') && str_starts_with($location, $resetPath),
         'M8.3 the page the form came from keeps its own query (the reset token)', $location);
-    $limit = new RateLimitMiddleware(1, 60, 'flows-d1-' . $tag . '-foreign');
+    $limit = new RateLimitMiddleware(1, 60, 'flows-d1-' . $tag . '-foreign', RateLimitMiddleware::SAME_PAGE);
     $foreign = $form + ['Referer' => 'https://evil.example/somewhere?x=1'];
     $limit->process(flowsRequest('POST', $resetPath, [], $foreign), $handler);
     [, $r] = $reached(static fn () => $limit->process(flowsRequest('POST', $resetPath, [], $foreign), $handler));
@@ -243,6 +243,24 @@ try {
     $limit->process(flowsRequest('GET', '/pinakes/admin/books/export/csv', [], ['Accept' => 'text/html']), $handler);
     [$ok, $r] = $reached(static fn () => $limit->process(flowsRequest('GET', '/pinakes/admin/books/export/csv', [], ['Accept' => 'text/html']), $handler));
     flowsCheck(!$ok && $r->getStatusCode() === 429, 'M8.6 a GET over the limit keeps 429 (a redirect to itself would loop)');
+
+    // Most limited routes accept only POST: sent back there, the browser lands
+    // on a "method not allowed" page. Only a route that names its page redirects.
+    $limit = new RateLimitMiddleware(1, 60, 'flows-d1-' . $tag . '-post-only');
+    $limit->process(flowsRequest('POST', '/pinakes/admin/loans/bulk-recall', ['ids' => '1'], $form), $handler);
+    [$ok, $r] = $reached(static fn () => $limit->process(flowsRequest('POST', '/pinakes/admin/loans/bulk-recall', ['ids' => '1'], $form), $handler));
+    flowsCheck(!$ok && $r->getStatusCode() === 429 && $r->getHeaderLine('Location') === '', 'M8.7 a form posted to a POST-only route is not redirected to it',
+        $r->getStatusCode() . ' ' . $r->getHeaderLine('Location'));
+
+    // The real registrations: every page that sends a form back must answer a
+    // GET and word the error (login, register, forgot and reset password, contacts).
+    $routes = (string) file_get_contents(dirname(__DIR__) . '/app/Routes/web.php');
+    foreach (['login' => 'login', 'register' => 'register', 'forgot_password' => 'forgot-password', 'reset_password' => 'reset-password'] as $action => $view) {
+        $registered = preg_match_all("/RateLimitMiddleware\\(\\d+, \\d+, '{$action}'([^)]*)\\)/", $routes, $found);
+        flowsCheck($registered > 0 && array_unique($found[1]) === [', \\App\\Middleware\\RateLimitMiddleware::SAME_PAGE'],
+            "M8.8 {$action}: every registration goes back to its own page", json_encode($found[1]));
+        flowsCheck(str_contains((string) file_get_contents(dirname(__DIR__) . "/app/Views/auth/{$view}.php"), "'rate_limit'"), "M8.8 … which words error=rate_limit");
+    }
 } catch (Throwable $e) {
     flowsCheck(false, 'uncaught ' . get_class($e) . ': ' . $e->getMessage() . ' @ ' . basename($e->getFile()) . ':' . $e->getLine());
 } finally {

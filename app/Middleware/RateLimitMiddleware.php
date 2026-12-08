@@ -12,6 +12,9 @@ use App\Support\RateLimiter;
 
 class RateLimitMiddleware implements MiddlewareInterface
 {
+    /** $formRedirectRoute for a path that answers a GET with the form and words error=rate_limit. */
+    public const SAME_PAGE = '';
+
     private int $maxAttempts;
     private int $window; // in seconds
     private ?string $actionKey;
@@ -19,10 +22,12 @@ class RateLimitMiddleware implements MiddlewareInterface
 
     /**
      * @param string|null $formRedirectRoute Where a browser FORM over the
-     *        limit is sent, as an application route without the base path
-     *        (e.g. the contacts page for the POST-only contact submit route).
-     *        Null keeps the default: back to the path the form was posted to,
-     *        which is right wherever that path also answers a GET.
+     *        limit is sent: SAME_PAGE for the path it was posted to, or an
+     *        application route without the base path (e.g. the contacts page
+     *        for the POST-only contact submit route). Only for a page that
+     *        words error=rate_limit. Null, the default, answers the plain 429:
+     *        most limited routes accept only POST, and a browser sent back to
+     *        one of them lands on a "method not allowed" page.
      */
     public function __construct(int $maxAttempts = 10, int $window = 900, ?string $actionKey = null, ?string $formRedirectRoute = null) // 15 minutes default
     {
@@ -116,12 +121,15 @@ class RateLimitMiddleware implements MiddlewareInterface
      * neither XHR nor asking for JSON. A fetch() sends Accept: *\/* and keeps
      * the JSON 429; a GET is never redirected (to itself: a loop).
      *
-     * The target is the page the form was posted to, with error=rate_limit. If
+     * The target is the page the route registration names, with error=rate_limit. If
      * the Referer is that same page its query string is kept, so the reset
      * form comes back with the token it needs; any other Referer is ignored.
      */
-    private static function formRedirectTarget(Request $request, ?string $formRedirectRoute = null): ?string
+    private static function formRedirectTarget(Request $request, ?string $formRedirectRoute): ?string
     {
+        if ($formRedirectRoute === null) {
+            return null;
+        }
         $accept = $request->getHeaderLine('Accept');
         if (strtoupper($request->getMethod()) !== 'POST'
             || !str_contains($accept, 'text/html')
@@ -131,7 +139,7 @@ class RateLimitMiddleware implements MiddlewareInterface
         }
 
         $path = $request->getUri()->getPath();
-        if ($formRedirectRoute !== null) {
+        if ($formRedirectRoute !== self::SAME_PAGE) {
             // A route that only accepts POST has no page of its own to go back
             // to: the GET the browser makes next would be a 404/405. The route
             // registration names the page that shows the form instead. It is

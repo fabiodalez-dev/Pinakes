@@ -83,7 +83,7 @@ class AuthController
         $pairKey = self::loginPairKey($accountKey, $clientIp);
         if ($email !== '' && RateLimiter::isLimited($pairKey, self::PAIR_MAX_FAILURES, self::PAIR_WINDOW_SECONDS, false)) {
             Log::security('login.pair_rate_limited', ['ip' => $clientIp]);
-            return \App\Middleware\RateLimitMiddleware::limitedResponse($request, self::PAIR_WINDOW_SECONDS);
+            return \App\Middleware\RateLimitMiddleware::limitedResponse($request, self::PAIR_WINDOW_SECONDS, \App\Middleware\RateLimitMiddleware::SAME_PAGE);
         }
 
         $row = null;
