@@ -151,9 +151,6 @@ try {
 
     logMessage("Database connected successfully");
 
-    // Initialize maintenance service (cron should always run without cooldown)
-    $maintenance = new MaintenanceService($db);
-
     // Run all maintenance tasks
     logMessage("Running all maintenance tasks...");
     // The notifications cron holds the same lock while it sends its e-mails and
@@ -165,7 +162,7 @@ try {
             $lockWait = (int) $match[1];
         }
     }
-    $results = $maintenance->runAll($lockWait);
+    $results = (new MaintenanceService($db, $lockWait))->runAll();
 
     // The maintenance lock was still busy after the wait: runAll() did nothing
     // and returned only the skip marker, none of the counters read below. Not a

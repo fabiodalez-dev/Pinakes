@@ -28,8 +28,9 @@ class MaintenanceService
      * Create a new MaintenanceService instance
      *
      * @param mysqli $db Database connection
+     * @param int $lockWaitSeconds How long to wait for a run in progress. Web requests use zero.
      */
-    public function __construct(mysqli $db)
+    public function __construct(mysqli $db, private int $lockWaitSeconds = 0)
     {
         $this->db = $db;
     }
@@ -152,12 +153,9 @@ class MaintenanceService
      * overdue loan updates, expired pickups, notifications, and ICS calendar generation.
      * Each task is wrapped in try-catch to prevent failures from blocking others.
      *
-     * @param int $lockWaitSeconds How long to wait for a run in progress to end.
-     *        0 for a web request; the cron waits, because the notifications cron
-     *        holds the same lock and does none of this work.
      * @return array{skipped: true, reason: 'in_progress'}|array{scheduled_loans_activated: int, invalid_ready_pickups_repaired: int, expired_waitlist_reservations: int, reservations_converted: int, expired_reservations: int, expired_pickups: int, overdue_loans_updated: int, expiration_warnings: int, overdue_notifications: int, loan_recalls: int, pickup_reminders: int, card_expiry_warnings: int, wishlist_notifications: int, reservation_notifications_retried: int, pickup_notifications_retried: int, queued_emails_retried: int, ics_generated: bool, attendance_purged?: int, holiday_rows_added?: int, due_dates_moved?: int, errors: array} Results for each maintenance task, or the skip marker when another connection holds the maintenance lock
      */
-    public function runAll(int $lockWaitSeconds = 0): array
+    public function runAll(): array
     {
         // Lock condiviso per l'INTERA esecuzione (review #416): il claim
         // timestamp di runIfNeeded() marca l'inizio ma non protegge la durata —
@@ -169,7 +167,7 @@ class MaintenanceService
         // Copre OGNI punto d'ingresso: bottone admin, login-hook e cron.
         $haveLock = null; // true = acquisito, false = occupato, null = indeterminabile (fail-open)
         try {
-            $lockRes = $this->db->query("SELECT GET_LOCK(CONCAT('pinakes_maintenance_', DATABASE()), " . max(0, $lockWaitSeconds) . ')');
+            $lockRes = $this->db->query("SELECT GET_LOCK(CONCAT('pinakes_maintenance_', DATABASE()), " . max(0, $this->lockWaitSeconds) . ')');
             $lockRow = $lockRes instanceof \mysqli_result ? $lockRes->fetch_row() : null;
             if (is_array($lockRow)) {
                 $haveLock = ((int) ($lockRow[0] ?? 0)) === 1;
