@@ -30,7 +30,7 @@ use mysqli;
  *
  * Idempotent (aligned rows are not rewritten; an install with neither row is
  * left without them) and never throws: a failure is logged and reported with
- * false so the next upgrade run retries it.
+ * false so the next maintenance pass or upgrade run retries it.
  */
 final class Z39ServerSwitchBackfill
 {
@@ -52,6 +52,20 @@ final class Z39ServerSwitchBackfill
             $hasEnableServer = array_key_exists('enable_server', $settings);
             if (!$hasServerEnabled && !$hasEnableServer) {
                 return true; // never configured: the endpoint is off, leave it so
+            }
+
+            // A value that cannot be decrypted reads as '' (off). With the key
+            // missing or changed for a while, writing that back would turn the
+            // server off for good: leave the rows until they can be read.
+            $stmt = $db->prepare("SELECT setting_key FROM plugin_settings WHERE plugin_id = ? AND setting_key IN ('server_enabled', 'enable_server') AND setting_value LIKE 'ENC:%'");
+            $stmt->bind_param('i', $pluginId);
+            $stmt->execute();
+            $encrypted = array_column($stmt->get_result()->fetch_all(MYSQLI_ASSOC), 'setting_key');
+            $stmt->close();
+            foreach ($encrypted as $key) {
+                if (($settings[$key] ?? '') === '') {
+                    return false;
+                }
             }
 
             // Same reading as storage/plugins/z39-server/endpoint.php.

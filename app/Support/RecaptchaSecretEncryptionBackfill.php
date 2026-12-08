@@ -25,7 +25,7 @@ use mysqli;
  *  - an empty value or a missing row is left alone (no secret: no reCAPTCHA);
  *  - without an encryption key nothing is written and false is returned: the
  *    clear text stays readable and the forms keep verifying, and the next
- *    upgrade run tries again.
+ *    maintenance pass or upgrade run tries again.
  * It never throws — a failure is logged and reported as false.
  */
 final class RecaptchaSecretEncryptionBackfill

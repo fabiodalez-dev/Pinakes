@@ -263,6 +263,16 @@ try {
     $clearSwitch();
     $check(Z39ServerSwitchBackfill::run($db) === true && $values() === ['server_enabled' => null, 'enable_server' => null] && $sruStatus() === 503, 'no switch rows: none created, the endpoint stays off');
 
+    // (5b) Stored with a key this process does not have: it reads as "off".
+    $pluginManager->setSetting($pluginId, 'server_enabled', 'true', true);
+    $pluginManager->setSetting($pluginId, 'enable_server', '1', true);
+    $snapshot = $rawRows();
+    $realKey = $_ENV['PLUGIN_ENCRYPTION_KEY'] ?? null;
+    $_ENV['PLUGIN_ENCRYPTION_KEY'] = 'another-key';
+    $check(Z39ServerSwitchBackfill::run($db) === false && $rawRows() === $snapshot, 'a switch that cannot be decrypted is left as it is, and retried');
+    if ($realKey === null) { unset($_ENV['PLUGIN_ENCRYPTION_KEY']); } else { $_ENV['PLUGIN_ENCRYPTION_KEY'] = $realKey; }
+    $check(Z39ServerSwitchBackfill::run($db) === true && $sruStatus() !== 503, 'and with the right key again the server is still on');
+
     // (6) Plugin not installed at all.
     $db->query('DELETE FROM plugin_settings');
     $db->query('DELETE FROM plugins');
