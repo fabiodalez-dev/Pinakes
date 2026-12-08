@@ -46,6 +46,7 @@ $t->onCleanup(static function () use ($db, $like, &$files): void {
     if ($ids !== []) {
         $in = implode(',', $ids);
         $db->query("DELETE FROM copie WHERE libro_id IN ({$in})");
+        $db->query("DELETE FROM libri_autori WHERE libro_id IN ({$in})");
         $db->query("DELETE FROM log_modifiche WHERE tabella = 'libri' AND record_id IN ({$in})");
         $db->query("DELETE FROM libri WHERE id IN ({$in})");
     }
@@ -121,18 +122,35 @@ $t->check($count() === $before + 1, '… and the row is a new book');
 $import(['id' => (string) $decoy, 'isbn13' => $isbn(3), 'titolo' => "{$prefix} Owner renamed"]);
 $t->check($book($decoy)['titolo'] === $decoyTitle && $book($owner)['titolo'] === "{$prefix} Owner renamed", 'the ISBN wins over an "id" that points to a book with another title');
 
+// Without an ISBN on either side, the authors tell.
+$withAuthor = static function (string $label, string $author) use ($db, $mkBook): array {
+    [$id, $title] = $mkBook($label);
+    $db->query("INSERT INTO autori (nome, created_at) VALUES ('" . $db->real_escape_string($author) . "', NOW())");
+    $db->query("INSERT INTO libri_autori (libro_id, autore_id, ruolo, ordine_credito) VALUES ({$id}, " . (int) $db->insert_id . ", 'principale', 1)");
+    return [$id, $title];
+};
+[$mine, $mineTitle] = $withAuthor('No ISBN', "{$prefix} Jane Austen");
+$before = $count();
+$import(['id' => (string) $mine, 'titolo' => "{$prefix} Dune", 'autori' => "{$prefix} Frank Herbert"]);
+$t->check($book($mine)['titolo'] === $mineTitle && $count() === $before + 1, 'an "id" with the title and the author of another book leaves a local book without ISBN alone', json_encode($book($mine)));
+$import(['id' => (string) $mine, 'isbn13' => $isbn(7), 'titolo' => "{$prefix} Dune Messiah", 'autori' => "{$prefix} Frank Herbert"]);
+$t->check($book($mine)['titolo'] === $mineTitle && $book($mine)['isbn13'] === null, '… also when only the row has an ISBN, which is not written on it', json_encode($book($mine)));
+
 $t->section('A2. Our own export, edited in a spreadsheet, still matches by id');
 $before = $count();
 [$mine] = $mkBook('Tipo in the title');
 $import(['id' => (string) $mine, 'titolo' => "{$prefix} Typo in the title"]);
 $t->check($book($mine)['titolo'] === "{$prefix} Typo in the title", 'a corrected title, no ISBN');
+[$mine] = $withAuthor('Tipo with author', "{$prefix} Giulia Verdi");
+$import(['id' => (string) $mine, 'titolo' => "{$prefix} Typo with author", 'autori' => "{$prefix} Giulia Verdi;{$prefix} Another"]);
+$t->check($book($mine)['titolo'] === "{$prefix} Typo with author", 'a corrected title, one of the authors unchanged');
 [$mine] = $mkBook('Tipo with ISBN', $isbn(4));
 $import(['id' => (string) $mine, 'isbn13' => $isbn(4), 'titolo' => "{$prefix} Typo with ISBN"]);
 $t->check($book($mine)['titolo'] === "{$prefix} Typo with ISBN", 'a corrected title, same ISBN');
 [$mine, $title] = $mkBook('Wrong ISBN', $isbn(5));
 $import(['id' => (string) $mine, 'isbn13' => $isbn(6), 'titolo' => $title]);
 $t->check($book($mine)['isbn13'] === $isbn(6), 'a corrected ISBN, same title', (string) $book($mine)['isbn13']);
-$t->check($count() === $before + 3, 'and no book is duplicated');
+$t->check($count() === $before + 4, 'and no book is duplicated');
 
 $t->section('B. LibraryThing import with scraping keeps the cover a book has');
 $importer = new class extends LibraryThingImportController {

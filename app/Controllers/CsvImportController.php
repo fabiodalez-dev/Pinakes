@@ -1748,8 +1748,8 @@ class CsvImportController
      * 2. ISBN-13
      * 3. EAN
      * 4. the "id" column with another title or none (a title corrected in our own
-     *    export, a file with only the columns to update), unless the title AND
-     *    the identifiers both say it is another book
+     *    export, a file with only the columns to update), unless the identifiers
+     *    or the authors say, like the title, that it is another book
      * 5. another program's number ("Book Id", "codice"), only with the same title
      *    and no conflicting identifier
      * 6. title and first author
@@ -1794,7 +1794,8 @@ class CsvImportController
             $stmt->close();
         }
 
-        if ($byId !== null && ($title === '' || !self::conflictingIdentifiers($byId, $data))) {
+        if ($byId !== null && ($title === ''
+            || (!self::conflictingIdentifiers($byId, $data) && !$this->conflictingAuthors($db, (int) $byId['id'], (string) ($data['autori'] ?? ''))))) {
             return (int) $byId['id'];
         }
         $byExternalId = $this->liveBookById($db, $data['external_id'] ?? null);
@@ -1844,6 +1845,30 @@ class CsvImportController
         }
 
         return null;
+    }
+
+    /**
+     * Whether the row and the book both name authors and have none in common.
+     * The only evidence left when one of the two has no ISBN or EAN.
+     */
+    private function conflictingAuthors(\mysqli $db, int $bookId, string $rowAuthors): bool
+    {
+        $key = static fn (string $name): string => mb_strtolower(trim(\App\Support\AuthorNormalizer::normalize(trim($name, " \t\"")), " \t\""), 'UTF-8');
+        $theirs = array_filter(array_map($key, explode(';', $rowAuthors)), static fn (string $name): bool => $name !== '');
+        if ($theirs === []) {
+            return false;
+        }
+        $stmt = $db->prepare('SELECT a.nome, a.pseudonimo FROM libri_autori la JOIN autori a ON a.id = la.autore_id WHERE la.libro_id = ?');
+        $stmt->bind_param('i', $bookId);
+        $stmt->execute();
+        $mine = [];
+        foreach ($stmt->get_result()->fetch_all(MYSQLI_ASSOC) as $author) {
+            $mine[] = $key((string) $author['nome']);
+            $mine[] = $key((string) ($author['pseudonimo'] ?? ''));
+        }
+        $stmt->close();
+        $mine = array_filter($mine, static fn (string $name): bool => $name !== '');
+        return $mine !== [] && array_intersect($mine, $theirs) === [];
     }
 
     /** @return array<string, mixed>|null the live book with that id, with what tells it from another one */
