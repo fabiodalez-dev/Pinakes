@@ -481,7 +481,14 @@ document.addEventListener('DOMContentLoaded', function() {
         'scraped' => __(", %d libri arricchiti con scraping"),
         'errors' => __(", %d errori"),
     ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
-    const fmt = (s, ...args) => { let i = 0; return s.replace(/%d/g, () => String(args[i++] ?? '')); };
+    const fmt = (format, ...args) => {
+        let next = 0;
+        return format.replace(/%%|%(?:([1-9]\d*)\$)?d/g, (placeholder, position) => {
+            if (placeholder === '%%') return '%';
+            const index = position === undefined ? next++ : Number(position) - 1;
+            return String(args[index] ?? '');
+        });
+    };
 
     if (typeof Uppy === 'undefined') {
         console.error('Uppy is not loaded! Check vendor.bundle.js');

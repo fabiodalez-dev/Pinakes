@@ -533,3 +533,12 @@ test.describe.serial('CSV import completion popup follows the admin locale', () 
     });
   }
 });
+
+test('the import summary accepts a translation that reorders its numbers', () => {
+  const view = require('fs').readFileSync(require('path').join(__dirname, '../app/Views/admin/csv_import.php'), 'utf8');
+  const [formatter] = view.match(/^    const fmt = [\s\S]*?^    };$/m);
+  const fmt = new Function(`${formatter} return fmt;`)();
+  expect(fmt('%d books imported, %d updated', 3, 5)).toBe('3 books imported, 5 updated');
+  expect(fmt('%2$d aktualisiert, %1$d importiert', 3, 5)).toBe('5 aktualisiert, 3 importiert');
+  expect(fmt('%2$d aggiornati (100%%), %1$d importati', 3, 5)).toBe('5 aggiornati (100%), 3 importati');
+});
