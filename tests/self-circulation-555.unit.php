@@ -10,7 +10,7 @@ declare(strict_types=1);
  *     loans.self only counts together with loans.manage, Staff does not get it
  *     from its blanket built-in rights, an administrator stays exempt;
  *  B. against a sandbox built from installer/database/schema.sql
- *     (<DB_NAME>_selfcirc, dropped at the end):
+ *     (<DB_NAME>_selfcirc_<random>, dropped at the end):
  *     - Permissions::hydrate() gives Staff loans.self only while the
  *       loans/staff_self_circulation setting is '1';
  *     - a custom role keeps loans.self from its stored permissions;
@@ -99,7 +99,9 @@ $dbPort = (int) (getenv('E2E_DB_PORT') ?: ($env['DB_PORT'] ?? 3306));
 if ($dbName === '' || $dbUser === '') {
     $skip('no database configured');
 }
-$sandbox = $dbName . '_selfcirc';
+// A name of its own for every run: the sandbox is created here or the test
+// does not start, so it never drops a database it did not create.
+$sandbox = $dbName . '_selfcirc_' . bin2hex(random_bytes(4));
 if (preg_match('/^[A-Za-z0-9_]{1,64}$/', $sandbox) !== 1) {
     $skip('unusable sandbox name');
 }
@@ -113,7 +115,6 @@ $connect = static function (string $database) use ($useSocket, $socket, $dbUser,
 };
 try {
     $server = $connect('');
-    $server->query("DROP DATABASE IF EXISTS `{$sandbox}`");
     $server->query("CREATE DATABASE `{$sandbox}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
 } catch (\Throwable $e) {
     $skip('database not reachable or no grant on ' . $sandbox . ' (' . $e->getMessage() . ')');
