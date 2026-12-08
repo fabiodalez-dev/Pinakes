@@ -2,6 +2,31 @@
 
 Full version-by-version history for Pinakes. The README shows only the last three releases; everything older lives here.
 
+## [0.9.7]
+
+First stable release of the 0.9.7 cycle. It contains everything in 0.9.7-beta.1, beta.2, beta.3 and beta.4 below; the code is the same as beta.4. Upgrading from 0.9.6 runs two migrations, `migrate_0.9.7-beta.2.sql` (one new column for the annual exceptions of the closures calendar) and `migrate_0.9.7-beta.3.sql` (data only); both can run twice without harm. Upgrading from beta.3 or beta.4 runs none.
+
+### What changes from 0.9.6
+
+- **Application flows**: I reviewed every flow of 0.9.6 from the first request to the last write, and every fix has a test that fails on the old code ([#552](https://github.com/fabiodalez-dev/Pinakes/pull/552)). Private mode and the maintenance page no longer reveal a book's title to a logged-out visitor, suspending or deleting an account signs it out everywhere, the last administrator who can sign in cannot be removed, sign-in is limited per account and address without ever locking an account, and registration no longer tells who is a member.
+- **Updates**: a failed update rolls back the whole application, plugins and front controllers included.
+- **Circulation**: the queue, closures, deletions, catalogue-only mode, NCIP and the Mobile API were reviewed together. The loan and reservation limits of a reader hold when two requests arrive at the same moment, and two requests of the same reader no longer stop each other with a deadlock.
+- **Loans on own account** ([#555](https://github.com/fabiodalez-dev/Pinakes/issues/555)): a new permission in `/admin/roles` lets an operator record loans on their own account. It is off until an administrator turns it on.
+- **Admin lists** ([#544](https://github.com/fabiodalez-dev/Pinakes/issues/544)): books, authors, publishers, users and loans have a pager above the table too, and a page change from the pager below brings the first row back into view.
+- **Public catalogue** ([#547](https://github.com/fabiodalez-dev/Pinakes/issues/547)): the active-filter chip shows the name of the genre instead of its internal ID.
+- **CSV and LibraryThing imports**: a number written by another program can no longer select, and overwrite, an unrelated book of yours; a cover uploaded by hand is kept; the popup at the end of an import follows the administrator's language ([#551](https://github.com/fabiodalez-dev/Pinakes/pull/551), by @northrup).
+- **Closures calendar**: an ICS event that repeats every year can skip or move single years, and on a phone the closures are shown as cards.
+- **SRU and OAI-PMH**: SRU 2.0 namespaces and requests, `scan` as a real index browse, a rate limit that applies; OAI-PMH lists older withdrawals.
+- **Security updates**: PHPMailer 7.4.1, DOMPurify 3.5.1, league/csv 9.29.1, symfony/html-sanitizer 6.4.51.
+
+### Upgrade notes
+
+- An installation that chose SMTP in the installer and never saved the Email tab has been sending through `mail()`; after this update it sends through SMTP.
+- Suspending an account signs its mobile app out too.
+- A reader's reservation on a title with a free copy becomes a loan request at once, and a reader's request cannot start more than 180 days ahead.
+- Deleting a reader who has reservations, donations or feedback suspends the account, as it already did for a reader with loans.
+- The space an update needs grows by about 8%, because the backup covers more.
+
 ## [0.9.7-beta.4]
 
 - Roles ([#555](https://github.com/fabiodalez-dev/Pinakes/issues/555)): a new permission, "Loans on own account", lets an operator record loans, reservations, returns, renewals and ledger entries on their own account, which the loan desk refuses since 0.9.6. An administrator ticks it on a custom role in `/admin/roles`, where it requires "Loans management", or on the Staff row for every Staff account. The permission is off by default. It applies on the web and in the staff app. The Staff option also applies to NCIP writes, which are reserved for administrators and Staff. The "Me" button of the new-loan form appears when the desk accepts the loan.
