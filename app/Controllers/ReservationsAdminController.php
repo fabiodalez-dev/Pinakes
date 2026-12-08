@@ -138,7 +138,7 @@ class ReservationsAdminController
             }
         }
 
-        $lookupStmt = $db->prepare("SELECT libro_id FROM prenotazioni WHERE id = ?");
+        $lookupStmt = $db->prepare("SELECT libro_id, utente_id FROM prenotazioni WHERE id = ?");
         $lookupStmt->bind_param('i', $id);
         $lookupStmt->execute();
         $lookupResult = $lookupStmt->get_result()->fetch_assoc();
@@ -147,6 +147,7 @@ class ReservationsAdminController
             return $response->withHeader('Location', url('/admin/reservations') . '?error=not_found')->withStatus(302);
         }
         $libroId = (int) $lookupResult['libro_id'];
+        $utenteId = (int) $lookupResult['utente_id'];
 
         $today = \App\Support\DateHelper::today();
         if ($start === '') {
@@ -225,35 +226,31 @@ class ReservationsAdminController
                 return $response->withHeader('Location', url('/admin/reservations') . '?error=book_not_found')->withStatus(302);
             }
 
-            $libroStmt = $db->prepare("SELECT libro_id, utente_id, stato FROM prenotazioni WHERE id = ? FOR UPDATE");
-            $libroStmt->bind_param('i', $id);
-            $libroStmt->execute();
-            $libroResult = $libroStmt->get_result()->fetch_assoc();
-            $libroStmt->close();
-            if (!$libroResult || (int) $libroResult['libro_id'] !== $libroId) {
-                $db->rollback();
-                return $response->withHeader('Location', url('/admin/reservations') . '?error=not_found')->withStatus(302);
-            }
-
-            $utenteId = (int) $libroResult['utente_id'];
-            $oldStato = (string) $libroResult['stato'];
-
-            // The patron's row is locked HERE, right after the reservation and
-            // before this transaction's first plain read (the audit snapshot
-            // below), as approveLoan() does. Under REPEATABLE READ that first
-            // plain read creates the snapshot: taken before this lock, the
+            // The reader's row before the reservation's (canonical order: see
+            // PrestitiController::store()). Held the other way round, this edit
+            // waited for the reader while a request of the same reader, holding
+            // it, waited for this reservation. Also before this transaction's
+            // first plain read (the audit snapshot below): under REPEATABLE READ
+            // that read creates the snapshot, and taken before this lock the
             // reservation-limit count further down would not see a reservation
-            // the reader queued (and committed) while this edit waited for the
-            // lock, and both would pass the limit. Taken after the duplicate
-            // checks, their gap locks on the reader's reservations also made a
-            // concurrent reserve() of the same reader wait on this edit while
-            // this edit waited on it. Book -> reservation -> patron is the
-            // order of the other circulation paths.
+            // the reader queued while this edit waited, and both would pass.
             $userLockStmt = $db->prepare('SELECT id FROM utenti WHERE id = ? FOR UPDATE');
             $userLockStmt->bind_param('i', $utenteId);
             $userLockStmt->execute();
             $userLockStmt->get_result();
             $userLockStmt->close();
+
+            $libroStmt = $db->prepare("SELECT libro_id, utente_id, stato FROM prenotazioni WHERE id = ? FOR UPDATE");
+            $libroStmt->bind_param('i', $id);
+            $libroStmt->execute();
+            $libroResult = $libroStmt->get_result()->fetch_assoc();
+            $libroStmt->close();
+            if (!$libroResult || (int) $libroResult['libro_id'] !== $libroId || (int) $libroResult['utente_id'] !== $utenteId) {
+                $db->rollback();
+                return $response->withHeader('Location', url('/admin/reservations') . '?error=not_found')->withStatus(302);
+            }
+
+            $oldStato = (string) $libroResult['stato'];
 
             // Borrower scope on the write (Permissions::mayActOnBorrower): a
             // custom role edits reservations of reader accounts only. index()
@@ -306,7 +303,6 @@ class ReservationsAdminController
                     FROM prenotazioni
                     WHERE libro_id = ? AND utente_id = ? AND stato = 'attiva' AND id != ?
                     LIMIT 1
-                    FOR UPDATE
                 ");
                 $dupReservationStmt->bind_param('iii', $libroId, $utenteId, $id);
                 $dupReservationStmt->execute();
@@ -659,7 +655,6 @@ class ReservationsAdminController
                 FROM prenotazioni
                 WHERE libro_id = ? AND utente_id = ? AND stato = 'attiva'
                 LIMIT 1
-                FOR UPDATE
             ");
             $dupReservationStmt->bind_param('ii', $libroId, $utenteId);
             $dupReservationStmt->execute();

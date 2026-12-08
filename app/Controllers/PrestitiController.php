@@ -370,12 +370,15 @@ class PrestitiController
             }
 
             // The reader's row right after the book's, before the duplicate checks.
-            // Those are locking reads by book AND reader: when MySQL serves them
-            // from the reader index they also lock the gap where the reader's next
-            // reservation goes, so taking this lock after them deadlocks with a
-            // request of the same reader for another title. Every path that
-            // creates or edits a loan or a reservation uses this order:
-            // book -> reader -> duplicate checks.
+            // Taken after them, it deadlocked with a request of the same reader for
+            // another title: served from the reader index, a locking check by book
+            // AND reader also holds the reader's other reservations and the gap of
+            // the next one. Every path that creates or edits a loan or a reservation
+            // uses this order: book -> reader -> duplicate checks. The check on
+            // prenotazioni is a plain read for the same reason: a queue promotion
+            // holds its reservation while it asks for the reader. It needs no lock:
+            // reservations of a title change only under that title's lock, and this
+            // transaction's snapshot is taken after it.
             // The book lock only excludes requests for the SAME book: this one also
             // keeps two loans of the reader on different books from both passing
             // the limit. Il lock è INCONDIZIONATO (M7): prima viveva nel ramo
@@ -402,7 +405,6 @@ class PrestitiController
                 FROM prenotazioni
                 WHERE libro_id = ? AND utente_id = ? AND stato = 'attiva'
                 LIMIT 1
-                FOR UPDATE
             ");
             $dupReservationStmt->bind_param('ii', $libro_id, $utente_id);
             $dupReservationStmt->execute();
@@ -1232,7 +1234,7 @@ class PrestitiController
                 // book (store()/approveLoan() enforce this too — #10). Without it a reassign
                 // leaves the user with both a loan and a queue reservation for the same book,
                 // the state the other paths forbid, which confuses queue promotion.
-                $resDupStmt = $db->prepare("SELECT id FROM prenotazioni WHERE libro_id = ? AND utente_id = ? AND stato = 'attiva' FOR UPDATE");
+                $resDupStmt = $db->prepare("SELECT id FROM prenotazioni WHERE libro_id = ? AND utente_id = ? AND stato = 'attiva'");
                 $resDupStmt->bind_param('ii', $libroId, $newUserId);
                 $resDupStmt->execute();
                 $hasResDup = $resDupStmt->get_result()->num_rows > 0;

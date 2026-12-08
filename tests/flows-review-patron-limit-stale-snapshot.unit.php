@@ -378,6 +378,14 @@ $cases['10 pickup: a patron type changed while the desk waited applies its own d
     SettingsReview25::eq($t->scalar("SELECT stato FROM prestiti WHERE id={$loan}"), 'da_ritirare', 'A 5.00 debt over the new type\'s 1.00 threshold blocks the hand-off: ' . (string) $response->getBody());
 };
 
+/** An active reservation of the reader on $bookId, ten days from now. */
+function frd11Reservation(SettingsReview25 $t, int $bookId): int
+{
+    $t->db->query("INSERT INTO prenotazioni (libro_id,utente_id,data_inizio_richiesta,data_fine_richiesta,data_scadenza_prenotazione,stato,queue_position)
+        VALUES ({$bookId},{$t->reader},'{$t->day(10)}','{$t->day(20)}','{$t->day(20)} 23:59:59','attiva',1)");
+    return (int) $t->db->insert_id;
+}
+
 $cases['11 lock order: at the reader lock, nothing yet makes the same reader\'s other reservation wait'] = static function (SettingsReview25 $t): void {
     require_once dirname(__DIR__) . '/storage/plugins/ncip-server/NcipServerPlugin.php';
     $ncip = static function (string $method, array $arguments) use ($t): void {
@@ -437,6 +445,70 @@ $cases['11 lock order: at the reader lock, nothing yet makes the same reader\'s 
         SettingsReview25::check($reached, $name . ' must reach the reader lock');
     }
     SettingsReview25::eq($held, [], 'Paths that hold the reader\'s reservations before the reader\'s row');
+
+    // The other way round: the queue promotion holds one of the reader's
+    // reservations and then asks for the reader's row. A loan or a request that
+    // already holds that row must not wait for the reservation. The title has a
+    // long history of other readers, so the reader index is the cheaper one.
+    // (A path that stores a reservation still can: the double-reservation
+    // trigger reads that index too.)
+    unset($paths['desk reservation'], $paths['reader reservation']);
+    $waited = [];
+    $columns = '(libro_id,utente_id,data_inizio_richiesta,data_fine_richiesta,data_scadenza_prenotazione,stato,queue_position)';
+    foreach ($paths as $name => $run) {
+        $t->reset();
+        $mine = $t->book(null, 'libro', 2);
+        $theirs = $t->book();
+        $old = $t->day(-40);
+        $t->db->query("INSERT INTO prenotazioni {$columns} VALUES "
+            . implode(',', array_fill(0, 400, "({$mine['id']},{$t->secondReader},'{$old}','{$old}','{$old} 23:59:59','annullata',1)")));
+        $reservation = frd11Reservation($t, $theirs['id']);
+        $t->db->query('ANALYZE TABLE prenotazioni');
+        $t->other->begin_transaction();
+        $t->other->query("SELECT id FROM prenotazioni WHERE id={$reservation} FOR UPDATE");
+        $run($mine);
+        $t->other->rollback();
+        if ((int) $t->scalar("SELECT COUNT(*) FROM prestiti WHERE libro_id={$mine['id']} AND utente_id={$t->reader}") !== 1) {
+            $waited[] = $name;
+        }
+    }
+    SettingsReview25::eq($waited, [], 'Paths that wait for another reservation of the same reader');
+
+    // An edit asks for the reader's row before it holds the reservation.
+    $edits = [
+        'desk edit' => static function (int $reservation) use ($t): void {
+            (new ReservationsAdminController())->update($t->request('/admin/reservations/update/' . $reservation, [
+                'data_prenotazione' => $t->day(12), 'data_scadenza_prenotazione' => $t->day(22), 'stato' => 'attiva',
+            ]), new Response(), $t->db, $reservation);
+        },
+        'reader reschedule' => static function (int $reservation) use ($t): void {
+            frplAsReader($t->reader);
+            (new UserActionsController())->changeReservationDate($t->request('/reservation/change-date', [
+                'reservation_id' => (string) $reservation, 'desired_date' => $t->day(12),
+            ]), new Response(), $t->db);
+        },
+    ];
+    $held = [];
+    foreach ($edits as $name => $edit) {
+        $t->reset();
+        $reservation = frd11Reservation($t, $t->book()['id']);
+        $reached = false;
+        $t->db->beforeUserLock = static function () use ($t, $reservation, $name, &$reached, &$held): void {
+            $reached = true;
+            try {
+                $t->other->begin_transaction();
+                $t->other->query("SELECT id FROM prenotazioni WHERE id={$reservation} FOR UPDATE");
+            } catch (mysqli_sql_exception $e) {
+                $held[] = $name;
+            } finally {
+                $t->other->rollback();
+            }
+        };
+        $edit($reservation);
+        SettingsReview25::check($reached, $name . ' must reach the reader lock');
+        SettingsReview25::eq($t->scalar("SELECT data_inizio_richiesta FROM prenotazioni WHERE id={$reservation}"), $t->day(12), $name . ' still moves the reservation');
+    }
+    SettingsReview25::eq($held, [], 'Edits that hold the reservation before the reader\'s row');
 };
 
 if (realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? '')) !== __FILE__) {

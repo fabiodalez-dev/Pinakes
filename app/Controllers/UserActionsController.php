@@ -603,6 +603,14 @@ class UserActionsController
             }
             $lockStmt->close();
 
+            // Canonical lock order: book -> reader -> reservation
+            // (why: see PrestitiController::store()).
+            $userLockStmt = $db->prepare("SELECT id FROM utenti WHERE id = ? FOR UPDATE");
+            $userLockStmt->bind_param('i', $uid);
+            $userLockStmt->execute();
+            $userLockStmt->get_result();
+            $userLockStmt->close();
+
             // Re-lock and revalidate the reservation after acquiring the book.
             $getStmt = $db->prepare("SELECT libro_id FROM prenotazioni WHERE id = ? AND utente_id = ? AND stato = 'attiva' FOR UPDATE");
             $getStmt->bind_param('ii', $rid, $uid);
@@ -616,15 +624,9 @@ class UserActionsController
 
             // Moving a reservation is asking for the title again, on other
             // days: the same account gate as reserve() and loan(), under the
-            // patron's row lock (book -> reservation -> patron, the order every
-            // request path takes). A suspended reader, an expired card or a
-            // debt over the threshold keeps the reservation as it is; it can
-            // still be cancelled.
-            $userLockStmt = $db->prepare("SELECT id FROM utenti WHERE id = ? FOR UPDATE");
-            $userLockStmt->bind_param('i', $uid);
-            $userLockStmt->execute();
-            $userLockStmt->get_result();
-            $userLockStmt->close();
+            // patron's row lock taken above. A suspended reader, an expired card
+            // or a debt over the threshold keeps the reservation as it is; it
+            // can still be cancelled.
             if (($eligibilityError = \App\Support\LoanEligibility::checkUser($db, $uid, true)) !== null) {
                 $db->rollback();
                 return $response->withHeader('Location', RouteTranslator::route('reservations') . '?error=' . rawurlencode($eligibilityError))->withStatus(302);
@@ -828,7 +830,6 @@ class UserActionsController
                 FROM prenotazioni
                 WHERE libro_id = ? AND utente_id = ? AND stato = 'attiva'
                 LIMIT 1
-                FOR UPDATE
             ");
             $dupReservationStmt->bind_param('ii', $libroId, $utenteId);
             $dupReservationStmt->execute();

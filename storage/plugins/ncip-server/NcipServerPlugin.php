@@ -1961,7 +1961,7 @@ class NcipServerPlugin
             $reservation = $this->db->prepare(
                 "SELECT id FROM prenotazioni
                  WHERE libro_id = ? AND utente_id = ? AND stato = 'attiva'
-                 LIMIT 1 FOR UPDATE"
+                 LIMIT 1"
             );
             $reservation->bind_param('ii', $bookId, $userId);
             $reservation->execute();
@@ -2202,7 +2202,7 @@ class NcipServerPlugin
             $reservation = $this->db->prepare(
                 "SELECT id FROM prenotazioni
                  WHERE libro_id = ? AND utente_id = ? AND stato = 'attiva'
-                 LIMIT 1 FOR UPDATE"
+                 LIMIT 1"
             );
             $reservation->bind_param('ii', $bookId, $userId);
             $reservation->execute();

@@ -404,7 +404,6 @@ class ReservationsController
                 FROM prenotazioni
                 WHERE libro_id = ? AND utente_id = ? AND stato = 'attiva'
                 LIMIT 1
-                FOR UPDATE
             ");
             $dupReservationStmt->bind_param('ii', $bookId, $userId);
             $dupReservationStmt->execute();
