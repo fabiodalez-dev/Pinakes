@@ -27,6 +27,8 @@ use League\Csv\Statement;
  */
 class LibraryThingImportController
 {
+    use \App\Support\ImportBookIdentity;
+
     /**
      * Number of LibraryThing rows to process per chunk
      * LibraryThing imports are typically larger and more complex than CSV
@@ -1488,56 +1490,6 @@ class LibraryThingImportController
     }
 
     /**
-     * Whether the row and the catalogue book both carry identifiers and none
-     * of them is shared: another edition, which the Book Id + title fallback
-     * must not take for this one (the update would replace its ISBN and
-     * metadata). ISBN-10, ISBN-13 and a numeric EAN are compared in one form, the
-     * 13-digit one (an ISBN-10 is converted), so "9780441172719" on the book
-     * and "0441172717" on the row are the same book.
-     *
-     * @param array<string, mixed> $book
-     * @param array<string, mixed> $data
-     */
-    private static function conflictingIdentifiers(array $book, array $data): bool
-    {
-        $identities = static function (array $r): array {
-            $out = [];
-            foreach (['isbn13', 'isbn10', 'ean'] as $column) {
-                $raw = strtoupper(trim((string) ($r[$column] ?? '')));
-                if ($raw === '') {
-                    continue;
-                }
-                // Only an ISBN-10 or an all-digit EAN/UPC (8, 12, 13 or 14
-                // digits, spaces and hyphens aside) is reduced to digits; any
-                // other code (an inventory barcode such as "INV-A1") stays
-                // as typed, so two different codes never become one key.
-                $compact = (string) preg_replace('/[\s\-]+/', '', $raw);
-                if (preg_match('/^\d{9}[\dX]$/', $compact) === 1) {
-                    $out['n:' . (\App\Support\IsbnFormatter::isbn10ToIsbn13($compact) ?? $compact)] = true;
-                } elseif (preg_match('/^(\d{8}|\d{12,14})$/', $compact) === 1) {
-                    $out['n:' . $compact] = true;
-                } else {
-                    $out['s:' . $raw] = true;
-                }
-            }
-            return $out;
-        };
-        $mine = $identities($book);
-        $theirs = $identities($data);
-        return $mine !== [] && $theirs !== [] && array_intersect_key($mine, $theirs) === [];
-    }
-
-    /** Titles compared the way a reader would: entities, case and spacing aside. */
-    private static function sameTitle(string $a, string $b): bool
-    {
-        $normalize = static function (string $title): string {
-            $title = html_entity_decode($title, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-            return mb_strtolower(trim((string) preg_replace('/\s+/u', ' ', $title)), 'UTF-8');
-        };
-        return $normalize($a) !== '' && $normalize($a) === $normalize($b);
-    }
-
-    /**
      * The id of another live book that already carries one of the row's
      * identifiers in the same column, or null. isbn13, isbn10 and ean are
      * UNIQUE: such a row cannot be stored as it is.
@@ -2206,10 +2158,13 @@ class LibraryThingImportController
         return \App\Support\ScrapingService::scrapeBookData($isbn, 1, 'LibraryThing Import');
     }
 
-    /**
-     * Download cover image if book doesn't have one
-     * Uses the existing scrapeBookData method
-     */
+    /** The local URL of a scraped cover once downloaded. Separate so a test can stand in for the network. */
+    protected function downloadScrapedCover(string $imageUrl): string
+    {
+        return (new \App\Controllers\CoverController())->downloadFromUrl($imageUrl)['file_url'];
+    }
+
+    /** Fill the cover and the description a scraped record has and the book lacks. */
     private function enrichBookWithScrapedData(\mysqli $db, int $bookId, array $csvData, array $scrapedData): void
     {
         $activityBefore = \App\Support\ActivityLog::loadBookSnapshot($db, $bookId);
@@ -2217,15 +2172,23 @@ class LibraryThingImportController
         $params = [];
         $types = '';
 
-        // Download and save cover image if available
-        if (empty($csvData['copertina_url']) && !empty($scrapedData['image'])) {
-            try {
-                $coverController = new \App\Controllers\CoverController();
-                $coverData = $coverController->downloadFromUrl($scrapedData['image']);
+        // Scraping only fills what is missing. The file never carries a cover, so
+        // the stored one is what says whether it is missing: a book the import
+        // updated may already have one, uploaded by hand.
+        $coverStmt = $db->prepare("SELECT 1 FROM libri WHERE id = ? AND deleted_at IS NULL AND copertina_url IS NOT NULL AND copertina_url <> '' LIMIT 1");
+        $coverStmt->bind_param('i', $bookId);
+        $coverStmt->execute();
+        $hasCover = $coverStmt->get_result()->fetch_row() !== null;
+        $coverStmt->close();
 
-                if (!empty($coverData['file_url'])) {
+        // Download and save cover image if available
+        if (!$hasCover && !empty($scrapedData['image'])) {
+            try {
+                $coverUrl = $this->downloadScrapedCover((string) $scrapedData['image']);
+
+                if ($coverUrl !== '') {
                     $updates[] = 'copertina_url = ?';
-                    $params[] = $coverData['file_url'];
+                    $params[] = $coverUrl;
                     $types .= 's';
                 }
             } catch (\Throwable $e) {
