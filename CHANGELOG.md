@@ -2,9 +2,29 @@
 
 Full version-by-version history for Pinakes. The README shows only the last three releases; everything older lives here.
 
-## [Unreleased]
+## [0.9.7-beta.4]
 
-- Roles (#555): a new permission, "Loans on own account", lets an operator record loans, reservations, returns, renewals and ledger entries on their own account, which the loan desk refuses since 0.9.6. An administrator ticks it on a custom role in `/admin/roles`, where it requires "Loans management", or on the Staff row for every Staff account. The permission is off by default. It applies on the web and in the staff app. The Staff option also applies to NCIP writes, which are reserved for administrators and Staff. The "Me" button of the new-loan form appears when the desk accepts the loan.
+- Roles ([#555](https://github.com/fabiodalez-dev/Pinakes/issues/555)): a new permission, "Loans on own account", lets an operator record loans, reservations, returns, renewals and ledger entries on their own account, which the loan desk refuses since 0.9.6. An administrator ticks it on a custom role in `/admin/roles`, where it requires "Loans management", or on the Staff row for every Staff account. The permission is off by default. It applies on the web and in the staff app. The Staff option also applies to NCIP writes, which are reserved for administrators and Staff. The "Me" button of the new-loan form appears when the desk accepts the loan.
+- CSV import: the popup shown when an import ends follows the language of the administrator, with the same wording as the banner on the page. It was always in Italian, under a translated title ([#551](https://github.com/fabiodalez-dev/Pinakes/pull/551), by @northrup).
+- Closures calendar: on a phone the closures and the library holidays are shown as cards, like the other admin lists, so the edit and delete buttons no longer require scrolling the table sideways.
+- Frontend build tools: Terser, which minifies the scripts at build time, goes from 5.50.0 to 5.51.4, and the vendor bundle is rebuilt with it.
+
+### Review before the release
+
+A review of all the code of 0.9.7 found these, each reproduced by a failing test first.
+
+- CSV import: a number in the file no longer selects a catalogue book on its own. A "Book Id", "codice" or "code" column written by another program, and the "id" of another installation's export, could equal a local id and overwrite an unrelated book. Those columns now count only when the title is the same too, and an "id" is ignored when the title is different and so are the ISBN or the authors. An export of your own library, edited in a spreadsheet and imported again, still matches by id.
+- LibraryThing import with scraping: a book that already has a cover keeps it. The scraped one replaced it, even when it had been uploaded by hand.
+- Two requests of the same reader for different titles, at the desk, from the site or over NCIP, could stop each other with a database deadlock, and one of them failed with a generic error. Loans, requests and reservation changes now take their locks in the same order.
+- Too many submissions of a form: the 0.9.7 betas sent the browser back to the address the form was posted to, which for most admin actions and for the donation form accepts no page request and answered with an error page. The way back is now limited to the pages that explain the limit (sign-in, registration, passwords, contacts); the donation form is shown again with everything the donor typed.
+- Maintenance: the notifications cron job, started in the same minute, made the full maintenance skip its run, and an administrator's login used up the hourly pass without doing the work. The cron job now waits up to 10 minutes (`--lock-wait=N` changes it), and a skipped pass is tried again at the next login.
+- Updates: the encryption of a clear-text reCAPTCHA secret, the alignment of the SRU server's switches and the cleanup of orphaned FRBR expressions did not run when updating from the admin page, only from the command line. They now run on the first maintenance pass and plugin check after the update.
+- Updates: a rollback keeps `storage/plugins` (or any other restored directory) a symbolic link when it was one, and the maintenance page still works when a rollback made by an older version leaves the new front controller next to the old code.
+- Pickup: on MariaDB 11.6 and later, confirming a pickup while the reader's record was being changed could answer with an error 500. The reader is now locked before anything else is read.
+- CSV import popup: a translation that reorders the two numbers (`%2$d`, `%1$d`) is filled in.
+
+**Notes for existing installations**
+- No database migration.
 
 ## [0.9.7-beta.3]
 
