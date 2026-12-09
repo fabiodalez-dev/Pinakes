@@ -35,6 +35,9 @@ class LibriApiController
         $collana = trim((string) ($q['collana'] ?? ''));
         $tipo_media = trim((string) ($q['tipo_media'] ?? ''));
         $fornitore_id = (int) ($q['fornitore_filter'] ?? 0);
+        // #558: 'catalogue' keeps the books the library holds, 'wanted' keeps
+        // the titles it is looking for. Anything else lists both.
+        $desiderata = trim((string) ($q['desiderata_filter'] ?? ''));
 
         // Build WHERE clause with prepared statement parameters
         $where = 'WHERE l.deleted_at IS NULL ';
@@ -167,25 +170,15 @@ class LibriApiController
             $types .= 'i';
         }
 
-        // Parse DataTables sorting parameters (with robust null checks to avoid notices)
-        $order = $q['order'][0] ?? null;
-        $orderColumn = isset($order['column']) ? (int) $order['column'] : 4; // Default to Info column (title)
-        $orderDir = (is_array($order) && isset($order['dir']) && is_string($order['dir']) && strtoupper(trim($order['dir'])) === 'DESC') ? 'DESC' : 'ASC';
-
-        // Map column indices to database fields
-        // Columns: 0=checkbox, 1=status, 2=media, 3=cover, 4=info(title), 5=genre, 6=position, 7=year, 8=actions
-        // Position column uses multi-column sort — each component needs the direction applied
-        if ($orderColumn === 6) {
-            $orderBy = "ORDER BY s.codice {$orderDir}, m.numero_livello {$orderDir}, COALESCE(l.posizione_progressiva, p.ordine) {$orderDir}";
-        } else {
-            $orderByMap = [
-                4 => 'l.titolo',
-                5 => 'g.nome',
-                7 => 'l.anno_pubblicazione',
-            ];
-            $orderByClause = $orderByMap[$orderColumn] ?? 'l.titolo';
-            $orderBy = "ORDER BY {$orderByClause} {$orderDir}";
+        if ($desiderata !== '' && \App\Support\BookVisibility::hasDesiderata($db)) {
+            if ($desiderata === 'catalogue') {
+                $where .= ' AND l.is_desiderata = 0';
+            } elseif ($desiderata === 'wanted') {
+                $where .= ' AND l.is_desiderata = 1';
+            }
         }
+
+        $orderBy = 'ORDER BY ' . self::orderByClause($q);
 
         // Count total records with prepared statement (excluding soft-deleted)
         $total_sql = 'SELECT COUNT(*) AS c FROM libri l WHERE l.deleted_at IS NULL';
@@ -341,6 +334,50 @@ class LibriApiController
         AppLog::debug('libri.list.result', ['total' => $total, 'filtered' => $filtered, 'rows' => count($data)]);
         $response->getBody()->write(json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
         return $response->withHeader('Content-Type', 'application/json');
+    }
+
+    /**
+     * The ORDER BY of the books list, from the DataTables sort request.
+     *
+     * The list asks by column NAME: a column the user hides in the column menu
+     * (#558) leaves the table, and from then on a position no longer says
+     * which column it is. A request without names (an older page still open,
+     * or another caller) keeps the positions of the original nine columns.
+     * Anything unknown sorts by title. The direction is ASC unless the request
+     * says DESC, so nothing from the request reaches the SQL as text.
+     *
+     * @param array<string, mixed> $q
+     */
+    public static function orderByClause(array $q): string
+    {
+        $order = is_array($q['order'] ?? null) ? ($q['order'][0] ?? null) : null;
+        $order = is_array($order) ? $order : [];
+        $dir = (isset($order['dir']) && is_string($order['dir']) && strtoupper(trim($order['dir'])) === 'DESC') ? 'DESC' : 'ASC';
+
+        $name = '';
+        if (isset($order['name']) && is_string($order['name'])) {
+            $name = $order['name'];
+        } elseif (isset($order['column']) && is_numeric($order['column'])) {
+            $column = (int) $order['column'];
+            $columns = is_array($q['columns'] ?? null) ? $q['columns'] : [];
+            $sent = $columns[$column]['name'] ?? '';
+            $name = is_string($sent) && $sent !== ''
+                ? $sent
+                : ([4 => 'title', 5 => 'genre', 6 => 'position', 7 => 'year'][$column] ?? '');
+        }
+
+        return match ($name) {
+            'genre' => "g.nome {$dir}",
+            // The position sorts by shelf, level and place, each in the same direction.
+            'position' => "s.codice {$dir}, m.numero_livello {$dir}, COALESCE(l.posizione_progressiva, p.ordine) {$dir}",
+            'year' => "l.anno_pubblicazione {$dir}",
+            'copies' => "l.copie_disponibili {$dir}, l.copie_totali {$dir}",
+            // Books without a series go last whatever the direction; inside a
+            // series, number 2 comes before number 10.
+            'series' => "(l.collana IS NULL OR l.collana = '') ASC, l.collana {$dir}, "
+                . "CAST(l.numero_serie AS UNSIGNED) {$dir}, l.numero_serie {$dir}",
+            default => "l.titolo {$dir}",
+        };
     }
 
     /**
