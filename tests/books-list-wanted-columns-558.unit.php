@@ -49,6 +49,11 @@ Exact501::same(
     $order(['order' => [['name' => 'series', 'dir' => 'desc']]]),
     'the series sorts books without one last, and its numbers as numbers'
 );
+Exact501::same(
+    'g.nome ASC',
+    $order(['order' => [['column' => '5', 'dir' => 'asc', 'name' => '']], 'columns' => [5 => ['name' => '']]]),
+    'an EMPTY name, as DataTables sends for an unnamed column, falls back to the position'
+);
 Exact501::same('l.titolo ASC', $order(['order' => [['name' => 'l.titolo; DROP TABLE libri', 'dir' => 'asc']]]), 'an unknown name sorts by title: no request text reaches the SQL');
 Exact501::same('l.anno_pubblicazione ASC', $order(['order' => [['name' => 'year', 'dir' => 'desc, l.id']]]), 'a direction other than ASC/DESC is ASC, and none of it reaches the SQL');
 Exact501::same('l.titolo ASC', $order(['order' => 'x', 'columns' => 'y']), 'a malformed request sorts by title');
@@ -75,8 +80,9 @@ $book = static function (array $cols) use ($db, &$ids): int {
 $wantedCol = $hasWanted ? ['is_desiderata' => 1] : [];
 $wanted = $book(['titolo' => "$t wanted", 'copie_totali' => 0, 'copie_disponibili' => 0, 'stato' => 'non_disponibile'] + $wantedCol);
 $heldNone = $book(['titolo' => "$t held without copies", 'copie_totali' => 0, 'copie_disponibili' => 0, 'stato' => 'non_disponibile']);
-$reserved = $book(['titolo' => "$t reserved", 'copie_totali' => 3, 'copie_disponibili' => 2, 'stato' => 'prenotato', 'collana' => "$t series", 'numero_serie' => '10']);
-$second = $book(['titolo' => "$t second in series", 'copie_totali' => 1, 'copie_disponibili' => 1, 'stato' => 'disponibile', 'collana' => "$t series", 'numero_serie' => '2']);
+// The series is stored as an entity-encoded form submission leaves it: the list hands it back decoded.
+$reserved = $book(['titolo' => "$t reserved", 'copie_totali' => 3, 'copie_disponibili' => 2, 'stato' => 'prenotato', 'collana' => "$t series &amp; co", 'numero_serie' => '10']);
+$second = $book(['titolo' => "$t second in series", 'copie_totali' => 1, 'copie_disponibili' => 1, 'stato' => 'disponibile', 'collana' => "$t series &amp; co", 'numero_serie' => '2']);
 \App\Support\SearchIndexBuilder::rebuildMany($db, $ids);
 
 /** @return list<array<string, mixed>> */
@@ -100,7 +106,7 @@ $sorted = static function (array $list): array {
 $all = $list([]);
 Exact501::same($sorted([$wanted, $heldNone, $reserved, $second]), $idsOf($all), 'the search finds the four seeded books');
 $row = array_values(array_filter($all, static fn (array $r): bool => (int) $r['id'] === $reserved))[0];
-Exact501::same(['3', '2', "$t series", '10'], [(string) $row['copie_totali'], (string) $row['copie_disponibili'], $row['collana'], $row['numero_serie']], 'a row carries what the Copies and Series columns show');
+Exact501::same(['3', '2', "$t series & co", '10'], [(string) $row['copie_totali'], (string) $row['copie_disponibili'], $row['collana'], $row['numero_serie']], 'a row carries what the Copies and Series columns show, the series decoded');
 
 Exact501::same([$reserved], $idsOf($list(['stato_filter' => 'prenotato'])), 'the status filter finds a reserved book by its stored value');
 Exact501::same($sorted([$wanted, $heldNone]), $idsOf($list(['stato_filter' => 'non_disponibile'])), 'the status filter finds the unavailable books');
@@ -119,8 +125,8 @@ if ($hasWanted) {
     Exact501::same($sorted([$wanted, $heldNone, $reserved, $second]), $idsOf($list(['desiderata_filter' => "wanted' OR 1=1 --"])), 'an unknown value filters nothing');
     $wantedRow = array_values(array_filter($all, static fn (array $r): bool => (int) $r['id'] === $wanted))[0];
     Exact501::same('1', (string) $wantedRow['is_desiderata'], 'a wanted row carries the flag the badge reads');
-    Exact501::finish(9 + 12 + 7);
+    Exact501::finish(10 + 12 + 7);
 } else {
     echo "SKIP C: no is_desiderata column (desiderata plugin never set up)\n";
-    Exact501::finish(9 + 12);
+    Exact501::finish(10 + 12);
 }

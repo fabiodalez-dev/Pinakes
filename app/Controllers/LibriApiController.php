@@ -282,6 +282,9 @@ class LibriApiController
                 $row['collocazione_nome'] = HtmlHelper::decode($row['collocazione_nome'] ?? 'N/D');
                 $row['posizione_scaffale'] = HtmlHelper::decode($row['posizione_scaffale'] ?? 'N/D');
                 $row['collocazione'] = HtmlHelper::decode($row['collocazione'] ?? '');
+                // The Series column escapes on output, like the book page: stored entities are decoded first.
+                $row['collana'] = HtmlHelper::decode($row['collana'] ?? '');
+                $row['numero_serie'] = HtmlHelper::decode($row['numero_serie'] ?? '');
                 $row['posizione_progressiva_val'] = (int) ($row['posizione_progressiva_val'] ?? 0);
 
                 // Ensure a valid cover URL is present (fallback to legacy 'copertina')
@@ -355,7 +358,10 @@ class LibriApiController
         $dir = (isset($order['dir']) && is_string($order['dir']) && strtoupper(trim($order['dir'])) === 'DESC') ? 'DESC' : 'ASC';
 
         $name = '';
-        if (isset($order['name']) && is_string($order['name'])) {
+        // DataTables sends order[0][name] even when the column has no name, as
+        // an empty string: only a non-empty one decides, so a page opened
+        // before the columns had names still sorts by the position it clicked.
+        if (isset($order['name']) && is_string($order['name']) && $order['name'] !== '') {
             $name = $order['name'];
         } elseif (isset($order['column']) && is_numeric($order['column'])) {
             $column = (int) $order['column'];
