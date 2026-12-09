@@ -608,7 +608,8 @@ class DesiderataPlugin
         $app->post(self::PATH_OFFERS, fn(Request $q, Response $r) => $plugin->offer($q, $r))
             ->add($csrf)
             ->add(fn(Request $q, $handler) => $plugin->confirmFirstContact($q, $handler))
-            ->add(new \App\Middleware\RateLimitMiddleware(5, 900, 'desiderata-offer'));
+            ->add(new \App\Middleware\RateLimitMiddleware(5, 900, 'desiderata-offer'))
+            ->add(fn(Request $q, $handler) => $plugin->explainLimit($q, $handler));
         $app->get('/admin/desiderata/books', fn(Request $q, Response $r) => $plugin->catalogueSearch($q, $r))->add($admin);
         $app->get('/admin/desiderata', fn(Request $q, Response $r) => $plugin->admin($q, $r))->add($admin);
         $app->post('/admin/desiderata/offers/{id:[0-9]+}', fn(Request $q, Response $r, array $a) => $plugin->manage($q, $r, (int)$a['id']))->add($csrf)->add($admin);
@@ -1206,6 +1207,26 @@ class DesiderataPlugin
             'values' => $input,
             'returnTo' => self::returnPath($input['return_to'] ?? ''),
         ], 200);
+    }
+    /**
+     * The rate limiter answers a form with bare JSON: show the donor the form
+     * again instead, with the reason and everything they typed, as offer() does
+     * for its own one-minute pause. A script keeps the JSON.
+     */
+    public function explainLimit(Request $q, \Psr\Http\Server\RequestHandlerInterface $handler): Response
+    {
+        $response = $handler->handle($q);
+        if ($response->getStatusCode() !== 429
+            || !str_contains($response->getHeaderLine('Content-Type'), 'application/json')
+            || !str_contains($q->getHeaderLine('Accept'), 'text/html')) {
+            return $response;
+        }
+        $input = (array) $q->getParsedBody();
+        return $this->page(new \Slim\Psr7\Response(), [
+            'error' => __('Troppi tentativi. Attendi qualche minuto prima di riprovare'),
+            'values' => $input,
+            'returnTo' => self::returnPath($input['return_to'] ?? ''),
+        ], 429)->withHeader('Retry-After', $response->getHeaderLine('Retry-After'));
     }
     /**
      * Where a donor lands after a successful proposal, carrying the "thank you"

@@ -569,6 +569,13 @@ class UserActionsController
         if (strtotime($date) < strtotime(\App\Support\DateHelper::today())) {
             return $response->withHeader('Location', RouteTranslator::route('reservations') . '?error=past_date')->withStatus(302);
         }
+        // No request starts later than the last day the request calendar
+        // offers (ReservationsController::requestStartUntil()): a date posted
+        // by hand beyond it is refused like a malformed one.
+        $startUntil = ReservationsController::requestStartUntil();
+        if ($date > $startUntil) {
+            return $response->withStatus(422);
+        }
 
         $uid = (int) $user['id'];
         try {
@@ -596,6 +603,14 @@ class UserActionsController
             }
             $lockStmt->close();
 
+            // Canonical lock order: book -> reader -> reservation
+            // (why: see PrestitiController::store()).
+            $userLockStmt = $db->prepare("SELECT id FROM utenti WHERE id = ? FOR UPDATE");
+            $userLockStmt->bind_param('i', $uid);
+            $userLockStmt->execute();
+            $userLockStmt->get_result();
+            $userLockStmt->close();
+
             // Re-lock and revalidate the reservation after acquiring the book.
             $getStmt = $db->prepare("SELECT libro_id FROM prenotazioni WHERE id = ? AND utente_id = ? AND stato = 'attiva' FOR UPDATE");
             $getStmt->bind_param('ii', $rid, $uid);
@@ -607,7 +622,22 @@ class UserActionsController
                 return $response->withHeader('Location', RouteTranslator::route('reservations') . '?error=not_found')->withStatus(302);
             }
 
+            // Moving a reservation is asking for the title again, on other
+            // days: the same account gate as reserve() and loan(), under the
+            // patron's row lock taken above. A suspended reader, an expired card
+            // or a debt over the threshold keeps the reservation as it is; it
+            // can still be cancelled.
+            if (($eligibilityError = \App\Support\LoanEligibility::checkUser($db, $uid, true)) !== null) {
+                $db->rollback();
+                return $response->withHeader('Location', RouteTranslator::route('reservations') . '?error=' . rawurlencode($eligibilityError))->withStatus(302);
+            }
+
             $startDate = \App\Support\LibraryCalendar::requestStartDay($db, $date, $libroId);
+            // A closed day at the end of the horizon must not carry the start past it.
+            if ($startDate > $startUntil) {
+                $db->rollback();
+                return $response->withStatus(422);
+            }
             $loanDays = (new \App\Services\CirculationPolicy($db))->forLoan($uid, $libroId)->requestDurationDays();
             $endDate = \App\Support\LibraryCalendar::requestDueDate($db, $startDate, $loanDays, $libroId);
 
@@ -616,14 +646,27 @@ class UserActionsController
             $activityBefore = \App\Support\ActivityLog::loadReservationSnapshot($db, $rid);
 
             // Canonical peak-capacity check, excluding the row being moved.
-            $capacity = new \App\Services\CapacityService($db, lockingReads: true);
+            // Other readers' state (account, card, debt, limits) is read without
+            // locks (lockPatronRows: false), as reserve() reads it: this
+            // transaction holds its own reader's row, and locking the rows of the
+            // readers queued on the title made two such requests wait on each
+            // other's reader until one failed (tests/flows-review-recalc-patron-lock).
+            // The title's reservations and loans are still locked and current.
+            $capacity = new \App\Services\CapacityService($db, lockingReads: true, lockPatronRows: false);
             if (!$capacity->hasFreeCapacity($libroId, $startDate, $endDate, excludeReservationId: $rid, excludeUserId: $uid, forQueue: true)) {
                 // Say how long a loan from the new date could be (LoanWindow),
                 // as every other capacity refusal does. excludeUserId leaves
                 // out the moved row itself, which belongs to this user.
                 $blocked = $capacity->unavailableDatesInRange($libroId, $startDate, $endDate, $uid, null, $rid, forQueue: true);
                 $db->rollback();
-                $query = http_build_query(['error' => 'not_available'] + \App\Support\LoanWindow::redirectParams($startDate, $blocked));
+                // The proposed end is an open day of the branch that lends:
+                // a closed one would be moved onto the blocked day when stored.
+                $query = http_build_query(['error' => 'not_available'] + \App\Support\LoanWindow::redirectParams(
+                    $startDate,
+                    $blocked,
+                    \App\Support\LibraryCalendar::forDb($db),
+                    \App\Support\LibraryCalendar::requestScope($db, $libroId)
+                ));
                 return $response->withHeader('Location', RouteTranslator::route('reservations') . '?' . $query)->withStatus(302);
             }
 
@@ -643,15 +686,6 @@ class UserActionsController
             $stmt->execute();
             $stmt->close();
 
-            // Lo spostamento/restringimento della finestra può liberare capacità
-            // nel periodo lasciato scoperto: promuovi subito la coda come ogni
-            // altro percorso di rilascio, invece di aspettare la manutenzione.
-            $reservationManager = new \App\Controllers\ReservationManager($db);
-            $reservationManager->setExternalTransaction(true);
-            for ($promoGuard = 0; $promoGuard < 1000 && $reservationManager->processBookAvailability($libroId); $promoGuard++) {
-                // promuovi finché la capacità liberata converte la prossima prenotazione
-            }
-
             // Recalculate book availability
             $integrity = new \App\Support\DataIntegrity($db);
             if (!$integrity->recalculateBookAvailability($libroId, insideTransaction: true)) {
@@ -668,12 +702,13 @@ class UserActionsController
             );
             $db->commit();
 
-            // Notifiche differite dalla promozione (P2): dopo il commit.
-            try {
-                $reservationManager->flushDeferredNotifications();
-            } catch (\Throwable $e) {
-                SecureLogger::warning('Failed to flush reservation notifications after reservation date change', ['error' => $e->getMessage()]);
-            }
+            // Lo spostamento/restringimento della finestra può liberare capacità
+            // nel periodo lasciato scoperto: promuovi subito la coda come ogni
+            // altro percorso di rilascio, invece di aspettare la manutenzione.
+            // AFTER the commit, not inside the transaction: this request holds
+            // its reader's row lock, and promotion locks other readers' rows
+            // (ReservationManager::promoteAfterCommit()).
+            ReservationManager::promoteAfterCommit($db, $libroId);
 
             return $response->withHeader('Location', RouteTranslator::route('reservations') . '?updated=1')->withStatus(302);
 
@@ -689,7 +724,9 @@ class UserActionsController
         $count = 0;
         if ($user && !empty($user['id'])) {
             $uid = (int) $user['id'];
-            $stmt = $db->prepare("SELECT COUNT(*) AS c FROM prenotazioni WHERE utente_id=? AND stato='attiva'");
+            // Same rows as the reservations page lists: an archived title's
+            // reservation is hidden there, so it is not counted here either.
+            $stmt = $db->prepare("SELECT COUNT(*) AS c FROM prenotazioni p JOIN libri l ON l.id = p.libro_id AND l.deleted_at IS NULL WHERE p.utente_id=? AND p.stato='attiva'");
             $stmt->bind_param('i', $uid);
             $stmt->execute();
             $count = (int) ($stmt->get_result()->fetch_assoc()['c'] ?? 0);
@@ -725,7 +762,13 @@ class UserActionsController
         // library runs in a local zone, so a raw date('Y-m-d') near midnight
         // would date the request to the wrong day.
         // A day the library is closed starts on the next open day instead.
-        $data_prestito = \App\Support\LibraryCalendar::requestStartDay($db, \App\Support\DateHelper::today(), $libroId);
+        $requestDay = \App\Support\DateHelper::today();
+        $data_prestito = \App\Support\LibraryCalendar::requestStartDay($db, $requestDay, $libroId);
+        // A closure that runs past the last day a request may start on leaves
+        // no day to offer: the same horizon as a chosen date (reserve()).
+        if ($data_prestito > ReservationsController::requestStartUntil($requestDay)) {
+            return $this->back($response, ['loan_error' => 'not_available']);
+        }
         $circulation = new \App\Services\CirculationPolicy($db);
         $loanPolicy = $circulation->forLoan($utenteId, $libroId);
         $data_scadenza = \App\Support\LibraryCalendar::requestDueDate($db, $data_prestito, $loanPolicy->requestDurationDays(), $libroId);
@@ -760,20 +803,18 @@ class UserActionsController
             }
             $lockStmt->close();
 
-            // Re-check availability after acquiring lock - check full loan period
-            $reservationManager = new ReservationManager($db);
-            // Pass utenteId to exclude their own reservation from blocking the loan request
-            if (!$reservationManager->isBookAvailableForImmediateLoan($libroId, $data_prestito, $data_scadenza, $utenteId)) {
-                $db->rollback();
-                // This form has no return-date field, so the reader cannot
-                // shorten the loan here: say how long it could be and from
-                // which day the book is already booked (LoanWindow), so the
-                // page and the Mobile API can explain instead of a bare refusal.
-                $blocked = (new \App\Services\CapacityService($db))
-                    ->unavailableDatesInRange($libroId, $data_prestito, $data_scadenza, $utenteId);
-                return $this->back($response, ['loan_error' => 'not_available']
-                    + \App\Support\LoanWindow::redirectParams($data_prestito, $blocked));
-            }
+            // Canonical lock order: book -> reader -> duplicate checks
+            // (why: see PrestitiController::store()).
+            // No plain read before the patron's row lock either: the first one
+            // creates the REPEATABLE READ snapshot and, made before that lock, the
+            // reservation and active-loan limits counted under it would miss what a
+            // parallel request of the same reader (for another title) committed
+            // while this one waited for the lock.
+            $userLockStmt = $db->prepare("SELECT id FROM utenti WHERE id = ? FOR UPDATE");
+            $userLockStmt->bind_param('i', $utenteId);
+            $userLockStmt->execute();
+            $userLockStmt->get_result();
+            $userLockStmt->close();
 
             // Check for existing active loan from this user for this book:
             // predicato unico in LoanMultiplicityPolicy (dedup dei 3 entry-point).
@@ -789,7 +830,6 @@ class UserActionsController
                 FROM prenotazioni
                 WHERE libro_id = ? AND utente_id = ? AND stato = 'attiva'
                 LIMIT 1
-                FOR UPDATE
             ");
             $dupReservationStmt->bind_param('ii', $libroId, $utenteId);
             $dupReservationStmt->execute();
@@ -804,15 +844,32 @@ class UserActionsController
             // Revalidate eligibility while holding the user row. The fast check
             // before the transaction improves feedback, but an administrator can
             // suspend the patron between that check and this INSERT.
-            $userLockStmt = $db->prepare("SELECT id FROM utenti WHERE id = ? FOR UPDATE");
-            $userLockStmt->bind_param('i', $utenteId);
-            $userLockStmt->execute();
-            $userLockStmt->get_result();
-            $userLockStmt->close();
-            if (($eligibilityError = \App\Support\LoanEligibility::checkUser($db, $utenteId)) !== null) {
+            if (($eligibilityError = \App\Support\LoanEligibility::checkUser($db, $utenteId, true)) !== null) {
                 $db->rollback();
                 // debt_block keeps its own message; any other refusal is not_eligible.
                 return $this->back($response, ['loan_error' => $eligibilityError === 'debt_block' ? 'debt_block' : 'not_eligible']);
+            }
+
+            // Re-check availability under the book lock - check full loan period
+            $reservationManager = new ReservationManager($db);
+            // Pass utenteId to exclude their own reservation from blocking the loan request
+            if (!$reservationManager->isBookAvailableForImmediateLoan($libroId, $data_prestito, $data_scadenza, $utenteId)) {
+                $db->rollback();
+                // This form has no return-date field, so the reader cannot
+                // shorten the loan here: say how long it could be and from
+                // which day the book is already booked (LoanWindow), so the
+                // page and the Mobile API can explain instead of a bare refusal.
+                $blocked = (new \App\Services\CapacityService($db))
+                    ->unavailableDatesInRange($libroId, $data_prestito, $data_scadenza, $utenteId);
+                // The return date it names is an open day: requestDueDate()
+                // moves a closed one forward, onto the blocked day.
+                return $this->back($response, ['loan_error' => 'not_available']
+                    + \App\Support\LoanWindow::redirectParams(
+                        $data_prestito,
+                        $blocked,
+                        \App\Support\LibraryCalendar::forDb($db),
+                        \App\Support\LibraryCalendar::requestScope($db, $libroId)
+                    ));
             }
 
             // #384 coherence: the reservation-vs-loan decision is the SAME
@@ -982,6 +1039,14 @@ class UserActionsController
         if ($desired !== '' && strtotime($desired) < strtotime($today)) {
             return $this->back($response, ['reserve_error' => 'past_date']);
         }
+        // No request starts later than the last day the request calendars
+        // offer (ReservationsController::requestStartUntil(), the horizon of
+        // the book page and of the app): a date posted by hand beyond it is
+        // refused like any other date the picker cannot produce.
+        $startUntil = ReservationsController::requestStartUntil($today);
+        if ($desired !== '' && $desired > $startUntil) {
+            return $this->back($response, ['reserve_error' => 'invalid_date']);
+        }
         $utenteId = (int) $user['id'];
 
         // User eligibility gate (M7): stato/tessera are only verified at login,
@@ -996,6 +1061,12 @@ class UserActionsController
         // is closed moves to the next open day, as the request calendar
         // proposes it; identical without closures.
         $start = \App\Support\LibraryCalendar::requestStartDay($db, ($desired !== '') ? $desired : $today, $libroId);
+        // A closed day at the end of the horizon must not carry the start past
+        // it: a chosen date is refused as one the picker cannot produce, and
+        // with no date chosen there is simply no day left to offer.
+        if ($start > $startUntil) {
+            return $this->back($response, ['reserve_error' => $desired !== '' ? 'invalid_date' : 'not_available']);
+        }
         $reservePolicy = (new \App\Services\CirculationPolicy($db))->forLoan($utenteId, $libroId);
         $end = \App\Support\LibraryCalendar::requestDueDate($db, $start, $reservePolicy->requestDurationDays(), $libroId);
         // Optional return date (Mobile API 1.8.2), bounded as in loan().
@@ -1026,17 +1097,17 @@ class UserActionsController
             }
             $lockStmt->close();
 
-            // Check if already has an active reservation for this book (inside transaction to prevent race condition)
-            $dupStmt = $db->prepare("SELECT id FROM prenotazioni WHERE libro_id = ? AND utente_id = ? AND stato = 'attiva' LIMIT 1");
-            $dupStmt->bind_param('ii', $libroId, $utenteId);
-            $dupStmt->execute();
-            $dupResult = $dupStmt->get_result();
-            if ($dupResult->fetch_assoc()) {
-                $dupStmt->close();
-                $db->rollback();
-                return $this->back($response, ['reserve_error' => 'duplicate']);
-            }
-            $dupStmt->close();
+            // Canonical lock order: book -> reader -> duplicate checks
+            // (why: see PrestitiController::store()).
+            // No plain read before the patron's row lock either: the first one
+            // creates the REPEATABLE READ snapshot and, made before that lock, the
+            // reservation limit counted under it would miss a reservation the same
+            // reader queued for another title while this request waited for it.
+            $userLockStmt = $db->prepare("SELECT id FROM utenti WHERE id = ? FOR UPDATE");
+            $userLockStmt->bind_param('i', $utenteId);
+            $userLockStmt->execute();
+            $userLockStmt->get_result();
+            $userLockStmt->close();
 
             // Prestito aperto sullo stesso titolo: predicato unico in
             // LoanMultiplicityPolicy (dedup). operationWillBindCopy=false — una
@@ -1048,16 +1119,25 @@ class UserActionsController
 
             // Revalidate under the user lock so a concurrent suspension/card
             // expiry cannot race the pre-transaction eligibility check.
-            $userLockStmt = $db->prepare("SELECT id FROM utenti WHERE id = ? FOR UPDATE");
-            $userLockStmt->bind_param('i', $utenteId);
-            $userLockStmt->execute();
-            $userLockStmt->get_result();
-            $userLockStmt->close();
-            if (($eligibilityError = \App\Support\LoanEligibility::checkUser($db, $utenteId)) !== null) {
+            if (($eligibilityError = \App\Support\LoanEligibility::checkUser($db, $utenteId, true)) !== null) {
                 $db->rollback();
                 // debt_block keeps its own message; any other refusal is not_eligible.
                 return $this->back($response, ['reserve_error' => $eligibilityError === 'debt_block' ? 'debt_block' : 'not_eligible']);
             }
+
+            // Check if already has an active reservation for this book (inside
+            // the transaction and under the book lock, which serializes every
+            // reservation of this title).
+            $dupStmt = $db->prepare("SELECT id FROM prenotazioni WHERE libro_id = ? AND utente_id = ? AND stato = 'attiva' LIMIT 1");
+            $dupStmt->bind_param('ii', $libroId, $utenteId);
+            $dupStmt->execute();
+            $dupResult = $dupStmt->get_result();
+            if ($dupResult->fetch_assoc()) {
+                $dupStmt->close();
+                $db->rollback();
+                return $this->back($response, ['reserve_error' => 'duplicate']);
+            }
+            $dupStmt->close();
 
             // Circulation rules of the patron type, under the user lock.
             $policyError = !$reservePolicy->loanable
@@ -1082,7 +1162,12 @@ class UserActionsController
                 $db->rollback();
                 $blocked = $capacity->unavailableDatesInRange($libroId, $start, $end, $utenteId, forQueue: true);
                 return $this->back($response, ['reserve_error' => 'not_available']
-                    + \App\Support\LoanWindow::redirectParams($start, $blocked));
+                    + \App\Support\LoanWindow::redirectParams(
+                        $start,
+                        $blocked,
+                        \App\Support\LibraryCalendar::forDb($db),
+                        \App\Support\LibraryCalendar::requestScope($db, $libroId)
+                    ));
             }
 
             // Calculate queue position
@@ -1126,6 +1211,19 @@ class UserActionsController
                 );
 
                 $db->commit();
+
+                // A reservation that can be served now (a copy on the shelf, the
+                // window starting today) turns into a loan request at once, as
+                // one created at the desk does (ReservationsAdminController::
+                // store()), instead of waiting in the queue for the next
+                // maintenance sweep. AFTER the commit, not inside the
+                // transaction: this request holds its reader's row lock, and
+                // promotion locks the row of every reader it considers, so two
+                // readers each reserving the title the other heads the queue of
+                // took the two rows in opposite order and one lost the
+                // reservation to the deadlock. The reservation is durable
+                // whatever the promotion does.
+                ReservationManager::promoteAfterCommit($db, $libroId);
                 $params = ['reserve_success' => 1];
                 if ($desired !== '') {
                     // The stored start: a closed desired day moved to the next open one.
@@ -1259,23 +1357,38 @@ class UserActionsController
      */
     private function isValidReferer(string $referer): bool
     {
-        // Check for CRLF injection
-        if (strpos($referer, "\r") !== false || strpos($referer, "\n") !== false) {
+        // Control characters (CR/LF header injection, NUL, tab) and the
+        // backslash: browsers read `/\host` as `//host`, another origin.
+        if (preg_match('/[\x00-\x1F\x7F\\\\]/', $referer) === 1) {
             return false;
         }
 
-        // Allow relative URLs starting with /
+        // Allow relative URLs starting with a single /
         if (str_starts_with($referer, '/') && !str_starts_with($referer, '//')) {
             return true;
         }
 
-        // For absolute URLs, validate they're from the same host
+        // Absolute URLs: http(s) on this host AND port. HTTP_HOST carries the
+        // port when it is not the scheme's default, parse_url() splits it off
+        // the referer, so the two are compared part by part (comparing the
+        // referer's bare host with "host:8081" refused every same-site page
+        // of an installation on a non-default port).
         $parsedReferer = parse_url($referer);
-        if (!$parsedReferer) {
+        if (!is_array($parsedReferer) || !isset($parsedReferer['scheme'], $parsedReferer['host'])) {
             return false;
         }
-
-        $currentHost = $_SERVER['HTTP_HOST'] ?? 'localhost';
-        return isset($parsedReferer['host']) && $parsedReferer['host'] === $currentHost;
+        $scheme = strtolower($parsedReferer['scheme']);
+        if ($scheme !== 'http' && $scheme !== 'https') {
+            return false;
+        }
+        $current = parse_url('http://' . strtolower((string) ($_SERVER['HTTP_HOST'] ?? 'localhost')));
+        if (!is_array($current) || !isset($current['host'])) {
+            return false;
+        }
+        if (strtolower($parsedReferer['host']) !== $current['host']) {
+            return false;
+        }
+        $defaultPort = $scheme === 'https' ? 443 : 80;
+        return ($parsedReferer['port'] ?? $defaultPort) === ($current['port'] ?? $defaultPort);
     }
 }

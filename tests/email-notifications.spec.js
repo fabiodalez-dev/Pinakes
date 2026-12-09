@@ -402,6 +402,69 @@ test.describe.serial('Email Notifications E2E', () => {
     expect(adminMail).toBeTruthy();
   });
 
+  // ── B.2b: Registering an address that already has an account ──
+  // The visitor gets the same success page as a new signup (no "already
+  // registered") and no second account is created. What the holder receives
+  // depends on the account: one whose email was never verified gets the
+  // registration mail again with a fresh verification link (otherwise an
+  // expired link is a dead end: the address can neither verify nor register),
+  // a verified one gets the "someone tried to register with your address"
+  // notice.
+  test('B.2b — Registration with an existing email: success page + holder mail', async () => {
+    await clearMailpit();
+    clearRateLimits(); // registration 3/hour per IP + notice budget 3/day per address
+
+    const before = dbQuery(`SELECT COUNT(*) FROM utenti WHERE email = '${TEST_USER_EMAIL}'`);
+    expect(before).toBe('1');
+
+    const registerAgain = async () => {
+      const page = await browserRef.newPage();
+      await page.goto(`${BASE}/registrati`, { waitUntil: 'domcontentloaded' });
+      await page.fill('input[name="nome"]', 'Someone');
+      await page.fill('input[name="cognome"]', 'Else');
+      await page.fill('input[name="email"]', TEST_USER_EMAIL);
+      await page.fill('input[name="telefono"]', '1234567890');
+      await page.locator('[name="indirizzo"]').fill('Via Altra 2');
+      await page.fill('input[name="password"]', 'Other1234!');
+      await page.fill('input[name="password_confirm"]', 'Other1234!');
+      await page.locator('input[name="privacy_acceptance"]').check();
+      await page.locator('button[type="submit"], input[type="submit"]').first().click();
+
+      await page.waitForURL(/successo|success/, { timeout: 10000 });
+      expect(page.url()).not.toContain('error=');
+      await expect(page.locator('body')).not.toContainText('già registrat');
+      await page.close();
+
+      expect(dbQuery(`SELECT COUNT(*) FROM utenti WHERE email = '${TEST_USER_EMAIL}'`)).toBe('1');
+    };
+    const noticeSubject = /Tentativo di registrazione|Registration attempt|Registrierungsversuch|Tentative d.inscription|Registreringsforsøg/i;
+
+    // 1. Never verified (the account B.1 just created): a new verification link.
+    expect(dbQuery(`SELECT email_verificata FROM utenti WHERE email = '${TEST_USER_EMAIL}'`)).toBe('0');
+    const tokenBefore = dbQuery(`SELECT token_verifica_email FROM utenti WHERE email = '${TEST_USER_EMAIL}'`);
+    await registerAgain();
+    const resent = await waitForMail(`to:${TEST_USER_EMAIL}`);
+    const resentMsg = await getMessage(resent.ID);
+    expect(resentMsg.Subject).not.toMatch(noticeSubject);
+    expect(resentMsg.Subject.toLowerCase()).toMatch(/registrazione|registration/);
+    const tokenAfter = dbQuery(`SELECT token_verifica_email FROM utenti WHERE email = '${TEST_USER_EMAIL}'`);
+    expect(tokenAfter).not.toBe('');
+    expect(tokenAfter).not.toBe(tokenBefore);
+
+    // 2. Verified: the holder notice. The flag is put back afterwards, the
+    // tests below start from the account as B.1 left it.
+    dbQuery(`UPDATE utenti SET email_verificata = 1 WHERE email = '${TEST_USER_EMAIL}'`);
+    try {
+      await clearMailpit();
+      await registerAgain();
+      const notice = await waitForMail(`to:${TEST_USER_EMAIL}`);
+      const noticeMsg = await getMessage(notice.ID);
+      expect(noticeMsg.Subject).toMatch(noticeSubject);
+    } finally {
+      dbQuery(`UPDATE utenti SET email_verificata = 0 WHERE email = '${TEST_USER_EMAIL}'`);
+    }
+  });
+
   // ── B.3: Account approved ────────────────────────────────────
   test('B.3 — Account approved email', async () => {
     await clearMailpit();

@@ -121,7 +121,8 @@ class UtentiApiController
         }
 
         $sql = "SELECT u.id, u.nome, u.cognome, u.email, u.telefono, u.tipo_utente, u.stato,
-                       u.codice_tessera, u.data_scadenza_tessera, u.created_at, r.nome AS ruolo_personalizzato
+                       u.codice_tessera, u.data_scadenza_tessera, u.created_at, r.nome AS ruolo_personalizzato,
+                       u.ruolo_id, u.accesso_digitale
                 $base $where
                 ORDER BY $orderColumn $orderDir$orderExtra LIMIT ?, ?";
 
@@ -153,6 +154,9 @@ class UtentiApiController
                 'codice_tessera' => $r['codice_tessera'] ?? '',
                 'data_scadenza_tessera' => $r['data_scadenza_tessera'] ?? '',
                 'created_at' => $r['created_at'] ?? '',
+                // Whether the edit form opens for this operator: the table
+                // shows the "Modifica" link from the server's own rule.
+                'can_edit' => \App\Support\UserRoleAssignment::canEdit($r),
             ];
         }
         $stmt->close();

@@ -27,6 +27,8 @@ use League\Csv\Statement;
  */
 class LibraryThingImportController
 {
+    use \App\Support\ImportBookIdentity;
+
     /**
      * Number of LibraryThing rows to process per chunk
      * LibraryThing imports are typically larger and more complex than CSV
@@ -183,10 +185,27 @@ class LibraryThingImportController
     }
 
     /**
+     * Installing or removing the plugin adds or DROPS the LibraryThing columns
+     * of `libri`: administrators only, like the other plugin actions
+     * (PluginController). Importing and exporting stay open to staff.
+     */
+    private function denyUnlessAdmin(Response $response): ?Response
+    {
+        if (($_SESSION['user']['tipo_utente'] ?? null) === 'admin') {
+            return null;
+        }
+        $response->getBody()->write(__('Non autorizzato.'));
+        return $response->withStatus(403);
+    }
+
+    /**
      * Show plugin administration page
      */
     public function showAdminPage(Request $request, Response $response, \mysqli $db): Response
     {
+        if (($denied = $this->denyUnlessAdmin($response)) !== null) {
+            return $denied;
+        }
         $installer = new LibraryThingInstaller($db);
         $status = $installer->getStatus();
 
@@ -204,6 +223,9 @@ class LibraryThingImportController
      */
     public function install(Request $request, Response $response, \mysqli $db): Response
     {
+        if (($denied = $this->denyUnlessAdmin($response)) !== null) {
+            return $denied;
+        }
         $installer = new LibraryThingInstaller($db);
         $result = $installer->install();
 
@@ -221,6 +243,9 @@ class LibraryThingImportController
      */
     public function uninstall(Request $request, Response $response, \mysqli $db): Response
     {
+        if (($denied = $this->denyUnlessAdmin($response)) !== null) {
+            return $denied;
+        }
         $installer = new LibraryThingInstaller($db);
         $result = $installer->uninstall();
 
@@ -473,13 +498,21 @@ class LibraryThingImportController
 
                     $db->begin_transaction();
 
+                    // What this row creates is counted only once its
+                    // transaction commits: a row refused after the publisher /
+                    // author INSERT (e.g. upsertBook()'s Book Id / title
+                    // refusal) is rolled back whole, and the report and the
+                    // import history must not announce rows that do not exist.
+                    $rowPublishersCreated = 0;
+                    $rowAuthorsCreated = 0;
+
                     // Get or create publisher
                     $editorId = null;
                     if (!empty($parsedData['editore'])) {
                         $publisherResult = $this->getOrCreatePublisher($db, trim($parsedData['editore']));
                         $editorId = $publisherResult['id'];
                         if ($publisherResult['created']) {
-                            $importData['publishers_created']++;
+                            $rowPublishersCreated++;
                         }
                     }
 
@@ -520,7 +553,7 @@ class LibraryThingImportController
                             $authorResult = $this->getOrCreateAuthor($db, $authorName);
                             $authorId = $authorResult['id'];
                             if ($authorResult['created']) {
-                                $importData['authors_created']++;
+                                $rowAuthorsCreated++;
                             }
 
                             \App\Support\ContributorSync::persistImportedPrincipal(
@@ -550,7 +583,7 @@ class LibraryThingImportController
                         }
                     }
                     if ($contributorValues !== []) {
-                        $importData['authors_created'] += \App\Support\ContributorSync::syncImportedLegacyValues(
+                        $rowAuthorsCreated += \App\Support\ContributorSync::syncImportedLegacyValues(
                             $db,
                             $bookId,
                             $contributorValues,
@@ -560,6 +593,9 @@ class LibraryThingImportController
 
                     $db->commit();
                     \App\Support\ContentCache::deferBooksChanged();
+
+                    $importData['publishers_created'] += $rowPublishersCreated;
+                    $importData['authors_created'] += $rowAuthorsCreated;
 
                     if ($action === 'created') {
                         $importData['imported']++;
@@ -786,17 +822,18 @@ class LibraryThingImportController
 
         $_SESSION['success'] = $message;
         if (!empty($importData['errors'])) {
-            // Convert structured errors to display strings for the view
+            // Convert structured errors to display strings for the view.
+            // Plain text: the view escapes each line when it prints it.
             $_SESSION['import_errors'] = array_map(function ($err) {
                 if (is_array($err)) {
                     return sprintf(
                         'Riga %d (%s): %s',
                         $err['line'] ?? 0,
-                        htmlspecialchars($err['title'] ?? 'LibraryThing', ENT_QUOTES, 'UTF-8'),
-                        htmlspecialchars($err['message'] ?? '', ENT_QUOTES, 'UTF-8')
+                        (string) ($err['title'] ?? 'LibraryThing'),
+                        (string) ($err['message'] ?? '')
                     );
                 }
-                return htmlspecialchars((string)$err, ENT_QUOTES, 'UTF-8');
+                return (string) $err;
             }, $importData['errors']);
         }
 
@@ -989,21 +1026,14 @@ class LibraryThingImportController
     }
 
     /**
-     * Reverse the formula-injection escaping both LibraryThing exports apply:
-     * a cell starting with = + - @, a tab or a CR is written with a leading
-     * "'" so spreadsheets do not evaluate it. Without this, an export->import
-     * round-trip stores that apostrophe in the title, author, notes...
-     * Same rule as CsvImportController::unescapeCsvFormula().
+     * Reverse the formula-injection escaping both LibraryThing exports apply
+     * (a leading "'" so spreadsheets do not evaluate the cell). Without this,
+     * an export->import round-trip stores that apostrophe in the title,
+     * author and notes.
      */
     private static function unescapeFormula(string $value): string
     {
-        if (strlen($value) >= 2
-            && $value[0] === "'"
-            && in_array($value[1], ['=', '+', '-', '@', "\t", "\r"], true)
-        ) {
-            return substr($value, 1);
-        }
-        return $value;
+        return Csv::unescapeFormula($value);
     }
 
     private function parseLibraryThingRow(array $data): array
@@ -1406,6 +1436,17 @@ class LibraryThingImportController
         return null;
     }
 
+    /**
+     * The catalogue book a row of the file refers to, or null for a new one.
+     *
+     * Identifiers first — ISBN-13, ISBN-10, EAN — because they say which book
+     * it is. The file's "Book Id" comes last and only counts together with the
+     * title: it is Pinakes' own libri.id when the file is one of our exports
+     * (the round trip, the only way to match a book without identifiers), but
+     * in a real LibraryThing export it is LibraryThing's number, and one that
+     * happens to equal a local id must not make the import overwrite an
+     * unrelated book.
+     */
     private function findExistingBook(\mysqli $db, array $data): ?int
     {
         $this->log("[findExistingBook] Searching for book: " . json_encode([
@@ -1415,173 +1456,137 @@ class LibraryThingImportController
             'titolo' => $data['titolo'] ?? null
         ]));
 
+        foreach (['isbn13', 'isbn10', 'ean'] as $column) {
+            $value = trim((string) ($data[$column] ?? ''));
+            if ($value === '') {
+                continue;
+            }
+            $stmt = $db->prepare("SELECT id FROM libri WHERE {$column} = ? AND deleted_at IS NULL LIMIT 1");
+            $stmt->bind_param('s', $value);
+            $stmt->execute();
+            $row = $stmt->get_result()->fetch_assoc();
+            $stmt->close();
+            if ($row) {
+                $this->log("[findExistingBook] Found by {$column}: {$row['id']}");
+                return (int) $row['id'];
+            }
+        }
+
         if (!empty($data['id']) && is_numeric($data['id'])) {
-            $stmt = $db->prepare("SELECT id FROM libri WHERE id = ? AND deleted_at IS NULL LIMIT 1");
+            $stmt = $db->prepare("SELECT id, titolo, isbn13, isbn10, ean FROM libri WHERE id = ? AND deleted_at IS NULL LIMIT 1");
             $id = (int) $data['id'];
             $stmt->bind_param('i', $id);
             $stmt->execute();
-            $result = $stmt->get_result();
-            if ($row = $result->fetch_assoc()) {
-                $stmt->close();
-                $this->log("[findExistingBook] Found by ID: {$row['id']}");
+            $row = $stmt->get_result()->fetch_assoc();
+            $stmt->close();
+            if ($row && self::sameTitle((string) $row['titolo'], (string) ($data['titolo'] ?? ''))
+                && !self::conflictingIdentifiers($row, $data)) {
+                $this->log("[findExistingBook] Found by ID + title: {$row['id']}");
                 return (int) $row['id'];
             }
-            $stmt->close();
-        }
-
-        if (!empty($data['isbn13'])) {
-            $this->log("[findExistingBook] Searching by ISBN13: '{$data['isbn13']}'");
-            $stmt = $db->prepare("SELECT id FROM libri WHERE isbn13 = ? AND deleted_at IS NULL LIMIT 1");
-            $stmt->bind_param('s', $data['isbn13']);
-            $stmt->execute();
-            $result = $stmt->get_result();
-            if ($row = $result->fetch_assoc()) {
-                $stmt->close();
-                $this->log("[findExistingBook] Found by ISBN13: {$row['id']}");
-                return (int) $row['id'];
-            } else {
-                $this->log("[findExistingBook] NOT found by ISBN13");
-            }
-            $stmt->close();
-        }
-
-        // Fallback to ISBN-10 to avoid duplicates
-        if (!empty($data['isbn10'])) {
-            $stmt = $db->prepare("SELECT id FROM libri WHERE isbn10 = ? AND deleted_at IS NULL LIMIT 1");
-            $stmt->bind_param('s', $data['isbn10']);
-            $stmt->execute();
-            $result = $stmt->get_result();
-            if ($row = $result->fetch_assoc()) {
-                $stmt->close();
-                return (int) $row['id'];
-            }
-            $stmt->close();
-        }
-
-        // Fallback to EAN/barcode to avoid duplicates
-        if (!empty($data['ean'])) {
-            $stmt = $db->prepare("SELECT id FROM libri WHERE ean = ? AND deleted_at IS NULL LIMIT 1");
-            $stmt->bind_param('s', $data['ean']);
-            $stmt->execute();
-            $result = $stmt->get_result();
-            if ($row = $result->fetch_assoc()) {
-                $stmt->close();
-                $this->log("[findExistingBook] Found by EAN: {$row['id']}");
-                return (int) $row['id'];
-            }
-            $stmt->close();
         }
 
         return null;
+    }
+
+    /**
+     * The id of another live book that already carries one of the row's
+     * identifiers in the same column, or null. isbn13, isbn10 and ean are
+     * UNIQUE: such a row cannot be stored as it is.
+     */
+    private function identifierOwnedByAnotherBook(\mysqli $db, array $data, ?int $ownBookId): ?int
+    {
+        foreach (['isbn13', 'isbn10', 'ean'] as $column) {
+            $value = trim((string) ($data[$column] ?? ''));
+            if ($value === '') {
+                continue;
+            }
+            $stmt = $db->prepare("SELECT id FROM libri WHERE {$column} = ? AND id <> ? AND deleted_at IS NULL LIMIT 1");
+            $exclude = $ownBookId ?? 0;
+            $stmt->bind_param('si', $value, $exclude);
+            $stmt->execute();
+            $row = $stmt->get_result()->fetch_assoc();
+            $stmt->close();
+            if ($row) {
+                return (int) $row['id'];
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The row's Book Id when the row carries no ISBN/EAN at all and that id is
+     * a live book whose title differs from the row's, otherwise null. A row
+     * WITH identifiers that match nothing is a different book (a LibraryThing
+     * id that happens to equal a local one) and is created as usual.
+     */
+    private function bookIdWithAnotherTitle(\mysqli $db, array $data): ?int
+    {
+        foreach (['isbn13', 'isbn10', 'ean'] as $column) {
+            if (trim((string) ($data[$column] ?? '')) !== '') {
+                return null;
+            }
+        }
+        if (empty($data['id']) || !is_numeric($data['id'])) {
+            return null;
+        }
+        $id = (int) $data['id'];
+        $stmt = $db->prepare("SELECT titolo FROM libri WHERE id = ? AND deleted_at IS NULL LIMIT 1");
+        $stmt->bind_param('i', $id);
+        $stmt->execute();
+        $row = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
+        if (!is_array($row) || self::sameTitle((string) $row['titolo'], (string) ($data['titolo'] ?? ''))) {
+            return null;
+        }
+        return $id;
     }
 
     private function upsertBook(\mysqli $db, array $data, ?int $editorId, ?int $genreId): array
     {
         $existingBookId = $this->findExistingBook($db, $data);
 
+        // The row names an identifier another book already has (e.g. its
+        // ISBN-13 is one title and its ISBN-10 another). The file is not
+        // allowed to settle that by blanking the other book's identifier:
+        // the row is refused and reported, the operator fixes the data.
+        $ownerId = $this->identifierOwnedByAnotherBook($db, $data, $existingBookId);
+        if ($ownerId !== null) {
+            throw new \RuntimeException(sprintf(
+                __('Riga non importata: ISBN o EAN già assegnato a un altro libro del catalogo (ID %d).'),
+                $ownerId
+            ));
+        }
+
+        // A row with no ISBN/EAN whose Book Id is a live book with another
+        // title: the Book Id is its only key and the title does not confirm
+        // it. Updating could overwrite an unrelated book, inserting would
+        // silently duplicate this one (an export re-imported after fixing a
+        // typo in the title). Refused and reported, like the case above.
+        if ($existingBookId === null) {
+            $conflictId = $this->bookIdWithAnotherTitle($db, $data);
+            if ($conflictId !== null) {
+                throw new \RuntimeException(sprintf(
+                    __('Riga non importata: il Book Id %d corrisponde a un libro del catalogo con un altro titolo.'),
+                    $conflictId
+                ));
+            }
+        }
+
         if ($existingBookId !== null) {
             $this->log("[upsertBook] UPDATING existing book ID: $existingBookId");
-            $conflictingBookIds = [];
-
-            // Clear ISBNs from other books if they conflict (TSV data is authoritative)
-            if (!empty($data['isbn13'])) {
-                $conflictsCleared = $this->clearIdentifierConflicts($db, 'isbn13', (string) $data['isbn13'], $existingBookId, $conflictingBookIds);
-                if ($conflictsCleared > 0) {
-                    $this->log("[upsertBook] Cleared ISBN13 '{$data['isbn13']}' from $conflictsCleared conflicting book(s)");
-                }
-            }
-            if (!empty($data['isbn10'])) {
-                $conflictsCleared = $this->clearIdentifierConflicts($db, 'isbn10', (string) $data['isbn10'], $existingBookId, $conflictingBookIds);
-                if ($conflictsCleared > 0) {
-                    $this->log("[upsertBook] Cleared ISBN10 '{$data['isbn10']}' from $conflictsCleared conflicting book(s)");
-                }
-            }
-
-            // Clear EAN conflicts (same pattern as ISBN13/ISBN10)
-            if (!empty($data['ean'])) {
-                $conflictsCleared = $this->clearIdentifierConflicts($db, 'ean', (string) $data['ean'], $existingBookId, $conflictingBookIds);
-                if ($conflictsCleared > 0) {
-                    $this->log("[upsertBook] Cleared EAN '{$data['ean']}' from $conflictsCleared conflicting book(s)");
-                }
-            }
-
             $this->updateBook($db, $existingBookId, $data, $editorId, $genreId);
             // REG-2 (review): keep collane / libri_collane in sync the same
             // way CsvImportController::syncImportedSeries does, so LT-imported
             // books appear in /admin/series and getBookMemberships finds them.
             $this->syncSeriesAfterImport($db, $existingBookId, $data);
-            if (!empty($conflictingBookIds)) {
-                \App\Support\SearchIndexBuilder::rebuildMany($db, array_values($conflictingBookIds));
-            }
             return ['id' => $existingBookId, 'action' => 'updated'];
-        } else {
-            $conflictingBookIds = [];
-            // Clear EAN conflicts for new inserts
-            if (!empty($data['ean'])) {
-                $this->clearIdentifierConflicts($db, 'ean', (string) $data['ean'], null, $conflictingBookIds);
-            }
-
-            $this->log("[upsertBook] INSERTING new book: {$data['titolo']}");
-            $newBookId = $this->insertBook($db, $data, $editorId, $genreId);
-            $this->syncSeriesAfterImport($db, $newBookId, $data);
-            if (!empty($conflictingBookIds)) {
-                \App\Support\SearchIndexBuilder::rebuildMany($db, array_values($conflictingBookIds));
-            }
-            return ['id' => $newBookId, 'action' => 'created'];
-        }
-    }
-
-    /**
-     * Clear a duplicate ISBN/EAN from non-deleted books and remember affected ids
-     * so their denormalized search_index can be rebuilt in the same transaction.
-     *
-     * @param array<int,int> $affectedBookIds
-     */
-    private function clearIdentifierConflicts(
-        \mysqli $db,
-        string $column,
-        string $value,
-        ?int $excludeBookId,
-        array &$affectedBookIds
-    ): int {
-        if (!in_array($column, ['isbn10', 'isbn13', 'ean'], true) || $value === '') {
-            return 0;
         }
 
-        $excludeSql = $excludeBookId !== null ? ' AND id != ?' : '';
-        $select = $db->prepare("SELECT id FROM libri WHERE {$column} = ?{$excludeSql} AND deleted_at IS NULL");
-        if ($select === false) {
-            return 0;
-        }
-        if ($excludeBookId !== null) {
-            $select->bind_param('si', $value, $excludeBookId);
-        } else {
-            $select->bind_param('s', $value);
-        }
-        $select->execute();
-        $res = $select->get_result();
-        while ($row = $res->fetch_assoc()) {
-            $id = (int) ($row['id'] ?? 0);
-            if ($id > 0) {
-                $affectedBookIds[$id] = $id;
-            }
-        }
-        $select->close();
-
-        $stmt = $db->prepare("UPDATE libri SET {$column} = NULL WHERE {$column} = ?{$excludeSql} AND deleted_at IS NULL");
-        if ($stmt === false) {
-            return 0;
-        }
-        if ($excludeBookId !== null) {
-            $stmt->bind_param('si', $value, $excludeBookId);
-        } else {
-            $stmt->bind_param('s', $value);
-        }
-        $stmt->execute();
-        $affected = $stmt->affected_rows;
-        $stmt->close();
-
-        return max(0, $affected);
+        $this->log("[upsertBook] INSERTING new book: {$data['titolo']}");
+        $newBookId = $this->insertBook($db, $data, $editorId, $genreId);
+        $this->syncSeriesAfterImport($db, $newBookId, $data);
+        return ['id' => $newBookId, 'action' => 'created'];
     }
 
     /**
@@ -2061,6 +2066,7 @@ class LibraryThingImportController
 
         $stmt->execute();
         $bookId = $db->insert_id;
+        $stmt->close();
         $this->syncPrimaryPublisherJunction($db, $bookId, $editorId);
 
         // Create physical copies
@@ -2152,10 +2158,13 @@ class LibraryThingImportController
         return \App\Support\ScrapingService::scrapeBookData($isbn, 1, 'LibraryThing Import');
     }
 
-    /**
-     * Download cover image if book doesn't have one
-     * Uses the existing scrapeBookData method
-     */
+    /** The local URL of a scraped cover once downloaded. Separate so a test can stand in for the network. */
+    protected function downloadScrapedCover(string $imageUrl): string
+    {
+        return (new \App\Controllers\CoverController())->downloadFromUrl($imageUrl)['file_url'];
+    }
+
+    /** Fill the cover and the description a scraped record has and the book lacks. */
     private function enrichBookWithScrapedData(\mysqli $db, int $bookId, array $csvData, array $scrapedData): void
     {
         $activityBefore = \App\Support\ActivityLog::loadBookSnapshot($db, $bookId);
@@ -2163,15 +2172,23 @@ class LibraryThingImportController
         $params = [];
         $types = '';
 
-        // Download and save cover image if available
-        if (empty($csvData['copertina_url']) && !empty($scrapedData['image'])) {
-            try {
-                $coverController = new \App\Controllers\CoverController();
-                $coverData = $coverController->downloadFromUrl($scrapedData['image']);
+        // Scraping only fills what is missing. The file never carries a cover, so
+        // the stored one is what says whether it is missing: a book the import
+        // updated may already have one, uploaded by hand.
+        $coverStmt = $db->prepare("SELECT 1 FROM libri WHERE id = ? AND deleted_at IS NULL AND copertina_url IS NOT NULL AND copertina_url <> '' LIMIT 1");
+        $coverStmt->bind_param('i', $bookId);
+        $coverStmt->execute();
+        $hasCover = $coverStmt->get_result()->fetch_row() !== null;
+        $coverStmt->close();
 
-                if (!empty($coverData['file_url'])) {
+        // Download and save cover image if available
+        if (!$hasCover && !empty($scrapedData['image'])) {
+            try {
+                $coverUrl = $this->downloadScrapedCover((string) $scrapedData['image']);
+
+                if ($coverUrl !== '') {
                     $updates[] = 'copertina_url = ?';
-                    $params[] = $coverData['file_url'];
+                    $params[] = $coverUrl;
                     $types .= 's';
                 }
             } catch (\Throwable $e) {

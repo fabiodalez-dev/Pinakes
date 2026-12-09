@@ -133,6 +133,54 @@ unset($workspaceHeader);
                     </div>
                 </div>
             </div>
+        <?php elseif ($error === 'duplicate'): // the store refuses these three too: without a branch the form came back with no explanation ?>
+            <div class="mb-8 p-6 bg-red-50 border border-red-200 text-red-700 rounded-xl shadow-sm" role="alert">
+                <div class="flex items-center">
+                    <div class="w-8 h-8 bg-red-100 rounded-full flex items-center justify-center mr-4">
+                        <i class="fas fa-exclamation-triangle text-red-600"></i>
+                    </div>
+                    <div>
+                        <h3 class="font-semibold"><?= __("Operazione non consentita") ?></h3>
+                        <p class="text-sm mt-1"><?= __("Questo utente ha già un prestito o una prenotazione attiva per questo libro.") ?></p>
+                    </div>
+                </div>
+            </div>
+        <?php elseif ($error === 'invalid_date'): ?>
+            <div class="mb-8 p-6 bg-red-50 border border-red-200 text-red-700 rounded-xl shadow-sm" role="alert">
+                <div class="flex items-center">
+                    <div class="w-8 h-8 bg-red-100 rounded-full flex items-center justify-center mr-4">
+                        <i class="fas fa-exclamation-triangle text-red-600"></i>
+                    </div>
+                    <div>
+                        <h3 class="font-semibold"><?= __("Operazione non consentita") ?></h3>
+                        <p class="text-sm mt-1"><?= __("Formato data non valido") ?></p>
+                    </div>
+                </div>
+            </div>
+        <?php elseif ($error === 'book_not_found'): ?>
+            <div class="mb-8 p-6 bg-red-50 border border-red-200 text-red-700 rounded-xl shadow-sm" role="alert">
+                <div class="flex items-center">
+                    <div class="w-8 h-8 bg-red-100 rounded-full flex items-center justify-center mr-4">
+                        <i class="fas fa-exclamation-triangle text-red-600"></i>
+                    </div>
+                    <div>
+                        <h3 class="font-semibold"><?= __("Operazione non consentita") ?></h3>
+                        <p class="text-sm mt-1"><?= __("Libro non trovato.") ?></p>
+                    </div>
+                </div>
+            </div>
+        <?php elseif ($error === 'past_dates'): ?>
+            <div class="mb-8 p-6 bg-red-50 border border-red-200 text-red-700 rounded-xl shadow-sm" role="alert">
+                <div class="flex items-center">
+                    <div class="w-8 h-8 bg-red-100 rounded-full flex items-center justify-center mr-4">
+                        <i class="fas fa-exclamation-triangle text-red-600"></i>
+                    </div>
+                    <div>
+                        <h3 class="font-semibold"><?= __("Operazione non consentita") ?></h3>
+                        <p class="text-sm mt-1"><?= __("Il periodo scelto è già trascorso: una prenotazione attiva deve finire oggi o in un giorno successivo.") ?></p>
+                    </div>
+                </div>
+            </div>
         <?php elseif ($error === \App\Support\SelfDealingGuard::ERROR): ?>
             <div class="mb-8 p-6 bg-red-50 border border-red-200 text-red-700 rounded-xl shadow-sm" role="alert">
                 <div class="flex items-center">

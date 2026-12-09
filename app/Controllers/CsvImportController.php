@@ -11,6 +11,8 @@ use League\Csv\Statement;
 
 class CsvImportController
 {
+    use \App\Support\ImportBookIdentity;
+
     /**
      * Number of CSV rows to process per chunk
      * Lower values = more frequent progress updates but more HTTP overhead
@@ -638,16 +640,18 @@ class CsvImportController
             $_SESSION['success'] = $message;
 
             if (!empty($importData['errors'])) {
+                // Plain text: the page escapes it when it prints it. Escaping
+                // here as well showed  O&#039;Brien &amp; Sons  to the operator.
                 $_SESSION['import_errors'] = array_map(function ($err) {
                     if (is_array($err)) {
                         return sprintf(
                             'Riga %d (%s): %s',
                             $err['line'] ?? 0,
-                            htmlspecialchars($err['title'] ?? 'CSV', ENT_QUOTES, 'UTF-8'),
-                            htmlspecialchars($err['message'] ?? '', ENT_QUOTES, 'UTF-8')
+                            (string) ($err['title'] ?? 'CSV'),
+                            (string) ($err['message'] ?? '')
                         );
                     }
-                    return htmlspecialchars((string)$err, ENT_QUOTES, 'UTF-8');
+                    return (string) $err;
                 }, $importData['errors']);
             }
 
@@ -657,16 +661,17 @@ class CsvImportController
         // Build error_details for frontend display (limit to 50 to keep payload small)
         $maxErrorDetails = 50;
         $errorsForUi = array_slice($importData['errors'], 0, $maxErrorDetails);
+        // Plain text too: the page script runs every entry through escapeHtml().
         $errorDetails = array_map(function ($err) {
             if (is_array($err)) {
                 return sprintf(
                     'Riga %d (%s): %s',
                     $err['line'] ?? 0,
-                    htmlspecialchars($err['title'] ?? 'CSV', ENT_QUOTES, 'UTF-8'),
-                    htmlspecialchars($err['message'] ?? '', ENT_QUOTES, 'UTF-8')
+                    (string) ($err['title'] ?? 'CSV'),
+                    (string) ($err['message'] ?? '')
                 );
             }
-            return htmlspecialchars((string)$err, ENT_QUOTES, 'UTF-8');
+            return (string) $err;
         }, $errorsForUi);
 
         $response->getBody()->write(json_encode([
@@ -1145,20 +1150,11 @@ class CsvImportController
      * Parse a single CSV row into normalized book data
      */
     /**
-     * Reverse the CSV formula-injection escaping applied on export: League\Csv
-     * EscapeFormula prepends a single "'" to any cell whose first character is
-     * one of = + - @ (or a leading tab / CR). Strip that apostrophe on import so
-     * an export→import round-trip is byte-stable for such values.
+     * Reverse the formula-injection prefix applied by the export writer.
      */
     private function unescapeCsvFormula(string $value): string
     {
-        if (strlen($value) >= 2
-            && $value[0] === "'"
-            && in_array($value[1], ['=', '+', '-', '@', "\t", "\r"], true)
-        ) {
-            return substr($value, 1);
-        }
-        return $value;
+        return Csv::unescapeFormula($value);
     }
 
     /**
@@ -1215,6 +1211,7 @@ class CsvImportController
 
         return [
             'id' => !empty($row['id']) ? trim($row['id']) : null,
+            'external_id' => !empty($row['external_id']) ? trim($row['external_id']) : null,
             'isbn10' => !empty($row['isbn10']) ? $this->normalizeIsbn($row['isbn10']) : null,
             'isbn13' => !empty($row['isbn13']) ? $this->normalizeIsbn($row['isbn13']) : null,
             'ean' => !empty($row['ean']) ? $this->normalizeEan($row['ean']) : null,
@@ -1510,7 +1507,10 @@ class CsvImportController
     {
         // Define mapping from various column names to canonical field names
         $columnMapping = [
-            'id' => ['id', 'book id', 'book_id', 'bookid', 'codice', 'code'],
+            // Only "id" is our own export's column. The others are how other
+            // programs call THEIR number: see findExistingBook().
+            'id' => ['id'],
+            'external_id' => ['book id', 'book_id', 'bookid', 'codice', 'code'],
             'isbn10' => ['isbn10', 'isbn 10', 'isbn-10', 'isbn_10'],
             'isbn13' => ['isbn13', 'isbn 13', 'isbn-13', 'isbn_13', 'isbn', 'isbns'],
             'ean' => ['ean', 'ean13', 'ean-13', 'ean_13', 'barcode'],
@@ -1743,30 +1743,32 @@ class CsvImportController
     }
 
     /**
-     * Trova libro esistente usando strategia a cascata:
-     * 1. Per ID (se presente nel CSV)
-     * 2. Per ISBN13 (se presente)
-     * 3. Per EAN (se presente)
+     * The catalogue book a row refers to, or null for a new one:
+     * 1. the "id" column, when the title is the book's own
+     * 2. ISBN-13
+     * 3. EAN
+     * 4. the "id" column with another title or none (a title corrected in our own
+     *    export, a file with only the columns to update), unless the identifiers
+     *    or the authors say, like the title, that it is another book
+     * 5. another program's number ("Book Id", "codice"), only with the same title
+     *    and no conflicting identifier
+     * 6. title and first author
+     *
+     * A number alone never decides: a file from another program or another
+     * installation has numbers that happen to equal ours, and the import would
+     * overwrite unrelated books.
      *
      * @return int|null ID del libro esistente o null se non trovato
      */
     private function findExistingBook(\mysqli $db, array $data): ?int
     {
-        // Strategia 1: Cerca per ID
-        if (!empty($data['id']) && is_numeric($data['id'])) {
-            $stmt = $db->prepare("SELECT id FROM libri WHERE id = ? AND deleted_at IS NULL LIMIT 1");
-            $id = (int) $data['id'];
-            $stmt->bind_param('i', $id);
-            $stmt->execute();
-            $result = $stmt->get_result();
-            if ($row = $result->fetch_assoc()) {
-                $stmt->close();
-                return (int) $row['id'];
-            }
-            $stmt->close();
+        $title = trim((string) ($data['titolo'] ?? ''));
+        $byId = $this->liveBookById($db, $data['id'] ?? null);
+        if ($byId !== null && self::sameTitle((string) $byId['titolo'], $title)) {
+            return (int) $byId['id'];
         }
 
-        // Strategia 2: Cerca per ISBN13
+        // ISBN13
         if (!empty($data['isbn13'])) {
             $stmt = $db->prepare("SELECT id FROM libri WHERE isbn13 = ? AND deleted_at IS NULL LIMIT 1");
             $stmt->bind_param('s', $data['isbn13']);
@@ -1779,7 +1781,7 @@ class CsvImportController
             $stmt->close();
         }
 
-        // Strategia 3: Cerca per EAN
+        // EAN
         if (!empty($data['ean'])) {
             $stmt = $db->prepare("SELECT id FROM libri WHERE ean = ? AND deleted_at IS NULL LIMIT 1");
             $stmt->bind_param('s', $data['ean']);
@@ -1792,7 +1794,17 @@ class CsvImportController
             $stmt->close();
         }
 
-        // Strategia 4: Fallback per titolo + primo autore (per libri senza ISBN)
+        if ($byId !== null && ($title === ''
+            || (!self::conflictingIdentifiers($byId, $data) && !$this->conflictingAuthors($db, (int) $byId['id'], (string) ($data['autori'] ?? ''))))) {
+            return (int) $byId['id'];
+        }
+        $byExternalId = $this->liveBookById($db, $data['external_id'] ?? null);
+        if ($byExternalId !== null && self::sameTitle((string) $byExternalId['titolo'], $title)
+            && !self::conflictingIdentifiers($byExternalId, $data)) {
+            return (int) $byExternalId['id'];
+        }
+
+        // Titolo + primo autore (per libri senza ISBN)
         if (!empty($data['titolo']) && !empty($data['autori'])) {
             // Estrai il primo autore dalla stringa separata da ";"
             $authorsArray = array_map('trim', explode(';', $data['autori']));
@@ -1833,6 +1845,45 @@ class CsvImportController
         }
 
         return null;
+    }
+
+    /**
+     * Whether the row and the book both name authors and have none in common.
+     * The only evidence left when one of the two has no ISBN or EAN.
+     */
+    private function conflictingAuthors(\mysqli $db, int $bookId, string $rowAuthors): bool
+    {
+        $key = static fn (string $name): string => mb_strtolower(trim(\App\Support\AuthorNormalizer::normalize(trim($name, " \t\"")), " \t\""), 'UTF-8');
+        $theirs = array_filter(array_map($key, explode(';', $rowAuthors)), static fn (string $name): bool => $name !== '');
+        if ($theirs === []) {
+            return false;
+        }
+        $stmt = $db->prepare('SELECT a.nome, a.pseudonimo FROM libri_autori la JOIN autori a ON a.id = la.autore_id WHERE la.libro_id = ?');
+        $stmt->bind_param('i', $bookId);
+        $stmt->execute();
+        $mine = [];
+        foreach ($stmt->get_result()->fetch_all(MYSQLI_ASSOC) as $author) {
+            $mine[] = $key((string) $author['nome']);
+            $mine[] = $key((string) ($author['pseudonimo'] ?? ''));
+        }
+        $stmt->close();
+        $mine = array_filter($mine, static fn (string $name): bool => $name !== '');
+        return $mine !== [] && array_intersect($mine, $theirs) === [];
+    }
+
+    /** @return array<string, mixed>|null the live book with that id, with what tells it from another one */
+    private function liveBookById(\mysqli $db, mixed $id): ?array
+    {
+        if (empty($id) || !is_numeric($id)) {
+            return null;
+        }
+        $bookId = (int) $id;
+        $stmt = $db->prepare("SELECT id, titolo, isbn13, isbn10, ean FROM libri WHERE id = ? AND deleted_at IS NULL LIMIT 1");
+        $stmt->bind_param('i', $bookId);
+        $stmt->execute();
+        $row = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
+        return is_array($row) ? $row : null;
     }
 
     /**
@@ -2385,6 +2436,17 @@ class CsvImportController
     }
 
     /**
+     * Download a scraped cover and return the local path to store ('' when the
+     * download produced no file). On its own so the enrichment rules can be
+     * exercised without a network.
+     */
+    protected function downloadScrapedCover(string $imageUrl): string
+    {
+        $coverData = (new \App\Controllers\CoverController())->downloadFromUrl($imageUrl);
+        return $coverData['file_url'];
+    }
+
+    /**
      * Enrich book with scraped data
      *
      * #380: scraping only ever FILLS what the CSV left empty, but on an
@@ -2406,13 +2468,23 @@ class CsvImportController
         $types = '';
 
         // Copertina — download locally, never store remote URLs
-        if (empty($csvData['copertina_url']) && !empty($scrapedData['image'])) {
+        // The CSV cell being empty is not enough on an existing book: it may
+        // already have a cover (uploaded by hand, or from an earlier import),
+        // and scraping only ever fills what is missing.
+        $hasCover = false;
+        if ($action !== 'created') {
+            $coverStmt = $db->prepare("SELECT 1 FROM libri WHERE id = ? AND deleted_at IS NULL AND copertina_url IS NOT NULL AND copertina_url <> '' LIMIT 1");
+            $coverStmt->bind_param('i', $bookId);
+            $coverStmt->execute();
+            $hasCover = $coverStmt->get_result()->fetch_row() !== null;
+            $coverStmt->close();
+        }
+        if (!$hasCover && empty($csvData['copertina_url']) && !empty($scrapedData['image'])) {
             try {
-                $coverController = new \App\Controllers\CoverController();
-                $coverData = $coverController->downloadFromUrl($scrapedData['image']);
-                if (!empty($coverData['file_url'])) {
+                $coverUrl = $this->downloadScrapedCover((string) $scrapedData['image']);
+                if ($coverUrl !== '') {
                     $updates[] = 'copertina_url = ?';
-                    $params[] = $coverData['file_url'];
+                    $params[] = $coverUrl;
                     $types .= 's';
                 }
             } catch (\Throwable $e) {

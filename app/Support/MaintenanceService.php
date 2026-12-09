@@ -28,8 +28,9 @@ class MaintenanceService
      * Create a new MaintenanceService instance
      *
      * @param mysqli $db Database connection
+     * @param int $lockWaitSeconds How long to wait for a run in progress. Web requests use zero.
      */
-    public function __construct(mysqli $db)
+    public function __construct(mysqli $db, private int $lockWaitSeconds = 0)
     {
         $this->db = $db;
     }
@@ -97,7 +98,40 @@ class MaintenanceService
         // Mark as running
         $_SESSION[$cacheKey] = $now;
 
-        return $this->runAll();
+        $result = $this->runAll();
+        if (($result['skipped'] ?? false) === true) {
+            // Nothing was done: the lock is also held by the notifications cron,
+            // which only sends e-mails. Give the claim back, or the next hour
+            // would count as maintained. Only while it is still this run's claim.
+            unset($_SESSION[$cacheKey]);
+            try {
+                $expired = (string) max(0, $now - $cooldownSeconds - 1);
+                $claim = (string) $now;
+                $release = $this->db->prepare("UPDATE system_settings SET setting_value = ? WHERE category = 'maintenance' AND setting_key = 'last_run' AND setting_value = ?");
+                $release->bind_param('ss', $expired, $claim);
+                $release->execute();
+                $release->close();
+            } catch (\Throwable $e) {
+                SecureLogger::warning('MaintenanceService: cooldown claim not released', ['error' => $e->getMessage()]);
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * 0.9.7: the repairs of stored settings. An update from the admin page still
+     * runs the previous release's Updater (already in memory), which does not
+     * know them: this pass is where those installs get them. Idempotent; each
+     * one logs its own failure and is tried again. Without an encryption key
+     * neither can do anything: not even tried, or every pass would log an error.
+     */
+    private function repairStoredSettings(): void
+    {
+        if (!SettingsEncryption::isAvailable()) {
+            return;
+        }
+        Updater::runSettingsBackfills($this->db);
     }
 
     /** Apply retention independently of new visit collection when explicitly enabled. */
@@ -133,7 +167,7 @@ class MaintenanceService
         // Copre OGNI punto d'ingresso: bottone admin, login-hook e cron.
         $haveLock = null; // true = acquisito, false = occupato, null = indeterminabile (fail-open)
         try {
-            $lockRes = $this->db->query("SELECT GET_LOCK(CONCAT('pinakes_maintenance_', DATABASE()), 0)");
+            $lockRes = $this->db->query("SELECT GET_LOCK(CONCAT('pinakes_maintenance_', DATABASE()), " . max(0, $this->lockWaitSeconds) . ')');
             $lockRow = $lockRes instanceof \mysqli_result ? $lockRes->fetch_row() : null;
             if (is_array($lockRow)) {
                 $haveLock = ((int) ($lockRow[0] ?? 0)) === 1;
@@ -192,6 +226,12 @@ class MaintenanceService
             }
         } catch (\Throwable $e) {
             $results['errors'][] = 'contributorBackfill: ' . $e->getMessage();
+        }
+
+        try {
+            $this->repairStoredSettings();
+        } catch (\Throwable $e) {
+            $results['errors'][] = 'settingsBackfills: ' . $e->getMessage();
         }
 
         // 0.9.0 (plan §7): convert any prestiti.sanzione the migration's
@@ -310,6 +350,11 @@ class MaintenanceService
             }
         }
 
+        // Queue reservations whose window is over. The sweeps above can run
+        // first because no promotion path turns such a window into a loan
+        // (ReservationManager::processBookAvailability refuses it), and this
+        // step promotes the queue of every book it frees, so a reader waiting
+        // behind a dead reservation is served in this same pass.
         try {
             $reservationManager = new \App\Controllers\ReservationManager($this->db);
             $results['expired_waitlist_reservations'] = $reservationManager->cancelExpiredReservations();
@@ -1959,11 +2004,16 @@ class MaintenanceService
         }
 
         try {
+            // ORDER BY id: every loan row is locked in the same order by every
+            // run of this sweep, so two overlapping runs (cron and an admin
+            // page) queue behind each other instead of taking the rows in
+            // whatever order their plans return and deadlocking.
             $select = $this->db->prepare("
                 SELECT id, data_scadenza, copia_id FROM prestiti
                 WHERE stato = 'in_corso'
                 AND data_scadenza < ?
                 AND attivo = 1
+                ORDER BY id
                 FOR UPDATE
             ");
             if (!$select) {

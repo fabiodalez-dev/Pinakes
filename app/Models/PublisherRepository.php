@@ -369,6 +369,32 @@ class PublisherRepository
         $this->db->begin_transaction();
 
         try {
+            // Lock every row of the merge with ONE statement, in id order (two
+            // merges naming the same publishers in opposite roles then queue
+            // instead of deadlocking), and require the primary to exist: the
+            // junction re-point below is an INSERT IGNORE, which turns the FK
+            // error of a missing primary into a warning, so the duplicate's
+            // co-publisher links would be dropped by the cascade and the merge
+            // would still report success.
+            $lockIds = array_merge([$primaryId], $duplicateIds);
+            sort($lockIds);
+            $lockMarks = implode(',', array_fill(0, count($lockIds), '?'));
+            $lockStmt = $this->db->prepare("SELECT id FROM editori WHERE id IN ($lockMarks) ORDER BY id FOR UPDATE");
+            $lockStmt->bind_param(str_repeat('i', count($lockIds)), ...$lockIds);
+            $lockStmt->execute();
+            $lockedIds = array_map(
+                static fn (array $row): int => (int) $row[0],
+                $lockStmt->get_result()->fetch_all(MYSQLI_NUM)
+            );
+            $lockStmt->close();
+            if (!\in_array($primaryId, $lockedIds, true)) {
+                throw new \RuntimeException('Primary publisher does not exist');
+            }
+            $duplicateIds = array_values(array_intersect($duplicateIds, $lockedIds));
+            if ($duplicateIds === []) {
+                throw new \RuntimeException('No duplicate publisher left to merge');
+            }
+
             // Hook: publisher.merging (action) — args: int $primaryId, array $duplicateIds.
             // Emitted INSIDE the transaction, BEFORE any duplicate row is
             // deleted, so plugins that reference editori with FK ON DELETE
@@ -465,7 +491,10 @@ class PublisherRepository
             return $primaryId;
         } catch (\Throwable $e) {
             $this->db->rollback();
-            error_log("[PublisherRepository] Merge failed: " . $e->getMessage());
+            \App\Support\SecureLogger::error('PublisherRepository::mergePublishers failed', [
+                'primary_id' => $primaryId,
+                'error' => $e->getMessage(),
+            ]);
             return null;
         }
     }

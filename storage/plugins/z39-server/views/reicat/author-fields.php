@@ -27,6 +27,8 @@ use App\Support\HtmlHelper;
         </h2>
     </div>
     <div class="card-body form-section">
+        <!-- Tells the author.save.after hook that this panel was posted. -->
+        <input type="hidden" name="reicat_authority_present" value="1" />
         <p class="text-sm text-gray-600 mb-4">
             <i class="fas fa-info-circle mr-1"></i>
             <?= __("Cerca la forma autorizzata del nome nel catalogo SBN e applicala come intestazione di autorità REICAT 18.0, con qualificatore di omonimia (date).") ?>
@@ -35,13 +37,13 @@ use App\Support\HtmlHelper;
         <div class="form-grid-2">
             <div>
                 <label for="sbn_authorized_form" class="form-label"><?= __("Forma autorizzata (REICAT 18.0)") ?></label>
-                <input id="sbn_authorized_form" name="sbn_authorized_form" class="form-input"
+                <input id="sbn_authorized_form" name="sbn_authorized_form" class="form-input" maxlength="512"
                        value="<?php echo HtmlHelper::e($authData['sbn_authorized_form']); ?>"
                        placeholder="<?= htmlspecialchars(__('es. Calvino, Italo'), ENT_QUOTES, 'UTF-8') ?>" />
             </div>
             <div>
                 <label for="ccn" class="form-label"><?= __("CCN (Codice di Controllo Nazionale)") ?></label>
-                <input id="ccn" name="ccn" class="form-input"
+                <input id="ccn" name="ccn" class="form-input" maxlength="32"
                        value="<?php echo HtmlHelper::e($authData['ccn']); ?>"
                        placeholder="<?= htmlspecialchars(__('opzionale'), ENT_QUOTES, 'UTF-8') ?>" />
             </div>
@@ -50,13 +52,13 @@ use App\Support\HtmlHelper;
         <div class="form-grid-2">
             <div>
                 <label for="qualifier_dates" class="form-label"><?= __("Qualificatore: date (REICAT 7.0)") ?></label>
-                <input id="qualifier_dates" name="qualifier_dates" class="form-input"
+                <input id="qualifier_dates" name="qualifier_dates" class="form-input" maxlength="64"
                        value="<?php echo HtmlHelper::e($authData['qualifier_dates']); ?>"
                        placeholder="<?= htmlspecialchars(__('es. 1923-1985'), ENT_QUOTES, 'UTF-8') ?>" />
             </div>
             <div>
                 <label for="qualifier_role" class="form-label"><?= __("Qualificatore: ruolo/titolo") ?></label>
-                <input id="qualifier_role" name="qualifier_role" class="form-input"
+                <input id="qualifier_role" name="qualifier_role" class="form-input" maxlength="128"
                        value="<?php echo HtmlHelper::e($authData['qualifier_role']); ?>"
                        placeholder="<?= htmlspecialchars(__('es. santo, papa, di Sassonia'), ENT_QUOTES, 'UTF-8') ?>" />
             </div>
@@ -102,11 +104,14 @@ use App\Support\HtmlHelper;
         document.getElementById('sbn_authorized_form').value = c.authorized_form || '';
         if (c.qualifier_dates) { document.getElementById('qualifier_dates').value = c.qualifier_dates; }
 
-        // Persist immediately if editing an existing author.
+        // Persist immediately if editing an existing author. Only what the
+        // candidate carries is sent: an omitted key keeps the stored value
+        // (CCN, role, and dates when the candidate has none), so the DB
+        // matches what the form still shows.
         if (authorId && authorId !== '0') {
             const fd = new URLSearchParams();
             fd.set('authorized_form', c.authorized_form || '');
-            fd.set('qualifier_dates', c.qualifier_dates || '');
+            if (c.qualifier_dates) { fd.set('qualifier_dates', c.qualifier_dates); }
             fd.set('csrf_token', csrf);
             fetch(base + '/admin/authors/' + encodeURIComponent(authorId) + '/apply-authority', {
                 method: 'POST',

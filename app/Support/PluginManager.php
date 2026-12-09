@@ -15,6 +15,12 @@ use ZipArchive;
 class PluginManager
 {
     private const MAX_UPLOAD_BYTES = 104857600; // 100 MB
+    /**
+     * Ceiling on what a plugin package may expand to. The upload limit bounds
+     * the compressed file only: a few hundred kilobytes of zeros unpack to
+     * gigabytes, on disk and (one whole entry at a time) in memory.
+     */
+    private const MAX_EXTRACTED_BYTES = 262144000; // 250 MB
     /** Filename prefix for deferred plugin-update markers; public so tests reference it instead of duplicating the literal. */
     public const PENDING_UPDATE_PREFIX = '.pinakes-plugin-update-';
     private mysqli $db;
@@ -131,12 +137,30 @@ class PluginManager
      * bibliodoc 2026-08-24). Plugins that declare nothing never trigger a
      * rebuild. Each probe is one read-only information_schema query, no locks —
      * safe on every boot.
+     *
+     * The same trap holds for a one-off repair of stored DATA that a release adds
+     * to ensureSchema(): a plugin declares it with `needsDataRepair(): bool`, a
+     * cheap read that is true while rows are still to be repaired.
      */
     private function bundledSchemaIncomplete(object $instance): bool
     {
         return $this->expectedTablesMissing($instance)
             || $this->expectedColumnsMissing($instance)
-            || $this->expectedForeignKeysMissing($instance);
+            || $this->expectedForeignKeysMissing($instance)
+            || $this->dataRepairPending($instance);
+    }
+
+    /** True when a plugin says stored rows still need the repair its ensureSchema() does. */
+    private function dataRepairPending(object $instance): bool
+    {
+        if (!method_exists($instance, 'needsDataRepair')) {
+            return false;
+        }
+        try {
+            return $instance->needsDataRepair() === true;
+        } catch (\Throwable) {
+            return false; // cannot prove it: never churn onActivate() on every pass
+        }
     }
 
     /**
@@ -1029,6 +1053,21 @@ class PluginManager
             return ['success' => false, 'message' => __('Impossibile aprire il file ZIP.'), 'plugin_id' => null];
         }
 
+        // Refuse a package that declares more than the extraction ceiling
+        // before anything is read from it. The sizes come from the archive's
+        // own directory, so the copy loop below enforces the same ceiling on
+        // the bytes that really come out.
+        $declaredBytes = 0;
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $stat = $zip->statIndex($i);
+            $declaredBytes += is_array($stat) ? (int) $stat['size'] : 0;
+            if ($declaredBytes > self::MAX_EXTRACTED_BYTES) {
+                $zip->close();
+                SecureLogger::warning('[PluginManager] ZIP expands beyond the extraction ceiling');
+                return ['success' => false, 'message' => __('Il contenuto del pacchetto è troppo grande. Dimensione massima una volta estratto: %s MB.', (string) intdiv(self::MAX_EXTRACTED_BYTES, 1048576)), 'plugin_id' => null];
+            }
+        }
+
         // Look for plugin.json in root or first directory
         $pluginJsonPath = null;
         $pluginRootDir = null;
@@ -1130,6 +1169,7 @@ class PluginManager
         }
 
         $extractedFiles = false;
+        $extractedBytes = 0;
         $pluginRootPrefix = $pluginRootDir ? rtrim($pluginRootDir, '/') . '/' : null;
 
         for ($i = 0; $i < $zip->numFiles; $i++) {
@@ -1177,8 +1217,39 @@ class PluginManager
                 return ['success' => false, 'message' => __('Impossibile creare la struttura del plugin.'), 'plugin_id' => null];
             }
 
-            $content = $zip->getFromIndex($i);
-            if ($content === false || file_put_contents($targetPath, $content) === false) {
+            // Stream the entry in chunks instead of loading it whole, counting
+            // what is actually written against the extraction ceiling.
+            $in = $zip->getStreamIndex($i);
+            $out = $in !== false ? fopen($targetPath, 'wb') : false;
+            $copied = $in !== false && $out !== false;
+            $tooLarge = false;
+            while ($copied && !feof($in)) {
+                $chunk = fread($in, 1048576);
+                if ($chunk === false) {
+                    $copied = false;
+                    break;
+                }
+                $extractedBytes += strlen($chunk);
+                if ($extractedBytes > self::MAX_EXTRACTED_BYTES) {
+                    $tooLarge = true;
+                    break;
+                }
+                if ($chunk !== '' && fwrite($out, $chunk) !== strlen($chunk)) {
+                    $copied = false;
+                }
+            }
+            if (is_resource($in)) {
+                fclose($in);
+            }
+            if (is_resource($out)) {
+                fclose($out);
+            }
+            if ($tooLarge) {
+                $zip->close();
+                $this->deleteDirectory($stagingPath);
+                return ['success' => false, 'message' => __('Il contenuto del pacchetto è troppo grande. Dimensione massima una volta estratto: %s MB.', (string) intdiv(self::MAX_EXTRACTED_BYTES, 1048576)), 'plugin_id' => null];
+            }
+            if (!$copied) {
                 $zip->close();
                 $this->deleteDirectory($stagingPath);
                 return ['success' => false, 'message' => __('Errore durante l\'estrazione del plugin.'), 'plugin_id' => null];
@@ -1983,15 +2054,20 @@ class PluginManager
      */
     private function deleteDirectory(string $dir): bool
     {
+        // A link is removed as a link. is_dir() follows it, and descending
+        // would empty the directory it points to, outside the plugin.
+        if (is_link($dir)) {
+            return unlink($dir);
+        }
         if (!is_dir($dir)) {
             return false;
         }
 
-        $files = array_diff(scandir($dir), ['.', '..']);
+        $files = array_diff(scandir($dir) ?: [], ['.', '..']);
 
         foreach ($files as $file) {
             $path = $dir . '/' . $file;
-            if (is_dir($path)) {
+            if (is_dir($path) && !is_link($path)) {
                 $this->deleteDirectory($path);
             } else {
                 unlink($path);
@@ -2093,6 +2169,49 @@ class PluginManager
         }
 
         return $result;
+    }
+
+    /**
+     * Write several settings of one plugin as a single unit: either every
+     * value is stored or none is.
+     *
+     * setSetting() reports a refused write (no encryption key, a database
+     * error) by returning false; a form that saves several keys one by one
+     * would otherwise leave the plugin half-updated when a later key fails.
+     *
+     * @param array<string, mixed> $values setting_key => value
+     * @return bool false when any write failed (nothing was kept)
+     */
+    public function setSettingsAtomic(int $pluginId, array $values, bool $autoload = true): bool
+    {
+        try {
+            DbAtomic::run($this->db, function () use ($pluginId, $values, $autoload): void {
+                foreach ($values as $key => $value) {
+                    if (!$this->setSetting($pluginId, (string) $key, $value, $autoload)) {
+                        // setSetting() already logged the cause; throwing makes
+                        // DbAtomic roll back the keys written before this one.
+                        throw new \RuntimeException('Plugin setting not saved: ' . $key);
+                    }
+                }
+            }, 'PluginManager::setSettingsAtomic');
+        } catch (\Throwable $e) {
+            SecureLogger::error('[PluginManager] setSettingsAtomic rolled back', [
+                'plugin_id' => $pluginId,
+                'error' => $e->getMessage(),
+            ]);
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Whether a key to encrypt plugin settings is configured. Every non-empty
+     * setting is stored encrypted, so without one every such save is refused:
+     * callers use this to tell that cause apart from a failed database write.
+     */
+    public function hasEncryptionKey(): bool
+    {
+        return $this->getEncryptionKey() !== null;
     }
 
     /**

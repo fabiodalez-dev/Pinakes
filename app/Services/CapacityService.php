@@ -47,8 +47,29 @@ final class CapacityService
      * $lockingReads is for writers holding the book row in a transaction.
      * Current reads must see commitments confirmed after an earlier calendar
      * read established a REPEATABLE READ snapshot on the same connection.
+     *
+     * $lockPatronRows = false keeps those locking reads on the title's own
+     * rows (its reservations, loans, copies, calendar) but reads the state of
+     * the readers holding them (account, card, debt, loan limit, material
+     * rules) without locks, from the transaction's read view. For callers
+     * that already hold their OWN reader's row lock: locking every other
+     * reader with a reservation on the title made two such requests wait on
+     * each other's reader until one failed (see
+     * tests/flows-review-recalc-patron-lock.unit.php). Used by
+     * DataIntegrity's availability recount (a display cache the next recount
+     * rewrites) and by the capacity gates that place or move a queue
+     * reservation, as reserve() always did with plain reads: a reservation
+     * binds no copy, and another reader's pause changing meanwhile is the
+     * same soft overlap a later reactivation produces anyway. Gates that
+     * hand out a copy (approval, promotion, pickup) keep the default.
      */
-    public function __construct(private mysqli $db, private bool $lockingReads = false) {}
+    public function __construct(private mysqli $db, private bool $lockingReads = false, private bool $lockPatronRows = true) {}
+
+    /** Whether reads about the readers behind the title's commitments take locks. */
+    private function lockingPatronReads(): bool
+    {
+        return $this->lockingReads && $this->lockPatronRows;
+    }
 
     /**
      * Lendable physical copies of a book (the capacity ceiling). If the book has
@@ -571,15 +592,26 @@ final class CapacityService
         $hasCalendar = \App\Support\LibraryCalendar::forDb($this->db)->hasRules();
         $hasLoanLimit = $circulation->anyTotalLoanLimit();
         $limitSql = $hasLoanLimit ? $circulation->totalLoanLimitSql('u') : '0';
+        $patronLocks = $this->lockingPatronReads();
+        // With patron locks the reader's row is joined, so the statement's
+        // locking clause covers it too. Without them every reference to the
+        // reader goes through a subquery on `utenti`: a locking outer read
+        // does not lock the rows of a nested subquery (MySQL and MariaDB
+        // alike), which reads them from the read view instead, while the
+        // reservation rows themselves are still locked and current.
+        $patron = static fn (string $condition): string => $patronLocks
+            ? $condition
+            : "EXISTS (SELECT 1 FROM utenti u WHERE u.id = r.utente_id AND {$condition})";
         $limitFields = $hasCalendar && $hasLoanLimit
-            ? ", r.utente_id AS reservation_user, r.data_inizio_richiesta AS requested_start, {$limitSql} AS loan_limit"
+            ? ", r.utente_id AS reservation_user, r.data_inizio_richiesta AS requested_start, "
+                . ($patronLocks ? $limitSql : "(SELECT {$limitSql} FROM utenti u WHERE u.id = r.utente_id)") . ' AS loan_limit'
             : '';
         $sql = "SELECT GREATEST($rStart, ?) AS s, LEAST($rEnd, ?) AS e, $rEnd AS reservation_due{$limitFields}
                 FROM prenotazioni r
-                JOIN utenti u ON u.id = r.utente_id
+                " . ($patronLocks ? 'JOIN utenti u ON u.id = r.utente_id' : '') . "
                 WHERE r.libro_id = ?
                   AND r.stato = 'attiva'
-                  AND " . \App\Support\LoanEligibility::eligibleUserWhere('u', $this->db, $this->lockingReads) . "
+                  AND " . $patron(\App\Support\LoanEligibility::eligibleUserWhere('u', $this->db, $patronLocks)) . "
                   AND $rStart IS NOT NULL
                   AND $rStart <= ?
                   AND $rEnd >= ?";
@@ -588,7 +620,7 @@ final class CapacityService
         // Filter on the effective end in fetchIntervals(), after resolving the
         // book's branch, just as promotion does with requestDueDate().
         $params = [$start, $end, $libroId, $today, $end, $hasCalendar ? '1000-01-01' : $start];
-        $materialRefused = $circulation->materialRefusedReservationUserIds($libroId, $this->lockingReads);
+        $materialRefused = $circulation->materialRefusedReservationUserIds($libroId, $this->lockingReads, $patronLocks);
         $legacyFloor = $hasLoanLimit || $materialRefused !== []
             ? \App\Support\LibraryCalendar::legacyReservationDeadlineFloor($this->db, $today, $libroId)
             : $today;
@@ -596,7 +628,7 @@ final class CapacityService
             // A locking outer read does not lock a nested subquery, which would
             // still count from the transaction's snapshot: lock it too, in the
             // syntax MySQL and MariaDB both accept inside a subquery.
-            $countLock = $this->lockingReads ? ' LOCK IN SHARE MODE' : '';
+            $countLock = $patronLocks ? ' LOCK IN SHARE MODE' : '';
             // Future reservations reserve capacity against overlapping commitments.
             // Once they become promotable, promotion and approval enforce the total
             // active-loan cap (including future scheduled loans). Use the SHARED
@@ -606,7 +638,7 @@ final class CapacityService
             // today — the two predicates must stay identical by construction, or
             // an unpromotable-at-cap legacy head would keep occupying capacity
             // and freeze the queue (the very bug this branch fixes).
-            $sql .= " AND ({$limitSql} <= 0 OR (
+            $sql .= ' AND ' . $patron("({$limitSql} <= 0 OR (
                         SELECT COUNT(*)
                         FROM prestiti cap
                         WHERE cap.utente_id = r.utente_id
@@ -614,7 +646,7 @@ final class CapacityService
                           AND cap.stato IN (" . CirculationPolicy::ACTIVE_LOAN_STATES_SQL . ")
                           AND (" . \App\Support\LoanEligibility::promotableReservationWhere('r') . "
                           OR (" . self::loanOverlapsReservationSql($rStart, $rEnd) . ")){$countLock}
-                      ) < {$limitSql})";
+                      ) < {$limitSql})");
             $types .= 'sss';
             $params[] = $today;
             $params[] = $legacyFloor;
@@ -671,7 +703,7 @@ final class CapacityService
 
     private function reachesLoanLimit(int $userId, int $limit, string $start, string $end, string $today): bool
     {
-        $lock = $this->lockingReads ? ' LOCK IN SHARE MODE' : '';
+        $lock = $this->lockingPatronReads() ? ' LOCK IN SHARE MODE' : '';
         $stmt = $this->db->prepare(
             "SELECT COUNT(*) FROM prestiti cap
              WHERE cap.utente_id = ? AND cap.attivo = 1 AND cap.stato IN (" . CirculationPolicy::ACTIVE_LOAN_STATES_SQL . ")

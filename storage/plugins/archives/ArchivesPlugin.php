@@ -165,6 +165,9 @@ class ArchivesPlugin
      */
     private const MAX_HIERARCHY_DEPTH = 1000;
 
+    /** Units per page in the admin list; one page still holds a 500-unit archive whole. */
+    private const ADMIN_INDEX_PER_PAGE = 500;
+
     /**
      * PluginManager::runPluginMethod() instantiates every plugin with
      * ($this->db, $this->hookManager) — see PluginManager.php:878. The plugin
@@ -1401,68 +1404,105 @@ class ArchivesPlugin
         $params   = $request->getQueryParams();
         $rawQuery = $params['q'] ?? '';
         $rawLevel = $params['level'] ?? '';
+        $rawPage  = $params['page'] ?? '1';
         $q        = is_string($rawQuery) ? trim($rawQuery) : '';
         $level    = is_string($rawLevel) && isset(self::LEVELS[$rawLevel]) ? $rawLevel : '';
+        $page     = is_string($rawPage) && ctype_digit($rawPage) ? max(1, (int) $rawPage) : 1;
 
-        $rows = [];
-        if ($q !== '' || $level !== '') {
-            $whereParts = ['deleted_at IS NULL'];
-            $bindTypes  = '';
-            $bindValues = [];
+        $listing = $this->adminIndexPage($q, $level, $page);
 
-            if ($q !== '') {
-                $match = $this->archiveSearchCondition($q);
-                $whereParts[] = $match['sql'];
-                $bindTypes  .= $match['types'];
-                $bindValues = array_merge($bindValues, $match['params']);
+        return $this->renderView($response, 'index', [
+            'rows'    => $listing['rows'],
+            'q'       => $q,
+            'level'   => $level,
+            'total'   => $listing['total'],
+            'page'    => $listing['page'],
+            'pages'   => $listing['pages'],
+            'perPage' => $listing['perPage'],
+        ]);
+    }
+
+    /**
+     * One page of the admin list. Counts every match first so the view can
+     * say how many units exist and page through all of them: a large fonds
+     * must never lose its files and items past the first page.
+     *
+     * Order: level first (fonds before series/files/items), then
+     * reference_code, then id as a tiebreak so paging is deterministic
+     * (reference_code is unique only per institution_code).
+     *
+     * @return array{rows: list<array<string, mixed>>, total: int, page: int, pages: int, perPage: int}
+     */
+    private function adminIndexPage(string $q, string $level, int $page): array
+    {
+        $perPage    = self::ADMIN_INDEX_PER_PAGE;
+        $whereParts = ['deleted_at IS NULL'];
+        $bindTypes  = '';
+        $bindValues = [];
+
+        if ($q !== '') {
+            $match = $this->archiveSearchCondition($q);
+            $whereParts[] = $match['sql'];
+            $bindTypes  .= $match['types'];
+            $bindValues = array_merge($bindValues, $match['params']);
+        }
+        if ($level !== '') {
+            $whereParts[] = 'level = ?';
+            $bindTypes  .= 's';
+            $bindValues[] = $level;
+        }
+        $where = implode(' AND ', $whereParts);
+        $empty = ['rows' => [], 'total' => 0, 'page' => 1, 'pages' => 1, 'perPage' => $perPage];
+
+        try {
+            $stmt = $this->db->prepare("SELECT COUNT(*) AS n FROM archival_units WHERE {$where}");
+            if ($stmt === false) {
+                SecureLogger::warning('[Archives] index count query failed: ' . $this->db->error);
+                return $empty;
             }
-            if ($level !== '') {
-                $whereParts[] = 'level = ?';
-                $bindTypes  .= 's';
-                $bindValues[] = $level;
-            }
-
-            $sql  = "SELECT id, parent_id, reference_code, level, constructed_title, formal_title,
-                            date_start, date_end, extent, language_codes, published, created_at
-                       FROM archival_units
-                      WHERE " . implode(' AND ', $whereParts) . "
-                      ORDER BY FIELD(level, 'fonds','series','file','item'), reference_code ASC
-                      LIMIT 500";
-            $stmt = $this->db->prepare($sql);
-            if ($stmt !== false) {
+            if ($bindTypes !== '') {
                 $stmt->bind_param($bindTypes, ...$bindValues);
-                $stmt->execute();
-                $result = $stmt->get_result();
-                if ($result instanceof \mysqli_result) {
-                    while ($row = $result->fetch_assoc()) { $rows[] = $row; }
-                    $result->free();
-                }
-                $stmt->close();
             }
-        } else {
-            // Order by level first so fonds appear before their series/files/items,
-            // then by reference_code for stable ordering inside a level.
-            $result = $this->db->query(
+            $stmt->execute();
+            $result = $stmt->get_result();
+            $total = 0;
+            if ($result instanceof \mysqli_result) {
+                $total = (int) ($result->fetch_assoc()['n'] ?? 0);
+                $result->free();
+            }
+            $stmt->close();
+
+            $pages = max(1, (int) ceil($total / $perPage));
+            $page  = min(max(1, $page), $pages);
+
+            $rows = [];
+            $stmt = $this->db->prepare(
                 "SELECT id, parent_id, reference_code, level, constructed_title, formal_title,
                         date_start, date_end, extent, language_codes, published, created_at
                    FROM archival_units
-                  WHERE deleted_at IS NULL
-                  ORDER BY FIELD(level, 'fonds','series','file','item'), reference_code ASC
-                  LIMIT 500"
+                  WHERE {$where}
+                  ORDER BY FIELD(level, 'fonds','series','file','item'), reference_code ASC, id ASC
+                  LIMIT ? OFFSET ?"
             );
+            if ($stmt === false) {
+                SecureLogger::warning('[Archives] index query failed: ' . $this->db->error);
+                return $empty;
+            }
+            $offset = ($page - 1) * $perPage;
+            $stmt->bind_param($bindTypes . 'ii', ...array_merge($bindValues, [$perPage, $offset]));
+            $stmt->execute();
+            $result = $stmt->get_result();
             if ($result instanceof \mysqli_result) {
                 while ($row = $result->fetch_assoc()) { $rows[] = $row; }
                 $result->free();
-            } else {
-                SecureLogger::warning('[Archives] index query failed: ' . $this->db->error);
             }
+            $stmt->close();
+        } catch (\Throwable $e) {
+            SecureLogger::warning('[Archives] index query failed: ' . $e->getMessage());
+            return $empty;
         }
 
-        return $this->renderView($response, 'index', [
-            'rows'  => $rows,
-            'q'     => $q,
-            'level' => $level,
-        ]);
+        return ['rows' => $rows, 'total' => $total, 'page' => $page, 'pages' => $pages, 'perPage' => $perPage];
     }
 
     /**
@@ -3746,21 +3786,48 @@ class ArchivesPlugin
      *   level="fonds"       — exact match on level enum
      *   clauseA AND clauseB — conjunction (only AND for phase 6)
      *
+     * Boolean operators are recognised only outside double quotes, so a quoted
+     * phrase such as title="War and Peace" or title="to be or not" is one term.
+     * Unbalanced quotes make the query unparseable.
+     *
      * @return array{sql: string, params: list<string>, types: string}|null
      */
     private function cqlToWhere(string $cql): ?array
     {
         $cql = trim($cql);
         if ($cql === '') { return null; }
-        if (preg_match('/\b(OR|NOT|PROX)\b/i', $cql) === 1) {
+        // NUL is reserved for the quoted-phrase placeholders below.
+        if (str_contains($cql, "\x00")) { return null; }
+
+        // Mask every quoted phrase (same grammar as parseCqlClause) so the
+        // operator check and the AND split only ever see unquoted text.
+        $quoted = [];
+        $masked = preg_replace_callback(
+            '/"(?:[^"\\\\]|\\\\.)*"/s',
+            static function (array $m) use (&$quoted): string {
+                $quoted[] = $m[0];
+                return "\x00" . (count($quoted) - 1) . "\x00";
+            },
+            $cql
+        );
+        if (!is_string($masked) || str_contains($masked, '"')) {
             return null;
         }
-        $clauses = preg_split('/\s+AND\s+/i', $cql) ?: [];
+        if (preg_match('/\b(OR|NOT|PROX)\b/i', $masked) === 1) {
+            return null;
+        }
+        $clauses = preg_split('/\s+AND\s+/i', $masked) ?: [];
 
         $sqlParts = [];
         $params = [];
         $types = '';
         foreach ($clauses as $clause) {
+            $clause = preg_replace_callback(
+                '/\x00(\d+)\x00/',
+                static fn(array $m): string => $quoted[(int) $m[1]] ?? '',
+                $clause
+            );
+            if (!is_string($clause)) { return null; }
             $parsed = $this->parseCqlClause(trim($clause));
             if ($parsed === null) { return null; }
             $sqlParts[] = $parsed['sql'];
@@ -3785,7 +3852,7 @@ class ArchivesPlugin
     private function parseCqlClause(string $clause): ?array
     {
         if ($clause === '') { return null; }
-        if (preg_match('/^([a-z_][a-z0-9_]*)\s*=\s*(?:"((?:[^"\\\\]|\\\\.)*)"|(\S+))\s*$/i', $clause, $m) !== 1) {
+        if (preg_match('/^([a-z_][a-z0-9_]*)\s*=\s*(?:"((?:[^"\\\\]|\\\\.)*)"|([^\s"]+))\s*$/i', $clause, $m) !== 1) {
             return null;
         }
         $index = strtolower($m[1]);

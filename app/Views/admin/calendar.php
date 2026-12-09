@@ -164,6 +164,18 @@ unset($workspaceHeader);
                 </label>
               </div>
             </div>
+            <?php if ($editingId > 0): ?>
+              <?php // Same choice as the "undo" delete: without it the readers keep the due date the removed days gave them. ?>
+              <div>
+                <label class="flex items-start gap-2 text-sm text-gray-700">
+                  <input type="checkbox" id="closure_undo_extensions" name="undo_extensions" value="1" class="mt-1">
+                  <span>
+                    <?= __("Ripristina le scadenze prorogate dai giorni che rimuovo") ?>
+                    <span class="block text-xs text-gray-500"><?= __("Da usare se le date erano sbagliate. Senza questa opzione i lettori mantengono la scadenza già comunicata.") ?></span>
+                  </span>
+                </label>
+              </div>
+            <?php endif; ?>
             <div class="flex justify-end pt-4 border-t border-gray-200">
               <button type="submit" id="save-closure" class="px-4 py-2 bg-gray-800 text-white hover:bg-gray-700 rounded-lg transition-colors duration-200 inline-flex items-center">
                 <i class="fas fa-save mr-2"></i>
@@ -475,7 +487,7 @@ unset($workspaceHeader);
           <p class="text-sm text-gray-500" id="custom-holidays-empty"><?= __("Nessuna festività della biblioteca.") ?></p>
         <?php else: ?>
           <div class="overflow-x-auto">
-            <table class="min-w-full divide-y divide-gray-200" id="custom-holidays">
+            <table class="min-w-full divide-y divide-gray-200 pk-stack-table" id="custom-holidays">
               <thead class="bg-gray-50">
                 <tr>
                   <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"><?= __("Nome") ?></th>
@@ -588,7 +600,7 @@ unset($workspaceHeader);
         <div class="p-6">
           <form method="POST" action="<?= htmlspecialchars(url('/admin/calendar/import-ics'), ENT_QUOTES, 'UTF-8') ?>" enctype="multipart/form-data" class="space-y-4">
             <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>">
-            <p class="text-sm text-gray-600"><?= __("Ogni evento del calendario diventa un giorno o un periodo di chiusura. Solo una ricorrenza annuale semplice (RRULE FREQ=YEARLY, senza COUNT, UNTIL, EXDATE né giorni della settimana, ogni anno nella stessa data) si ripete ogni anno; ogni altra ricorrenza importa solo la prima occorrenza come chiusura singola.") ?></p>
+            <p class="text-sm text-gray-600"><?= __("Ogni evento del calendario diventa un giorno o un periodo di chiusura. Solo una ricorrenza annuale semplice (RRULE FREQ=YEARLY, senza COUNT, UNTIL né giorni della settimana, ogni anno nella stessa data) si ripete ogni anno: gli anni esclusi con EXDATE o spostati con RECURRENCE-ID restano aperti. Ogni altra ricorrenza importa solo la prima occorrenza come chiusura singola.") ?></p>
             <div>
               <label for="ics_file" class="form-label"><i class="fas fa-file mr-1"></i><?= __("File ICS") ?></label>
               <input type="file" id="ics_file" name="ics_file" accept=".ics,text/calendar" class="form-input" required>
@@ -685,7 +697,7 @@ unset($workspaceHeader);
           </div>
         <?php else: ?>
           <div class="overflow-x-auto">
-            <table class="min-w-full divide-y divide-gray-200">
+            <table class="min-w-full divide-y divide-gray-200 pk-stack-table">
               <thead class="bg-gray-50">
                 <tr>
                   <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"><?= __("Periodo") ?></th>

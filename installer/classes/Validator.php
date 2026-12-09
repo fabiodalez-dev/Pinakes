@@ -260,13 +260,16 @@ class Validator {
     }
 
     /**
-     * Sanitize input
+     * Sanitize input: trim and strip tags. NOT HTML-encoded: the value goes to
+     * the database and to .env, where entities would be stored literally (the
+     * application escapes on output and would show "dell&#039;Orto"). Every
+     * place that prints one of these values escapes it there.
      */
     public function sanitize($input) {
         if (is_array($input)) {
             return array_map([$this, 'sanitize'], $input);
         }
 
-        return htmlspecialchars(strip_tags(trim($input)), ENT_QUOTES, 'UTF-8');
+        return strip_tags(trim((string) $input));
     }
 }

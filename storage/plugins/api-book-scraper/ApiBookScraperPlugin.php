@@ -153,16 +153,25 @@ class ApiBookScraperPlugin
         // That argument holds only while the plugin is DISABLED. Enabled with no
         // endpoint or key is a broken configuration the operator chose to turn on
         // and cannot see working — debug is off in production, so it must warn.
+        //
+        // Every "not usable" branch also removes the hooks an earlier enabled
+        // state registered: otherwise disabling the plugin in its settings
+        // left scrape.* live (validateIsbn kept widening the ISBN gate). The
+        // single DELETE joins saveSettings()' open transaction, so a later
+        // failure there still rolls it back; it is never wrapped in its own.
         if (!$this->enabled) {
             \App\Support\SecureLogger::debug('[ApiBookScraper] Plugin not enabled: hooks not registered');
+            $this->deleteHooks();
             return;
         }
         if (empty($this->apiEndpoint) || empty($this->apiKey)) {
             \App\Support\SecureLogger::warning('[ApiBookScraper] Plugin enabled but API endpoint or key is missing: hooks not registered');
+            $this->deleteHooks();
             return;
         }
         if (!self::isUsableEndpoint($this->apiEndpoint)) {
             \App\Support\SecureLogger::warning('[ApiBookScraper] Plugin enabled but the API endpoint is not a complete https:// URL: hooks not registered');
+            $this->deleteHooks();
             return;
         }
 
@@ -410,10 +419,24 @@ class ApiBookScraperPlugin
      */
     public function validateIsbn(bool $isValid, string $isbn): bool
     {
+        // The hook row can outlive the enabled state (installs disabled before
+        // registerHooks() learned to delete it), so check usability here too:
+        // an unusable API must never widen the core ISBN gate.
+        if (!$this->isUsable()) {
+            return $isValid;
+        }
         // The API also answers music barcodes: a checksum-valid UPC-A/EAN-13
-        // reaches it (hooks are registered only when the plugin is usable).
-        // Anything else keeps the core ISBN verdict.
+        // reaches it. Anything else keeps the core ISBN verdict.
         return $isValid || self::checksumBarcode($isbn) !== null;
+    }
+
+    /** Enabled, with an endpoint and key the API can actually be called with. */
+    private function isUsable(): bool
+    {
+        return $this->enabled
+            && !empty($this->apiEndpoint)
+            && !empty($this->apiKey)
+            && self::isUsableEndpoint($this->apiEndpoint);
     }
 
     /** The digits of a checksum-valid 12/13-digit barcode, otherwise null. */

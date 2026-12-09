@@ -520,6 +520,10 @@ unset($workspaceHeader);
           <?= __("Salva fascicolo") ?>
         </button>
       </div>
+      <?php /* Sentinel: MUST stay the last named control of this form. PHP
+               drops the variables past max_input_vars from the end, so its
+               absence tells the controller the spoglio arrived truncated. */ ?>
+      <input type="hidden" name="art_end" value="1">
     </form>
 
     <div class="mt-8 pt-6 border-t border-gray-200 flex justify-end">
@@ -555,6 +559,39 @@ unset($workspaceHeader);
         if (row) {
             row.remove();
         }
+    });
+    // On submit the whole spoglio travels as ONE variable (art_json)
+    // instead of six per row, so an issue with hundreds of articles stays
+    // far below PHP's max_input_vars. The 'formdata' event rewrites only
+    // the outgoing payload: the row inputs are never disabled, so a
+    // cancelled submit or a back-navigation leaves the form intact.
+    // Browsers without the event post the parallel art_* arrays, which the
+    // controller checks against the art_end sentinel.
+    var form = document.getElementById('emt-issue-form');
+    if (!form) {
+        return;
+    }
+    form.addEventListener('formdata', function (ev) {
+        var fd = ev.formData;
+        var rows = [];
+        body.querySelectorAll('tr.emt-art-row').forEach(function (tr) {
+            var val = function (name) {
+                var el = tr.querySelector('[name="' + name + '[]"]');
+                return el ? String(el.value) : '';
+            };
+            rows.push({
+                titolo: val('art_titolo'),
+                keywords: val('art_keywords'),
+                autori: val('art_autori'),
+                pag_da: val('art_pag_da'),
+                pag_a: val('art_pag_a'),
+                tipo: val('art_tipo')
+            });
+        });
+        ['art_titolo[]', 'art_keywords[]', 'art_autori[]', 'art_pag_da[]', 'art_pag_a[]', 'art_tipo[]', 'art_json', 'art_end']
+            .forEach(function (name) { fd.delete(name); });
+        fd.append('art_json', JSON.stringify(rows));
+        fd.append('art_end', '1');
     });
 })();
 </script>

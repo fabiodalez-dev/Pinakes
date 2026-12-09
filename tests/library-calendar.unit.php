@@ -269,16 +269,16 @@ $early = LibraryCalendar::parseIcs("BEGIN:VCALENDAR\nBEGIN:VEVENT\nRRULE:FREQ=YE
     . "BEGIN:VEVENT\nRRULE:FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=25\nDTSTART;VALUE=DATE:20261225\nEND:VEVENT\nEND:VCALENDAR\n");
 $eq([$early[0]['start'], $early[0]['yearly'], $early[1]['yearly']], ['2026-06-01', false, true], 'RRULE: checked against DTSTART even when the rule comes first');
 
-// EXDATE: a stored yearly closure cannot skip a year, so the event is its
-// first occurrence only; with DTSTART itself excluded nothing is left.
+// EXDATE excludes only the named occurrence of a supported yearly event.
 $exdate = LibraryCalendar::parseIcs("BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART;VALUE=DATE:20260815\nRRULE:FREQ=YEARLY\nEXDATE;VALUE=DATE:20270815\nSUMMARY:skip one\nEND:VEVENT\n"
     . "BEGIN:VEVENT\nEXDATE;VALUE=DATE:20280101,20260815\nDTSTART;VALUE=DATE:20260815\nRRULE:FREQ=YEARLY\nSUMMARY:first excluded\nEND:VEVENT\n"
     . "BEGIN:VEVENT\nDTSTART;TZID=Europe/Rome:20261224T090000\nRRULE:FREQ=YEARLY\nEXDATE;TZID=Europe/Rome:20271224T090000\nSUMMARY:timed\nEND:VEVENT\n"
     . "BEGIN:VEVENT\nDTSTART;VALUE=DATE:20261225\nRRULE:FREQ=YEARLY\nSUMMARY:plain\nEND:VEVENT\nEND:VCALENDAR\n", 1000, 'Europe/Rome');
-$eq(array_column($exdate, 'description'), ['skip one', 'timed', 'plain'], 'EXDATE: an event whose DTSTART is excluded is left out');
-$eq([$exdate[0]['start'], $exdate[0]['yearly']], ['2026-08-15', false], 'EXDATE: a yearly event with an excluded year is imported once');
-$eq($exdate[1]['yearly'], false, 'EXDATE: a timed EXDATE with TZID disables the recurrence too');
-$eq($exdate[2]['yearly'], true, 'EXDATE: without one the yearly event still recurs');
+$eq(array_column($exdate, 'description'), ['skip one', 'first excluded', 'timed', 'plain'], 'EXDATE: excluding DTSTART keeps the rest of the yearly series');
+$eq($exdate[0]['excludedYears'] ?? null, [2027], 'EXDATE: a later exception preserves the yearly rule');
+$eq($exdate[1]['excludedYears'] ?? null, [2026], 'EXDATE: a non-occurrence does not exclude its year');
+$eq($exdate[2]['excludedYears'] ?? null, [2027], 'EXDATE: a timed EXDATE with TZID excludes one occurrence');
+$eq($exdate[3]['yearly'], true, 'EXDATE: without one the yearly event still recurs');
 $eq(count(LibraryCalendar::parseIcs(str_repeat("BEGIN:VEVENT\nDTSTART;VALUE=DATE:20260101\nEND:VEVENT\n", 50), 10)), 10, 'ICS: the event cap holds');
 // An EXDATE excludes the occurrence with DTSTART's date AND time: another
 // time the same day leaves DTSTART's occurrence in place (RFC 5545).

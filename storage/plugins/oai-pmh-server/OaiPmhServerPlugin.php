@@ -113,6 +113,9 @@ class OaiPmhServerPlugin
     /** Resumption token TTL in seconds (24 hours) */
     private const TOKEN_TTL = 86400;
 
+    /** MySQL/MariaDB ER_TRG_ALREADY_EXISTS (same code on both servers). */
+    private const ER_TRG_ALREADY_EXISTS = 1359;
+
     /** MARCXchange XML container for UNIMARC records (ISO 25577). */
     private const XLINK_NS    = 'http://www.w3.org/1999/xlink';
     /** NISO Z39.87 data dictionary namespace MAG 2.0.1 imports for image metrics. */
@@ -194,10 +197,15 @@ class OaiPmhServerPlugin
     public function onUninstall(): void
     {
         foreach (['trg_libri_soft_delete', 'trg_archival_soft_delete', 'trg_emeroteca_hard_delete'] as $trg) {
-            if ($this->db->query("DROP TRIGGER IF EXISTS `{$trg}`") === false) {
+            // One at a time: mysqli runs in STRICT mode, so a refused DROP
+            // throws, and the first failure must not leave the other triggers
+            // installed.
+            try {
+                $this->db->query("DROP TRIGGER IF EXISTS `{$trg}`");
+            } catch (\Throwable $e) {
                 SecureLogger::warning(
                     '[OaiPmhServer] onUninstall: DROP TRIGGER failed for ' . $trg
-                    . ': ' . $this->db->error
+                    . ': ' . $e->getMessage()
                 );
             }
         }
@@ -419,7 +427,16 @@ class OaiPmhServerPlugin
     // OAI-PMH 2.0 spec explicitly allows this value and harvesters handle it
     // gracefully. This matches the existing "table missing" branch which also
     // returns silently.
-    private function installTriggers(): void
+    //
+    // $only restricts the run to the named triggers (the lazy heal in
+    // healMissingTriggers() passes just the per-set ones it found missing,
+    // so a GET request never drops and re-creates trg_libri_soft_delete).
+    // It is restore mode: no DROP TRIGGER is issued and a trigger that
+    // already exists (a concurrent request created it first) is left as is
+    // and counted as a success. null = all three with DROP + CREATE, the
+    // ensureSchema() refresh that deploys a changed trigger body.
+    /** @param list<string>|null $only */
+    private function installTriggers(?array $only = null): void
     {
         $triggers = [
             'trg_libri_soft_delete' => [
@@ -484,6 +501,10 @@ class OaiPmhServerPlugin
             return ((int) ($row['c'] ?? 0)) > 0;
         };
 
+        if ($only !== null) {
+            $triggers = array_intersect_key($triggers, array_flip($only));
+        }
+
         foreach ($triggers as $name => $def) {
             $table = $this->db->real_escape_string($def['table']);
             // Watched table missing (e.g. archives or emeroteca not installed).
@@ -501,52 +522,171 @@ class OaiPmhServerPlugin
                 continue;
             }
 
-            if ($this->db->query("DROP TRIGGER IF EXISTS `{$name}`") === false) {
-                SecureLogger::warning('[OaiPmhServer] DROP TRIGGER failed for ' . $name . ': ' . $this->db->error);
+            // The restore path only ever names triggers it found missing.
+            // Dropping there could remove the trigger a concurrent request has
+            // just created, leaving deletions unrecorded until this request's CREATE lands.
+            if ($only === null) {
+                try {
+                    $this->db->query("DROP TRIGGER IF EXISTS `{$name}`");
+                } catch (\mysqli_sql_exception $e) {
+                    SecureLogger::warning('[OaiPmhServer] DROP TRIGGER failed for ' . $name . ': ' . $e->getMessage());
+                }
             }
             $timing = $def['timing'] === 'AFTER DELETE' ? 'AFTER DELETE' : 'BEFORE UPDATE';
-            $created = $this->db->query(
-                "CREATE TRIGGER `{$name}` {$timing} ON `{$table}`
-                 FOR EACH ROW BEGIN {$def['body']}; END"
-            );
+            try {
+                $created = $this->db->query(
+                    "CREATE TRIGGER `{$name}` {$timing} ON `{$table}`
+                     FOR EACH ROW BEGIN {$def['body']}; END"
+                );
+            } catch (\mysqli_sql_exception $e) {
+                // Restore mode lost the race to a concurrent request: the
+                // trigger is there, which is all this call wanted.
+                if ($only !== null && $e->getCode() === self::ER_TRG_ALREADY_EXISTS) {
+                    continue;
+                }
+                // The soft fallback described above. mysqli runs in STRICT
+                // mode, so a refused CREATE TRIGGER (no TRIGGER privilege, or
+                // binary logging without SUPER: common on shared hosting)
+                // arrives here as an exception, never as a false return.
+                // Rethrowing it made ensureSchema() fail, and with it the
+                // activation of the whole plugin, on exactly the hosts this
+                // fallback exists for.
+                SecureLogger::error(
+                    '[OaiPmhServer] CREATE TRIGGER ' . $name . ' failed: ' . $e->getMessage()
+                    . ' — deleted record tracking inactive; Identify will advertise deletedRecord=no'
+                );
+                continue;
+            }
             if ($created === false) {
+                if ($only !== null && $this->db->errno === self::ER_TRG_ALREADY_EXISTS) {
+                    continue;
+                }
                 SecureLogger::error(
                     '[OaiPmhServer] CREATE TRIGGER ' . $name . ' failed: ' . $this->db->error
                     . ' — deleted record tracking inactive; Identify will advertise deletedRecord=no'
                 );
             }
         }
+        $this->resetTriggerCache();
     }
 
     /**
-     * FIX F058 helper: returns true when at least one soft-delete trigger
-     * is actually installed in the current schema. Used by oaiIdentify()
-     * to decide between deletedRecord=persistent and deletedRecord=no, so
-     * we never falsely promise persistent tracking to OAI harvesters when
-     * the underlying triggers failed to install (missing TRIGGER privilege,
-     * shared hosting restrictions, etc.). Result is cached per request.
+     * FIX F058 helper: true when every deletion the repository can expose is
+     * actually recorded, i.e. Identify may advertise deletedRecord=persistent.
+     *
+     * That means the libri trigger AND, for each per-set source currently
+     * exposed (archives, periodicals), that set's own trigger. "Any of the
+     * three" was not enough: the libri trigger alone kept the promise up while
+     * periodical mastheads (hard-deleted) vanished without a tombstone because
+     * trg_emeroteca_hard_delete had never been created (Emeroteca enabled
+     * after OAI-PMH). healMissingTriggers() installs the per-set triggers
+     * lazily, so on a healthy install the two definitions agree; they differ
+     * only when a trigger truly cannot be created (no TRIGGER privilege,
+     * missing tombstone table), where 'no' is the honest answer. Callers treat
+     * false as "reveal no deleted status". Cached per request.
      */
     private ?bool $triggersActiveCache = null;
+
+    /** @var list<string>|null */
+    private ?array $installedTriggersCache = null;
 
     private function hasActiveTriggers(): bool
     {
         if ($this->triggersActiveCache !== null) {
             return $this->triggersActiveCache;
         }
+        $installed = $this->installedTriggers();
+        $active = in_array('trg_libri_soft_delete', $installed, true)
+            && (!$this->isArchivesSetExposed() || in_array('trg_archival_soft_delete', $installed, true))
+            && (!$this->isPeriodicalsSetExposed() || in_array('trg_emeroteca_hard_delete', $installed, true));
+        $this->triggersActiveCache = $active;
+        return $active;
+    }
+
+    /**
+     * Names of this plugin's deletion triggers present in the current schema
+     * (one INFORMATION_SCHEMA query, cached per request).
+     *
+     * @return list<string>
+     */
+    private function installedTriggers(): array
+    {
+        if ($this->installedTriggersCache !== null) {
+            return $this->installedTriggersCache;
+        }
+        $names = [];
         $res = $this->db->query(
-            "SELECT COUNT(*) AS c FROM INFORMATION_SCHEMA.TRIGGERS
+            "SELECT TRIGGER_NAME FROM INFORMATION_SCHEMA.TRIGGERS
               WHERE TRIGGER_SCHEMA = DATABASE()
                 AND TRIGGER_NAME IN ('trg_libri_soft_delete', 'trg_archival_soft_delete',
                                      'trg_emeroteca_hard_delete')"
         );
-        $active = false;
         if ($res instanceof \mysqli_result) {
-            $row = $res->fetch_assoc();
+            while ($row = $res->fetch_assoc()) {
+                $names[] = (string) $row['TRIGGER_NAME'];
+            }
             $res->free();
-            $active = ((int) ($row['c'] ?? 0)) > 0;
         }
-        $this->triggersActiveCache = $active;
-        return $active;
+
+        return $this->installedTriggersCache = $names;
+    }
+
+    private function resetTriggerCache(): void
+    {
+        $this->installedTriggersCache = null;
+        $this->triggersActiveCache = null;
+    }
+
+    /**
+     * Lazily install the per-set deletion triggers whose watched table
+     * appeared after this plugin's ensureSchema() ran.
+     *
+     * installTriggers() skips a trigger whose watched table is missing, and
+     * ensureSchema() is not re-run when Emeroteca or Archives is enabled later
+     * (nor when Emeroteca is reinstalled: dropping its table drops the
+     * trigger). Every OAI request now checks before answering, so no masthead
+     * or archival unit is ever served to a harvester without its deletion
+     * being recorded. Rows deleted while the trigger was missing, before this
+     * heal ran, left no trace and cannot get a tombstone retroactively.
+     *
+     * Gated on table existence, not on the owning plugin being active, the
+     * same as installTriggers(): a temporarily deactivated Emeroteca must
+     * still have its deletions recorded. Never fatal: a failure is logged and
+     * the request goes on (Identify then honestly says deletedRecord=no).
+     */
+    private function healMissingTriggers(): void
+    {
+        $installed = $this->installedTriggers();
+        // No libri trigger = the install cannot create triggers at all (shared
+        // hosting without the TRIGGER privilege) or OAI's own schema step has
+        // not run. Retrying a failing CREATE TRIGGER on every request would be
+        // pure overhead, and Identify already says deletedRecord=no.
+        if (!in_array('trg_libri_soft_delete', $installed, true)) {
+            return;
+        }
+        $missing = [];
+        if ($this->periodicalsTableExists() && !in_array('trg_emeroteca_hard_delete', $installed, true)) {
+            $missing[] = 'trg_emeroteca_hard_delete';
+        }
+        if ($this->hasArchivalUnitsTable() && !in_array('trg_archival_soft_delete', $installed, true)) {
+            $missing[] = 'trg_archival_soft_delete';
+        }
+        if ($missing === []) {
+            return;
+        }
+        try {
+            // ConfigStore sets MYSQLI_REPORT_STRICT: a refused CREATE TRIGGER
+            // throws here. A concurrent request that created the trigger first
+            // is not an error: installTriggers() treats 'already exists' as
+            // done in restore mode and goes on with the next trigger.
+            $this->installTriggers($missing);
+        } catch (\Throwable $e) {
+            SecureLogger::warning(
+                '[OaiPmhServer] could not install deletion trigger(s) ' . implode(', ', $missing)
+                . ': ' . $e->getMessage()
+            );
+        }
+        $this->resetTriggerCache();
     }
 
     // ── Hook registration ─────────────────────────────────────────────────────
@@ -663,6 +803,11 @@ class OaiPmhServerPlugin
             $body   = (array) ($request->getParsedBody() ?? []);
             $params = array_merge($params, $body);
         }
+
+        // Before answering anything (Identify included): a per-set source
+        // enabled after this plugin needs its deletion trigger in place
+        // before any of its records can reach a harvester.
+        $this->healMissingTriggers();
 
         // Purge expired tokens probabilistically (1% chance) to avoid per-request overhead.
         if (random_int(0, 99) === 0) {
@@ -867,60 +1012,59 @@ class OaiPmhServerPlugin
 
     // ── Identify ──────────────────────────────────────────────────────────────
 
+    /**
+     * earliestDatestamp: "the guaranteed lower limit of all datestamps
+     * recording changes, modifications, or deletions in the repository"
+     * (OAI-PMH 2.0 §4.2).
+     *
+     * So it is the smallest datestamp any response can carry, deleted headers
+     * included, and not the creation date of the oldest live book: a harvester
+     * that starts at from=earliestDatestamp would otherwise never be told
+     * about a deletion dated before it. Taken from the union the list verbs
+     * read, across every set, including titles withdrawn from the catalogue.
+     *
+     * A static epoch stands in for an empty repository, never the current time.
+     */
+    private function earliestDatestamp(): string
+    {
+        $fallback = '1970-01-01T00:00:00Z';
+
+        [$union, $types, $vals] = $this->harvestUnion(
+            [
+                'book'          => true,
+                'archival_unit' => $this->isArchivesSetExposed(),
+                'periodical'    => $this->isPeriodicalsSetExposed(),
+            ],
+            null,
+            null
+        );
+        if ($union === null) {
+            return $fallback;
+        }
+
+        $stmt = $this->db->prepare("SELECT MIN(_datestamp) AS e FROM ($union) AS _combined");
+        if ($stmt === false) {
+            return $fallback;
+        }
+        if ($types !== '') {
+            $stmt->bind_param($types, ...$vals);
+        }
+        $stmt->execute();
+        $res = $stmt->get_result();
+        $row = ($res instanceof \mysqli_result) ? $res->fetch_assoc() : null;
+        $stmt->close();
+        if (empty($row['e'])) {
+            return $fallback;
+        }
+
+        // Same local → UTC conversion as recordDatestamp().
+        $ts = strtotime((string) $row['e']);
+        return $ts !== false ? gmdate('Y-m-d\TH:i:s\Z', $ts) : $fallback;
+    }
+
     private function oaiIdentify(\XMLWriter $xw, string $baseUrl, string $host, string $now): void
     {
-        // Earliest datestamp: MIN of books and archival units (if archives active).
-        // Use a static epoch fallback when the repository is empty — never the current time.
-        $earliest = '1970-01-01T00:00:00Z';
-        // A requested book (desiderata) is not a holding: it is never harvested,
-        // so it must not take part in the earliest-datestamp contract either.
-        $r = $this->db->query(
-            "SELECT MIN(created_at) AS e FROM libri WHERE deleted_at IS NULL AND " . \App\Support\BookVisibility::catalogue($this->db)
-        );
-        if ($r instanceof \mysqli_result) {
-            $row = $r->fetch_assoc();
-            $r->free();
-            if (!empty($row['e'])) {
-                $ts = strtotime((string) $row['e']);
-                if ($ts !== false) {
-                    $earliest = gmdate('Y-m-d\TH:i:s\Z', $ts);
-                }
-            }
-        }
-        // Also check archival_units if the table exists. Probed first: under
-        // MYSQLI_REPORT_STRICT a query on a missing table throws, and Identify
-        // must answer on installations that never had the Archives plugin.
-        $r2 = $this->hasArchivalUnitsTable()
-            ? $this->db->query("SELECT MIN(created_at) AS e FROM archival_units WHERE deleted_at IS NULL" . $this->archivalPublishedSql())
-            : false;
-        if ($r2 instanceof \mysqli_result) {
-            $row2 = $r2->fetch_assoc();
-            $r2->free();
-            if (!empty($row2['e'])) {
-                $ts2raw = strtotime((string) $row2['e']);
-                if ($ts2raw !== false) {
-                    $ts2 = gmdate('Y-m-d\TH:i:s\Z', $ts2raw);
-                    if ($ts2 < $earliest) { $earliest = $ts2; }
-                }
-            }
-        }
-        // Issue #140: mastheads are harvestable records, so they take part in
-        // the earliest-datestamp contract too (an incremental harvester uses it
-        // as the lower bound of its very first `from`).
-        if ($this->isPeriodicalsSetExposed()) {
-            $r3 = $this->db->query('SELECT MIN(created_at) AS e FROM emeroteca_testate');
-            if ($r3 instanceof \mysqli_result) {
-                $row3 = $r3->fetch_assoc();
-                $r3->free();
-                if (!empty($row3['e'])) {
-                    $ts3raw = strtotime((string) $row3['e']);
-                    if ($ts3raw !== false) {
-                        $ts3 = gmdate('Y-m-d\TH:i:s\Z', $ts3raw);
-                        if ($ts3 < $earliest) { $earliest = $ts3; }
-                    }
-                }
-            }
-        }
+        $earliest = $this->earliestDatestamp();
 
         $cfg       = \App\Support\ConfigStore::all();
         $repoName  = trim((string) ($cfg['app']['name'] ?? '')) ?: 'Pinakes';
@@ -2757,7 +2901,7 @@ class OaiPmhServerPlugin
             // GetRecord can never produce two conflicting resolutions.
             //
             // Gated on hasActiveTriggers() for the same conformance reason as
-            // the de-listing arm in fetchRecordsPage(): without them Identify
+            // the de-listing arm in harvestUnion(): without them Identify
             // advertises deletedRecord='no', and a repository at that level may
             // not reveal a deleted status in any response. There it falls back
             // to idDoesNotExist, which is what this method answered before.
@@ -2855,6 +2999,12 @@ class OaiPmhServerPlugin
      */
     private function resolveDeletedIdentifier(string $identifier, string $host): ?array
     {
+        // Same §2.5.1 rule as the de-listing branch of resolveIdentifier():
+        // while Identify advertises deletedRecord=no no response may carry a
+        // deleted status, so a tombstoned id answers idDoesNotExist.
+        if (!$this->hasActiveTriggers()) {
+            return null;
+        }
         // Parse entity_type + entity_id from the identifier so the lookup is
         // host-independent: the trigger stores oai:pinakes:book:{id} but requests
         // arrive with oai:{realhost}:book:{id} — matching by entity fields avoids
@@ -3063,8 +3213,23 @@ class OaiPmhServerPlugin
         // offset exactly the way activating Emeroteca does, so it belongs in the
         // marker: a token minted before it is refused, and the harvester
         // restarts instead of losing whatever crossed the boundary.
+        //
+        // The marker also names the reach of that arm. Until 0.9.7-beta.1 it
+        // only listed the withdrawals of the last 30 or 90 days ("book_delisted");
+        // it now lists them all, so an older withdrawal sorts before the
+        // offset of a token minted on the bounded arm. That token is refused
+        // like any other minted on a different union.
         if ($arms['book'] && $this->hasActiveTriggers() && \App\Support\BookVisibility::hasDesiderata($this->db)) {
-            $parts[] = 'book_delisted';
+            $parts[] = 'book_delisted_unbounded';
+        }
+
+        // The tombstone arms leave the union while the triggers are not all
+        // active (harvestUnion()), so a token minted on the other shape must
+        // be refused. A negative marker on purpose: tokens minted on a healthy
+        // install keep their fingerprint, so this change does not invalidate
+        // harvests in flight across the upgrade.
+        if (!$this->hasActiveTriggers()) {
+            $parts[] = 'no_tombstones';
         }
 
         return implode('|', $parts);
@@ -3087,11 +3252,70 @@ class OaiPmhServerPlugin
         int $limit,
         string $metadataPrefix
     ): array {
-        $arms       = $this->harvestArms($set, $metadataPrefix);
+        [$union, $types, $vals] = $this->harvestUnion(
+            $this->harvestArms($set, $metadataPrefix),
+            $fromMysql,
+            $untilMysql
+        );
+        if ($union === null) {
+            return [];
+        }
+
+        // UNION ALL with DB-level ORDER + LIMIT + OFFSET. Paging needs nothing
+        // else from the new arm: the cursor is a plain OFFSET into this ordered
+        // union and PAGE_SIZE + 1 still decides hasMore, so the extra rows are
+        // counted by the same arithmetic as every other arm and no separate
+        // total is kept anywhere.
+        $pageSql = "SELECT _id, _entity, _status, _datestamp, _source FROM ($union) AS _combined"
+            . " ORDER BY _datestamp, _id, _entity, _status, _source LIMIT ? OFFSET ?";
+        $types  .= 'ii';
+        $vals[]  = $limit;
+        $vals[]  = $cursor;
+
+        $pageRefs = [];
+        $stmt = $this->db->prepare($pageSql);
+        if ($stmt !== false) {
+            $stmt->bind_param($types, ...$vals);
+            $stmt->execute();
+            $res = $stmt->get_result();
+            if ($res instanceof \mysqli_result) {
+                while ($r = $res->fetch_assoc()) { $pageRefs[] = $r; }
+                $res->free();
+            }
+            $stmt->close();
+        }
+
+        if (empty($pageRefs)) {
+            return [];
+        }
+
+        return $this->hydrateRecordsPage($pageRefs);
+    }
+
+    /**
+     * The UNION ALL of every record reference (live and deleted) the given
+     * arms can put in a response, optionally narrowed to a datestamp window.
+     *
+     * One builder for two readers, on purpose: ListIdentifiers/ListRecords
+     * page through it, and Identify takes its MIN(_datestamp) as
+     * earliestDatestamp. The datestamp columns and the visibility filters are
+     * therefore the same by construction, and an arm added here later takes
+     * part in the earliest-datestamp contract without anyone remembering to
+     * mirror it.
+     *
+     * @param array{book:bool, archival_unit:bool, periodical:bool} $arms
+     * @return array{0:?string, 1:string, 2:list<string>} the SQL (null when no
+     *         arm applies), then the bind types and values of its placeholders
+     */
+    private function harvestUnion(array $arms, ?string $fromMysql, ?string $untilMysql): array
+    {
         $doBooks    = $arms['book'];
         $doArchives = $arms['archival_unit'];
         $doPeriodicals = $arms['periodical'];
         $auExists   = $doArchives && $this->hasArchivalUnitsTable();
+        // Every arm that selects 'deleted' AS _status is gated on this, for
+        // OAI-PMH 2.0 §2.5.1 conformance (see the de-listing arm below).
+        $revealDeleted = $this->hasActiveTriggers();
 
         // Build UNION ALL parts for page identifiers only.
         // Each part returns: _id INT, _entity VARCHAR, _status VARCHAR,
@@ -3131,18 +3355,20 @@ class OaiPmhServerPlugin
             // are excluded, so one id is never both active and deleted in a
             // single response.
             //
-            // Bounded like the ResourceSync tombstone windows (90 days with a
-            // from=, 30 without), so a from=1970 harvest cannot walk out with
-            // the library's entire wish list as identifiers.
+            // With persistent deletions, these headers remain harvestable
+            // for every requested range that includes their datestamp.
             //
             // Gated on hasActiveTriggers() for conformance, not for capability:
             // this arm derives its tombstones from libri directly and would work
             // without them, but oaiIdentify() advertises deletedRecord='no' when
             // the triggers are absent (shared hosting with no TRIGGER privilege),
             // and OAI-PMH 2.0 §2.5.1 forbids revealing a deleted status at that
-            // level. The pre-existing oai_deleted_records arm never had to say so
-            // because its table simply stays empty without the triggers.
-            if ($this->hasActiveTriggers()) {
+            // level. Every tombstone arm below is gated the same way: the
+            // tombstone tables can hold rows while Identify says
+            // deletedRecord=no (one per-set trigger cannot be installed while
+            // the libri one keeps writing, or the triggers were lost after
+            // tombstones had been recorded).
+            if ($revealDeleted) {
             $delisted = \App\Support\BookVisibility::delisted($this->db, 'l');
             // Both halves, and the second is not redundant. "Wanted" alone
             // tombstones a record that was BORN a request and therefore never
@@ -3151,7 +3377,6 @@ class OaiPmhServerPlugin
             // timestamps of the library's wish list. Only a row that was once
             // in the catalogue can have been withdrawn from it.
             $w = ['l.deleted_at IS NULL', $delisted, \App\Support\BookVisibility::everCatalogued($this->db, 'l')];
-            $w[] = 'l.updated_at >= DATE_SUB(NOW(), INTERVAL ' . ($fromMysql !== null ? 90 : 30) . ' DAY)';
             if ($fromMysql !== null)  { $w[] = 'l.updated_at >= ?'; $types .= 's'; $vals[] = $fromMysql; }
             if ($untilMysql !== null) { $w[] = 'l.updated_at <= ?'; $types .= 's'; $vals[] = $untilMysql; }
             // CI-SOFT-DELETE-EXEMPT: $w is initialized for this UNION arm with l.deleted_at IS NULL.
@@ -3193,7 +3418,7 @@ class OaiPmhServerPlugin
             // PluginManager's self-heal may not have created it yet — a missing
             // table must degrade to "no periodical tombstones", never break the
             // whole ListRecords query.
-            if ($this->hasPeriodicalTombstoneTable()) {
+            if ($revealDeleted && $this->hasPeriodicalTombstoneTable()) {
                 $delW = [];
                 if ($fromMysql !== null)  { $delW[] = 'datestamp >= ?'; $types .= 's'; $vals[] = $fromMysql; }
                 if ($untilMysql !== null) { $delW[] = 'datestamp <= ?'; $types .= 's'; $vals[] = $untilMysql; }
@@ -3210,7 +3435,7 @@ class OaiPmhServerPlugin
         $delTypes = [];
         if ($doBooks)    { $delTypes[] = 'book'; }
         if ($doArchives) { $delTypes[] = 'archival_unit'; }
-        if ($delTypes !== []) {
+        if ($revealDeleted && $delTypes !== []) {
             $delW = [];
             // FIX (issue #140 review): the filter used to be applied only when
             // exactly ONE type was allowed, on the assumption that "two types"
@@ -3229,38 +3454,21 @@ class OaiPmhServerPlugin
         }
 
         if ($parts === []) {
-            return [];
+            return [null, '', []];
         }
 
-        // UNION ALL with DB-level ORDER + LIMIT + OFFSET. Paging needs nothing
-        // else from the new arm: the cursor is a plain OFFSET into this ordered
-        // union and PAGE_SIZE + 1 still decides hasMore, so the extra rows are
-        // counted by the same arithmetic as every other arm and no separate
-        // total is kept anywhere.
-        $union   = implode(' UNION ALL ', $parts);
-        $pageSql = "SELECT _id, _entity, _status, _datestamp, _source FROM ($union) AS _combined"
-            . " ORDER BY _datestamp, _id, _entity, _status, _source LIMIT ? OFFSET ?";
-        $types  .= 'ii';
-        $vals[]  = $limit;
-        $vals[]  = $cursor;
+        return [implode(' UNION ALL ', $parts), $types, $vals];
+    }
 
-        $pageRefs = [];
-        $stmt = $this->db->prepare($pageSql);
-        if ($stmt !== false) {
-            $stmt->bind_param($types, ...$vals);
-            $stmt->execute();
-            $res = $stmt->get_result();
-            if ($res instanceof \mysqli_result) {
-                while ($r = $res->fetch_assoc()) { $pageRefs[] = $r; }
-                $res->free();
-            }
-            $stmt->close();
-        }
-
-        if (empty($pageRefs)) {
-            return [];
-        }
-
+    /**
+     * Turn a page of record references (harvestUnion() rows) into the full
+     * rows the header and metadata writers expect, in the same order.
+     *
+     * @param list<array<string, mixed>> $pageRefs
+     * @return list<array<string, mixed>>
+     */
+    private function hydrateRecordsPage(array $pageRefs): array
+    {
         // Batch-fetch full book rows for the page.
         $bookMap = [];
         $bookIds = array_values(array_map(
@@ -3297,7 +3505,7 @@ class OaiPmhServerPlugin
             fn($r) => (int) $r['_id'],
             array_filter($pageRefs, fn($r) => $r['_entity'] === 'archival_unit' && $r['_status'] === 'active')
         ));
-        if (!empty($auIds) && $auExists) {
+        if (!empty($auIds)) {
             $ph  = implode(',', array_fill(0, count($auIds), '?'));
             // Explicit column list (more reviewable than SELECT *) covering
             // every field RicJsonLdBuilder::buildUnit() reads. Missing any of
@@ -3331,7 +3539,7 @@ class OaiPmhServerPlugin
             fn($r) => (int) $r['_id'],
             array_filter($pageRefs, fn($r) => $r['_entity'] === 'periodical' && $r['_status'] === 'active')
         ));
-        if (!empty($perIds) && $doPeriodicals) {
+        if (!empty($perIds)) {
             $ph  = implode(',', array_fill(0, count($perIds), '?'));
             $sql = "SELECT id, titolo, sottotitolo, issn, e_issn, issn_l, editore_id,
                            luogo_pubblicazione, lingua, periodicita, tipo,

@@ -213,6 +213,85 @@ $check(is_array($decoded) && $decoded['until'] === '2026-05-02T12:34:56Z', 'toke
 $check(is_array($decoded) && $decoded['set'] === 'series', 'token preserves set');
 $check($decode->invoke($instance, 'not-valid-token') === null, 'invalid token is rejected');
 
+echo "\nWrapper self-heal surface (global proxy class):\n";
+require_once __DIR__ . '/../storage/plugins/archives/wrapper.php';
+// PluginManager probes these with method_exists(), which ignores __call:
+// each one the namespaced class declares must be a real method on the proxy.
+$check(method_exists('ArchivesPlugin', 'expectedTables'), 'proxy declares expectedTables()');
+$check(method_exists('ArchivesPlugin', 'expectedColumns'), 'proxy declares expectedColumns()');
+foreach (['expectedTables', 'expectedColumns', 'expectedForeignKeys'] as $probe) {
+    if ($reflection->hasMethod($probe) && $reflection->getMethod($probe)->isPublic()) {
+        $check(method_exists('ArchivesPlugin', $probe), "proxy forwards {$probe}() (method_exists-visible)");
+    }
+}
+$proxyReflection = new ReflectionClass('ArchivesPlugin');
+$proxyInstanceProp = $proxyReflection->getProperty('instance');
+$proxyInstanceProp->setAccessible(true);
+$proxy = $proxyReflection->newInstanceWithoutConstructor();
+$proxyInstanceProp->setValue($proxy, $instance);
+$proxyColumns = $proxy->expectedColumns();
+$check($proxyColumns === $instance->expectedColumns(), 'proxy expectedColumns() returns the real declaration');
+$check(in_array(['table' => 'archival_units', 'column' => 'published'], $proxyColumns, true), 'declaration includes archival_units.published');
+
+echo "\nWrapper forwards onInstall() to the ensureSchema install routine:\n";
+$recorder = new class {
+    /** @var list<string> */
+    public array $calls = [];
+    public function onInstall(): void { $this->calls[] = 'onInstall'; }
+    public function onActivate(): void { $this->calls[] = 'onActivate'; }
+    public function onDeactivate(): void { $this->calls[] = 'onDeactivate'; }
+};
+$proxy2 = $proxyReflection->newInstanceWithoutConstructor();
+$proxyInstanceProp->setValue($proxy2, $recorder);
+$proxy2->onInstall();
+$check($recorder->calls === ['onInstall'], 'onInstall() reaches the real install routine exactly once');
+$proxy2->onActivate();
+$proxy2->onDeactivate();
+$check($recorder->calls === ['onInstall', 'onActivate', 'onDeactivate'], 'onActivate()/onDeactivate() still forward once each');
+$failing = new class {
+    public function onInstall(): void { throw new \RuntimeException('[Archives] Schema install failed for: archival_units'); }
+};
+$proxy3 = $proxyReflection->newInstanceWithoutConstructor();
+$proxyInstanceProp->setValue($proxy3, $failing);
+$thrown = null;
+try {
+    $proxy3->onInstall();
+} catch (\RuntimeException $e) {
+    $thrown = $e->getMessage();
+}
+$check($thrown === '[Archives] Schema install failed for: archival_units', 'a schema failure in onInstall() is not swallowed by the wrapper');
+
+echo "\nSRU CQL: operators inside quoted phrases:\n";
+$cqlMethod = $reflection->getMethod('cqlToWhere');
+$cqlMethod->setAccessible(true);
+$cql = static fn(string $q): ?array => $cqlMethod->invoke($instance, $q);
+$r = $cql('title="War and Peace"');
+$check($r !== null && $r['params'] === ['%War and Peace%'] && $r['types'] === 's' && str_contains($r['sql'], 'constructed_title LIKE ?'), 'title="War and Peace" is one LIKE term');
+$r = $cql('title="to be or not"');
+$check($r !== null && $r['params'] === ['%to be or not%'], 'title="to be or not" is not rejected as OR/NOT');
+$r = $cql('anywhere="cats not dogs"');
+$check($r !== null && $r['params'] === ['cats not dogs'] && str_contains($r['sql'], 'MATCH('), 'anywhere="cats not dogs" is one MATCH term');
+$r = $cql('title="War and Peace" AND level=fonds');
+$check($r !== null && $r['params'] === ['%War and Peace%', 'fonds'] && $r['types'] === 'ss', 'quoted phrase AND level= splits into two clauses');
+$r = $cql('title="rock AND roll" and reference="A-1"');
+$check($r !== null && $r['params'] === ['%rock AND roll%', '%A-1%'], 'top-level lowercase and splits, quoted AND does not');
+$r = $cql('title="say \\"hi\\" and go"');
+$check($r !== null && count($r['params']) === 1 && str_contains($r['params'][0], 'say "hi" and go'), 'escaped quotes inside a phrase survive');
+$r = $cql('title=war AND level=fonds');
+$check($r !== null && $r['params'] === ['%war%', 'fonds'], 'unquoted AND still parses to two clauses');
+$check($cql('title=a OR title=b') === null, 'top-level OR is still rejected');
+$check($cql('title=a NOT level=item') === null, 'top-level NOT is still rejected');
+$check($cql('title=a PROX title=b') === null, 'top-level PROX is still rejected');
+$check($cql('level=bogus') === null, 'level whitelist still enforced');
+$check($cql('') === null, 'empty query is rejected');
+$r = $cql('title="%"');
+$check($r !== null && $r['params'] === ['%\\%%'], 'LIKE wildcards inside a phrase stay escaped');
+$check($cql('title="War') === null, 'unbalanced quote is rejected');
+$check($cql('title=Wa"r') === null, 'a bare value cannot carry a quote');
+$check($cql("title=\"a\x00b\"") === null, 'NUL byte is rejected');
+$r = $cql('level="fonds"');
+$check($r !== null && $r['params'] === ['fonds'], 'quoted level value still accepted');
+
 echo "\n================================\n";
 echo "Passed: $passed   Failed: $failed\n";
 exit($failed > 0 ? 1 : 0);

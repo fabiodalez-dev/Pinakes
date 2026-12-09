@@ -8,6 +8,7 @@
  * @var array<string, mixed>|null $membership
  * @var bool $isMember
  * @var bool $canManage
+ * @var bool $canAcquire library staff: may turn an external proposal into a catalogue record
  * @var bool $loggedIn
  * @var list<array<string, mixed>> $books
  * @var list<array<string, mixed>> $polls
@@ -247,7 +248,7 @@ include $corePartials . '/resource-hero.php';
                         </select>
                         <button type="submit" class="bc-btn bc-btn-outline bc-btn-sm" title="<?= $e(__('Sposta')) ?>"><i class="fas fa-arrow-right"></i></button>
                       </form>
-                      <?php if (!empty($book['is_external'])): ?>
+                      <?php if (!empty($book['is_external']) && $canAcquire): ?>
                         <form method="post" action="<?= $e(url(\App\Support\RouteTranslator::route('book_club') . '/' . $slug . '/books/' . (int) $book['id'] . '/acquire')) ?>">
                           <input type="hidden" name="csrf_token" value="<?= $e($csrf) ?>">
                           <button type="submit" class="bc-btn bc-btn-sm" title="<?= $e(__('Crea la voce di catalogo da questa proposta esterna.')) ?>"><i class="fas fa-plus mr-1"></i><?= $e(__('Acquisisci in catalogo')) ?></button>

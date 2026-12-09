@@ -1632,8 +1632,10 @@ class BookRepository
         // Nullify unique identifiers to avoid blocking new books with the same ISBN/EAN
         // Also clear collocazione fields to free the shelf position
         // Does not delete related records (kept for history/integrity)
-        $stmt = $this->db->prepare('UPDATE libri SET deleted_at = NOW(), isbn10 = NULL, isbn13 = NULL, ean = NULL, scaffale_id = NULL, mensola_id = NULL, posizione_progressiva = NULL, collocazione = NULL WHERE id=?');
+        $stmt = $this->db->prepare('UPDATE libri SET deleted_at = NOW(), isbn10 = NULL, isbn13 = NULL, ean = NULL, scaffale_id = NULL, mensola_id = NULL, posizione_id = NULL, posizione_progressiva = NULL, collocazione = NULL WHERE id=? AND deleted_at IS NULL');
         $stmt->bind_param('i', $id);
+        // An already archived row matches nothing and keeps its archive date;
+        // that is still a success (execute() is true), as the callers expect.
         return $stmt->execute();
     }
 

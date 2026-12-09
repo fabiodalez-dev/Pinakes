@@ -263,12 +263,10 @@ test.describe.serial('CSV import update-fields checkboxes (#380)', () => {
   });
 
   test('unchecked families are true no-ops and do not create orphan entities', async ({ page }) => {
-    test.setTimeout(150000);
+    test.setTimeout(300000);
     await loginAsAdmin(page);
 
-    const csv = 'id;titolo;isbn13;autori;traduttore;genere;editore;parole_chiave;descrizione\n'
-      + `${F_BOOK_ID};${TITLE_3};${F_ISBN_2};${AUTHOR_C};${TRANSLATOR_3};${GENRE_3};${PUBLISHER_3};${KW_3};${DESC_3}\n`;
-    const chunk = await runFieldsImport(page, csv, [
+    const everyFamily = [
       'authors',
       'contributors',
       'publisher',
@@ -287,7 +285,17 @@ test.describe.serial('CSV import update-fields checkboxes (#380)', () => {
       'prezzo',
       'collana',
       'dewey',
-    ]);
+    ];
+    const header = 'id;titolo;isbn13;autori;traduttore;genere;editore;parole_chiave;descrizione\n';
+    const rest = `${AUTHOR_C};${TRANSLATOR_3};${GENRE_3};${PUBLISHER_3};${KW_3};${DESC_3}\n`;
+    // Recognised by id and title, with another ISBN and other authors: none of
+    // them is written. (An id whose title, ISBN and authors are ALL of another
+    // book is another book: tests/review-0.9.7-beta4-imports.unit.php.)
+    let chunk = await runFieldsImport(page, `${header}${F_BOOK_ID};${TITLE_2};${F_ISBN_2};${rest}`, everyFamily);
+    expect(chunk.updated).toBe(1);
+    expect(dbQuery(`SELECT COUNT(*) FROM libri WHERE isbn13='${sqlEscape(F_ISBN_2)}'`)).toBe('0');
+    // Recognised by ISBN, with another title: the title is not written.
+    chunk = await runFieldsImport(page, `${header}${F_BOOK_ID};${TITLE_3};${F_ISBN};${rest}`, everyFamily);
     expect(chunk.updated).toBe(1);
 
     expect(bookField('isbn13')).toBe(F_ISBN);
@@ -469,4 +477,76 @@ test.describe.serial('CSV and TSV overwrite end-to-end (#380)', () => {
     // The v2 entities were replaced, not merged: only one principal author.
     expect(ovAuthors().length).toBe(1);
   });
+});
+
+// ---------------------------------------------------------------------------
+// The completion popup speaks the admin's language. It used to be Italian
+// template literals in the view ("Import completato: 2 nuovi, 0 aggiornati,
+// …") whatever the locale; it now uses the translated summary of the page
+// banner. Every shipped locale is checked against its own wording.
+// ---------------------------------------------------------------------------
+
+const LS_RUN = Date.now().toString(36);
+const LS_TAG = `LocaleSummary ${LS_RUN}`;
+const LS_ADMIN = `email='${sqlEscape(process.env.E2E_ADMIN_EMAIL || '')}'`;
+// Two new books, each with its own new author and publisher.
+const LS_SUMMARIES = {
+  it_IT: '2 libri importati, 0 aggiornati, 2 autori creati, 2 editori creati',
+  en_US: '2 books imported, 0 updated, 2 authors created, 2 publishers created',
+  de_DE: '2 Bücher importiert, 0 aktualisiert, 2 Autoren erstellt, 2 Verlage erstellt',
+  fr_FR: '2 livres importés, 0 mis à jour, 2 auteurs créés, 2 éditeurs créés',
+  da_DK: '2 bøger importeret, 0 opdateret, 2 forfattere oprettet, 2 forlag oprettet',
+};
+let lsPriorLocale = 'NULL';
+
+const lsContent = (locale) => 'titolo;autori;editore\n'
+  + [1, 2].map((n) => `${LS_TAG} ${locale} ${n};${LS_TAG} Author ${locale} ${n};${LS_TAG} Publisher ${locale} ${n}`).join('\n')
+  + '\n';
+
+function localeSummaryCleanup() {
+  const like = `'${sqlEscape(LS_TAG)}%'`;
+  dbQuery(
+    `DELETE lais FROM libri_autori_import_sources lais JOIN libri l ON l.id=lais.libro_id WHERE l.titolo LIKE ${like};`
+    + `DELETE la FROM libri_autori la JOIN libri l ON l.id=la.libro_id WHERE l.titolo LIKE ${like};`
+    + `DELETE le FROM libri_editori le JOIN libri l ON l.id=le.libro_id WHERE l.titolo LIKE ${like};`
+    + `DELETE c FROM copie c JOIN libri l ON l.id=c.libro_id WHERE l.titolo LIKE ${like};`
+    + `DELETE FROM libri WHERE titolo LIKE ${like};`
+    + `DELETE FROM autori WHERE nome LIKE ${like};`
+    + `DELETE FROM editori WHERE nome LIKE ${like};`,
+  );
+}
+
+test.describe.serial('CSV import completion popup follows the admin locale', () => {
+  test.skip(FIELDS_SKIP, 'E2E credentials not configured');
+  test.beforeAll(() => {
+    lsPriorLocale = dbQuery(`SELECT IF(locale IS NULL, 'NULL', QUOTE(locale)) FROM utenti WHERE ${LS_ADMIN} LIMIT 1`) || 'NULL';
+    localeSummaryCleanup();
+  });
+  test.afterAll(() => {
+    // Give the admin their own language back first, then drop the fixtures.
+    dbQuery(`UPDATE utenti SET locale=${lsPriorLocale} WHERE ${LS_ADMIN}`);
+    localeSummaryCleanup();
+  });
+
+  for (const [locale, summary] of Object.entries(LS_SUMMARIES)) {
+    test(`${locale}: the popup summary is in the admin's language`, async ({ page }) => {
+      test.setTimeout(150000);
+      // The session takes the user's own locale at sign-in.
+      dbQuery(`UPDATE utenti SET locale='${locale}' WHERE ${LS_ADMIN}`);
+      await loginAsAdmin(page);
+
+      const chunk = await runFieldsImport(page, lsContent(locale));
+      expect(chunk.imported).toBe(2);
+      await expect(page.locator('.swal2-html-container')).toHaveText(summary);
+    });
+  }
+});
+
+test('the import summary accepts a translation that reorders its numbers', () => {
+  const view = require('fs').readFileSync(require('path').join(__dirname, '../app/Views/admin/csv_import.php'), 'utf8');
+  const [formatter] = view.match(/^    const fmt = [\s\S]*?^    };$/m);
+  const fmt = new Function(`${formatter} return fmt;`)();
+  expect(fmt('%d books imported, %d updated', 3, 5)).toBe('3 books imported, 5 updated');
+  expect(fmt('%2$d aktualisiert, %1$d importiert', 3, 5)).toBe('5 aktualisiert, 3 importiert');
+  expect(fmt('%2$d aggiornati (100%%), %1$d importati', 3, 5)).toBe('5 aggiornati (100%), 3 importati');
 });

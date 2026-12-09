@@ -627,9 +627,13 @@ $check(
     str_contains($adminSrc, "if (\$oldStato === 'attiva' || \$reactivating)"),
     'L5: anche la riattivazione (annullata/completata -> attiva) promuove subito la coda'
 );
+// The promotion (with its notices) moved after the commit, into
+// ReservationManager::promoteAfterCommit(), which never throws: the same
+// guarantee the try/catch around the deferred flush gave. Its behaviour is
+// exercised in tests/flows-review-promotion-patron-lock.unit.php (case 4).
 $check(
-    preg_match('/try\s*\{\s*\$reservationManager->flushDeferredNotifications\(\);/', $adminSrc) === 1,
-    'L5: il flush post-commit delle notifiche promo è dentro un try/catch'
+    preg_match('/\$db->commit\(\);.*?if \(\$oldStato === \'attiva\' \|\| \$reactivating\) \{\s*ReservationManager::promoteAfterCommit\(\$db, \$libroId\);/s', $adminSrc) === 1,
+    'L5: la promozione post-commit non può far fallire un update già durevole'
 );
 $maintCtrlSrc = (string) file_get_contents($root . '/app/Controllers/MaintenanceController.php');
 $circPos = strpos($maintCtrlSrc, 'runIfNeeded(0)');

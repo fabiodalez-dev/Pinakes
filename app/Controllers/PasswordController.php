@@ -31,7 +31,7 @@ class PasswordController
         // CSRF validated by CsrfMiddleware
         $email = trim((string) ($data['email'] ?? ''));
         if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
-            return $response->withHeader('Location', RouteTranslator::route('forgot_password') . '?error=invalid')->withStatus(302);
+            return $response->withHeader('Location', RouteTranslator::route('forgot_password') . '?error=invalid_email')->withStatus(302);
         }
 
         // Ensure MySQL and PHP use the same timezone (UTC)
@@ -156,7 +156,10 @@ class PasswordController
         $pwd1 = (string) ($data['password'] ?? '');
         $pwd2 = (string) ($data['password_confirm'] ?? '');
         if ($token === '' || $pwd1 === '' || $pwd1 !== $pwd2) {
-            return $response->withHeader('Location', RouteTranslator::route('reset_password') . '?token=' . urlencode($token) . '&error=invalid')->withStatus(302);
+            // A key the reset page has a text for (two different passwords, or
+            // one left empty); 'invalid' fell through to the generic message.
+            $key = ($pwd1 !== '' && $pwd2 !== '' && $pwd1 !== $pwd2) ? 'password_mismatch' : 'missing_fields';
+            return $response->withHeader('Location', RouteTranslator::route('reset_password') . '?token=' . urlencode($token) . '&error=' . $key)->withStatus(302);
         }
 
         // Validate password complexity before checking token

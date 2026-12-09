@@ -812,12 +812,23 @@ class OpenUrlResolverPlugin
     /**
      * A requested (desiderata) title is not a holding: never resolve an OpenURL to it.
      *
+     * The book may be catalogued under either ISBN form, or only in `ean`
+     * (scraped and imported 13-digit codes often land there), so every form
+     * of the requested ISBN is tried against all three columns — the same
+     * expansion findArticle() applies to a chapter's volume. A record holding
+     * the requested form in its own column still wins (the answer before this
+     * expansion), then the lowest id, so the pick is deterministic when two
+     * records carry the two forms of one ISBN.
+     *
      * @return array<string, mixed>|null
      */
     private function findBookByIsbn(string $isbn): ?array
     {
-        $col  = strlen($isbn) === 13 ? 'isbn13' : 'isbn10';
-        $stmt = $this->db->prepare(
+        // Fixed literal, never user input.
+        $col   = strlen($isbn) === 13 ? 'isbn13' : 'isbn10';
+        $forms = array_values(array_unique(array_merge([$isbn], array_values(\App\Support\IsbnFormatter::getAllVariants($isbn)))));
+        $ph    = implode(', ', array_fill(0, count($forms), '?'));
+        $stmt  = $this->db->prepare(
             "SELECT l.id, l.titolo,
                     (SELECT a.nome
                        FROM libri_autori la
@@ -827,12 +838,15 @@ class OpenUrlResolverPlugin
                       ORDER BY (la.ruolo = 'principale') DESC, COALESCE(la.ordine_credito, 0), la.autore_id
                       LIMIT 1) AS autore_principale
                FROM libri l
-              WHERE l.{$col} = ? AND l.deleted_at IS NULL
+              WHERE (l.isbn13 IN ($ph) OR l.isbn10 IN ($ph) OR l.ean IN ($ph))
+                AND l.deleted_at IS NULL
                 AND " . \App\Support\BookVisibility::catalogue($this->db, 'l') . "
+              ORDER BY (l.{$col} <=> ?) DESC, l.id ASC
               LIMIT 1"
         );
         if ($stmt === false) { return null; }
-        $stmt->bind_param('s', $isbn);
+        $values = [...$forms, ...$forms, ...$forms, $isbn];
+        $stmt->bind_param(str_repeat('s', count($values)), ...$values);
         $stmt->execute();
         $row = $stmt->get_result()->fetch_assoc();
         $stmt->close();

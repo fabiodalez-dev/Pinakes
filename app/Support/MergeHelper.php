@@ -48,10 +48,32 @@ class MergeHelper
             }
         }
 
-        // Deduplicate and normalize IDs to integers
-        $ids = array_values(array_unique(array_map('intval', $data['ids'] ?? [])));
-        $requestedPrimaryId = isset($data['primary_id']) ? (int)$data['primary_id'] : null;
-        $newName = isset($data['new_name']) ? trim($data['new_name']) : '';
+        // Only positive integer ids count: `[12, 0]` is one author, not two,
+        // and must be answered with "select at least two" rather than reach
+        // the repository. A payload of the wrong shape is a validation error,
+        // never a TypeError outside the try below.
+        $data = is_array($data) ? $data : [];
+        $rawIds = is_array($data['ids'] ?? null) ? $data['ids'] : [];
+        $ids = array_values(array_unique(array_filter(
+            array_map(static fn (mixed $id): int => is_scalar($id) ? (int) $id : 0, $rawIds),
+            static fn (int $id): bool => $id > 0
+        )));
+        // primary_id: absent, null or '' (an untouched form field) mean "no
+        // choice", and only then does the repository pick the survivor. Any
+        // other value must be a positive integer (an int, or a string of
+        // digits) that is in the selection: an array, a fraction, "13abc" or
+        // a boolean used to collapse to null or to another id, and the merge
+        // went ahead with a survivor nobody chose, deleting the others for
+        // good. Such a value is refused below, before any write.
+        $rawPrimary = $data['primary_id'] ?? null;
+        $primaryGiven = $rawPrimary !== null && $rawPrimary !== '';
+        $requestedPrimaryId = null;
+        if (is_int($rawPrimary) && $rawPrimary > 0) {
+            $requestedPrimaryId = $rawPrimary;
+        } elseif (is_string($rawPrimary) && preg_match('/^\s*[1-9][0-9]*\s*$/', $rawPrimary) === 1) {
+            $requestedPrimaryId = (int) trim($rawPrimary);
+        }
+        $newName = is_string($data['new_name'] ?? null) ? trim($data['new_name']) : '';
 
         // Get entity-specific labels
         $labels = self::getLabels($entityType);
@@ -65,8 +87,8 @@ class MergeHelper
             return $response->withHeader('Content-Type', 'application/json')->withStatus(400);
         }
 
-        // Validate primary_id is in the ids array
-        if ($requestedPrimaryId !== null && !in_array($requestedPrimaryId, $ids, true)) {
+        // Validate primary_id: given, it must be a usable id in the ids array
+        if ($primaryGiven && ($requestedPrimaryId === null || !in_array($requestedPrimaryId, $ids, true))) {
             $response->getBody()->write(json_encode([
                 'success' => false,
                 'error' => $labels['primary_error']

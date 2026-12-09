@@ -1255,7 +1255,30 @@ class IssueAdminController extends AbstractAdminController
             $this->flashError(__('Barcode non valido: sono ammesse solo cifre (EAN-13 con eventuale add-on).'));
             return $this->redirect($response, $back);
         }
+        // The testata's bare barcode_base is refused for the same reason it
+        // is no longer back-filled: it is shared by every issue of the title,
+        // and EmerotecaPlugin::ensureFascicoloBarcodeNotInherited() clears it
+        // on every ensureSchema() run. Accepting it here would let the next
+        // activation or upgrade silently drop a value the form had accepted.
+        // Strict equality only, mirroring that repair: base + add-on, or a
+        // code equal to ANOTHER title's base, stay valid.
+        $testataBase = trim((string) ($fascicolo['testata_barcode_base'] ?? ''));
+        if ($barcode !== '' && $testataBase !== '' && $barcode === $testataBase) {
+            $this->flashError(__('Questo è il barcode di base della testata, uguale per tutti i suoi fascicoli: lascia il campo vuoto oppure inserisci il codice completo di add-on.'));
+            return $this->redirect($response, $back);
+        }
         $barcodeOrNull = $barcode === '' ? null : $barcode;
+
+        // Spoglio: parsed and checked BEFORE the uploads (a refused save must
+        // not orphan a stored file). A truncated spoglio — PHP dropped the
+        // trailing art_* variables past max_input_vars — would otherwise be
+        // taken as the full list and replaceArticles() would delete the
+        // missing rows for good while the save reported success.
+        $spoglio = self::parsePostedArticles($body);
+        if ($spoglio['status'] === 'truncated') {
+            $this->flashError(__('Lo spoglio è arrivato incompleto al server e nessuna modifica è stata salvata. Ricarica la pagina e riprova; se il fascicolo ha molti articoli, aumenta il limite max_input_vars di PHP.'));
+            return $this->redirect($response, $back);
+        }
 
         // Uppy feeds these hidden multipart inputs. Files are validated and
         // moved server-side only after the ordinary issue fields pass.
@@ -1400,7 +1423,12 @@ class IssueAdminController extends AbstractAdminController
                 throw new \RuntimeException('issue update failed: ' . $error, $errno === 1062 ? 1062 : 0);
             }
             $stmt->close();
-            $this->replaceArticles($id, $body);
+            // 'absent': the caller sent no spoglio at all, so the stored rows
+            // are kept (same rule as stato). 'ok' with no rows is a real
+            // "every article removed" and empties the spoglio.
+            if ($spoglio['status'] === 'ok') {
+                $this->replaceArticles($id, $spoglio['rows']);
+            }
             if ($ownsTx) {
                 $this->db->commit();
             }
@@ -1830,46 +1858,133 @@ class IssueAdminController extends AbstractAdminController
     }
 
     /**
-     * Replace the spoglio of a fascicolo with the posted rows (parallel
-     * arrays art_titolo[], art_autori[], art_pag_da[], art_pag_a[],
-     * art_tipo[], art_keywords[] — one entry per row, aligned by index).
-     * The caller owns the transaction around the issue update and this
-     * delete + reinsert operation. Row ids churn, but no table references
-     * emeroteca_articoli.id.
-     *
-     * @param array<string, mixed> $body
+     * Fields every spoglio row carries, in the order the form renders them.
+     * art_titolo drives the row count; the others must match it.
      */
-    private function replaceArticles(int $fascicoloId, array $body): void
+    private const ARTICLE_FIELDS = [
+        'titolo'   => 'art_titolo',
+        'keywords' => 'art_keywords',
+        'autori'   => 'art_autori',
+        'pag_da'   => 'art_pag_da',
+        'pag_a'    => 'art_pag_a',
+        'tipo'     => 'art_tipo',
+    ];
+
+    /**
+     * Parse and normalise the spoglio posted by the issue form, telling a
+     * complete list apart from one PHP truncated at max_input_vars.
+     *
+     * The form posts `art_end` as its LAST named control, so any truncation
+     * drops it first. With JavaScript the whole spoglio travels as one
+     * `art_json` variable (whatever the row count); without it, as six
+     * parallel art_* arrays.
+     *
+     * - 'absent':    no art_* key and no art_end — the caller did not send a
+     *                spoglio; the stored rows must be left untouched.
+     * - 'truncated': art_end missing while art_* data is present, art_json
+     *                that is not a JSON list of objects, or parallel arrays
+     *                of different lengths — nothing may be written.
+     * - 'ok':        rows (possibly none: the operator removed every row).
+     *
+     * Rows keep their posted order; empty-title rows are dropped, unknown
+     * tipo falls back to 'articolo', pages are clamped to SMALLINT.
+     *
+     * @param array<string,mixed> $body
+     * @return array{status:'absent'|'ok'|'truncated', rows:list<array{titolo:string,autori:string,pagina_inizio:?int,pagina_fine:?int,tipo:string,keywords:string}>}
+     */
+    public static function parsePostedArticles(array $body): array
     {
-        $titoli   = is_array($body['art_titolo'] ?? null) ? array_values($body['art_titolo']) : [];
-        $autori   = is_array($body['art_autori'] ?? null) ? array_values($body['art_autori']) : [];
-        $pagDa    = is_array($body['art_pag_da'] ?? null) ? array_values($body['art_pag_da']) : [];
-        $pagA     = is_array($body['art_pag_a'] ?? null) ? array_values($body['art_pag_a']) : [];
-        $tipi     = is_array($body['art_tipo'] ?? null) ? array_values($body['art_tipo']) : [];
-        $keywords = is_array($body['art_keywords'] ?? null) ? array_values($body['art_keywords']) : [];
+        $hasArticleKey = array_key_exists('art_json', $body);
+        foreach (self::ARTICLE_FIELDS as $key) {
+            if (array_key_exists($key, $body)) {
+                $hasArticleKey = true;
+                break;
+            }
+        }
+        if (!array_key_exists('art_end', $body)) {
+            return ['status' => $hasArticleKey ? 'truncated' : 'absent', 'rows' => []];
+        }
+
+        $raw = [];
+        if (array_key_exists('art_json', $body)) {
+            if (!is_string($body['art_json'])) {
+                return ['status' => 'truncated', 'rows' => []];
+            }
+            // Objects are decoded as \stdClass on purpose: in associative
+            // mode the JSON object {} becomes [] and would be read as "the
+            // operator removed every row", wiping the stored spoglio. Here a
+            // JSON array is the only thing that decodes to a PHP array.
+            $decoded = json_decode($body['art_json'], false, 4);
+            if (!is_array($decoded)) {
+                return ['status' => 'truncated', 'rows' => []];
+            }
+            foreach ($decoded as $item) {
+                if (!$item instanceof \stdClass || !property_exists($item, 'titolo')) {
+                    return ['status' => 'truncated', 'rows' => []];
+                }
+                $item = get_object_vars($item);
+                $row = [];
+                foreach (array_keys(self::ARTICLE_FIELDS) as $field) {
+                    $v = $item[$field] ?? '';
+                    $row[$field] = is_scalar($v) ? (string) $v : '';
+                }
+                $raw[] = $row;
+            }
+        } else {
+            $columns = [];
+            foreach (self::ARTICLE_FIELDS as $field => $key) {
+                $columns[$field] = is_array($body[$key] ?? null) ? array_values($body[$key]) : [];
+            }
+            $count = count($columns['titolo']);
+            foreach ($columns as $values) {
+                if (count($values) !== $count) {
+                    return ['status' => 'truncated', 'rows' => []];
+                }
+            }
+            for ($i = 0; $i < $count; $i++) {
+                $row = [];
+                foreach ($columns as $field => $values) {
+                    $v = $values[$i];
+                    $row[$field] = is_scalar($v) ? (string) $v : '';
+                }
+                $raw[] = $row;
+            }
+        }
 
         $rows = [];
-        foreach ($titoli as $i => $titolo) {
-            $titolo = mb_substr(trim(strip_tags((string) $titolo)), 0, 500);
+        foreach ($raw as $r) {
+            $titolo = mb_substr(trim(strip_tags($r['titolo'])), 0, 500);
             if ($titolo === '') {
-                continue; // empty rows (e.g. the blank template) are dropped
+                continue; // empty rows (e.g. a blank added row) are dropped
             }
-            $tipo = trim((string) ($tipi[$i] ?? 'articolo'));
+            $tipo = trim($r['tipo']);
             if (!array_key_exists($tipo, \EmerotecaPlugin::TIPI_ARTICOLO)) {
                 $tipo = 'articolo';
             }
-            $pi = trim((string) ($pagDa[$i] ?? ''));
-            $pf = trim((string) ($pagA[$i] ?? ''));
+            $pi = trim($r['pag_da']);
+            $pf = trim($r['pag_a']);
             $rows[] = [
                 'titolo'        => $titolo,
-                'autori'        => mb_substr(trim(strip_tags((string) ($autori[$i] ?? ''))), 0, 500),
-                'pagina_inizio' => preg_match('/^\d+$/', $pi) ? min((int) $pi, 32767) : null,
-                'pagina_fine'   => preg_match('/^\d+$/', $pf) ? min((int) $pf, 32767) : null,
+                'autori'        => mb_substr(trim(strip_tags($r['autori'])), 0, 500),
+                'pagina_inizio' => preg_match('/^\d+$/', $pi) === 1 ? min((int) $pi, 32767) : null,
+                'pagina_fine'   => preg_match('/^\d+$/', $pf) === 1 ? min((int) $pf, 32767) : null,
                 'tipo'          => $tipo,
-                'keywords'      => mb_substr(trim(strip_tags((string) ($keywords[$i] ?? ''))), 0, 500),
+                'keywords'      => mb_substr(trim(strip_tags($r['keywords'])), 0, 500),
             ];
         }
+        return ['status' => 'ok', 'rows' => $rows];
+    }
 
+    /**
+     * Replace the whole spoglio of an issue with $rows (already normalised by
+     * parsePostedArticles()). The caller owns the transaction around the
+     * issue update and this delete + reinsert operation. Row ids churn, but
+     * no table references emeroteca_articoli.id.
+     *
+     * @param list<array{titolo:string,autori:string,pagina_inizio:?int,pagina_fine:?int,tipo:string,keywords:string}> $rows
+     */
+    private function replaceArticles(int $fascicoloId, array $rows): void
+    {
         $del = $this->db->prepare('DELETE FROM emeroteca_articoli WHERE fascicolo_id = ?');
         if ($del === false) {
             throw new \RuntimeException('delete prepare failed: ' . $this->db->error);

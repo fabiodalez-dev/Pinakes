@@ -5,10 +5,12 @@
  */
 $ctaData = $section ?? [];
 $registerRoute = $registerRoute ?? route_path('register');
-// Prepend base path to CMS button link if it's a relative path
-$ctaButtonLink = isset($ctaData['button_link']) && $ctaData['button_link'] !== ''
-    ? url($ctaData['button_link'])
-    : $registerRoute;
+// Prepend base path to CMS button link if it's a relative path; mailto:/tel:
+// links (accepted by CmsController::updateHome) are printed as written.
+$ctaButtonPath = trim((string) ($ctaData['button_link'] ?? ''));
+$ctaButtonLink = $ctaButtonPath === ''
+    ? $registerRoute
+    : (preg_match('/^(mailto|tel):/i', $ctaButtonPath) ? $ctaButtonPath : url($ctaButtonPath));
 ?>
 
 <!-- Call to Action Section -->

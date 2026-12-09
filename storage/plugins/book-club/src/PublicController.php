@@ -85,6 +85,7 @@ class PublicController extends BaseController
             'membership' => $membership,
             'isMember' => $isMember,
             'canManage' => $canManage,
+            'canAcquire' => $this->isPinakesAdmin(),
             'loggedIn' => $this->userId() !== null,
             'modulePanelsMain' => $modulePanelsMain,
             'modulePanelsSidebar' => $modulePanelsSidebar,
@@ -570,14 +571,18 @@ class PublicController extends BaseController
     }
 
     /**
-     * Acquire an external proposal into the catalogue (managers only): creates
-     * the real `libri` row and repoints the club-book to it. This is the only
-     * path by which an external proposal enters the library.
+     * Acquire an external proposal into the catalogue (library staff only):
+     * creates the real `libri` row, its authors, publisher and a physical
+     * copy, and repoints the club-book to it. This is the only path by which
+     * member-typed data enters libri/copie, so a club role (owner, moderator)
+     * is not enough: only Pinakes admin/staff may write to the catalogue.
+     * Club managers keep proposing and moderating external books; once staff
+     * catalogue the purchase, reconciliation links the proposal by itself.
      */
     public function acquireBook(ServerRequestInterface $request, ResponseInterface $response, string $slug, int $bookId): ResponseInterface
     {
         $club = $this->repo->clubBySlug($slug);
-        if ($club === null || !$this->canManage($club)) {
+        if ($club === null || !$this->isPinakesAdmin()) {
             return $this->notFound($response);
         }
         $book = $this->repo->clubBook($bookId);

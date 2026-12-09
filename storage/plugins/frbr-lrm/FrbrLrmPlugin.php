@@ -240,7 +240,55 @@ class FrbrLrmPlugin
         $this->addLibriColumnIfMissing('opera_id', 'INT NULL', 'fk_libri_opera', 'opere');
         $this->addLibriColumnIfMissing('espressione_id', 'INT NULL', 'fk_libri_espressione', 'espressioni');
 
+        if ($failed === []) {
+            $this->healOrphanedExpressions();
+        }
+
         return ['created' => $created, 'failed' => $failed];
+    }
+
+    /**
+     * Whether healOrphanedExpressions() still has rows to repair. Read by
+     * PluginManager on its same-version pass: an update from the admin page runs
+     * the OLD class of an active plugin, so ensureSchema() alone never got there.
+     */
+    public function needsDataRepair(): bool
+    {
+        $result = $this->db->query(
+            "SELECT EXISTS(SELECT 1 FROM espressioni e INNER JOIN opere o ON o.id = e.opera_id
+                            WHERE o.deleted_at IS NOT NULL AND e.deleted_at IS NULL)
+                 OR EXISTS(SELECT 1 FROM libri l INNER JOIN espressioni e ON e.id = l.espressione_id
+                            WHERE e.deleted_at IS NOT NULL)"
+        );
+        return $result instanceof \mysqli_result && (int) ($result->fetch_row()[0] ?? 0) === 1;
+    }
+
+    /**
+     * Before 1.0.2, soft-deleting an opera left its espressioni live. Give
+     * those rows the opera's deleted_at and detach any book still pointing at
+     * them. Idempotent plain DML; a failure is logged and never blocks
+     * activation.
+     */
+    private function healOrphanedExpressions(): void
+    {
+        try {
+            $this->db->query(
+                "UPDATE espressioni e
+                   INNER JOIN opere o ON o.id = e.opera_id
+                    SET e.deleted_at = o.deleted_at
+                  WHERE o.deleted_at IS NOT NULL AND e.deleted_at IS NULL"
+            );
+            // No deleted_at filter on libri on purpose: a soft-deleted book
+            // must not point at a deleted expression if it is ever restored.
+            $this->db->query(
+                "UPDATE libri l
+                   INNER JOIN espressioni e ON e.id = l.espressione_id
+                    SET l.espressione_id = NULL
+                  WHERE e.deleted_at IS NOT NULL"
+            );
+        } catch (\Throwable $e) {
+            SecureLogger::warning('[FrbrLrm] Orphaned expression heal failed: ' . $e->getMessage());
+        }
     }
 
     /**
@@ -421,7 +469,9 @@ class FrbrLrmPlugin
     public function adminStoreAction(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
     {
         $data = (array) $request->getParsedBody();
-        if (trim((string) ($data['titolo_uniforme'] ?? '')) === '') {
+        $titleError = self::uniformTitleError($data);
+        if ($titleError !== null) {
+            $_SESSION['error_message'] = $titleError;
             return $this->redirect($response, '/admin/opere/new');
         }
         $repo = new OpereRepository($this->db);
@@ -463,8 +513,35 @@ class FrbrLrmPlugin
     public function adminUpdateAction(ServerRequestInterface $request, ResponseInterface $response, int $id): ResponseInterface
     {
         $data = (array) $request->getParsedBody();
+        // Same rule as create: the HTML `required` attribute is not a server
+        // check, and a blank title leaves /opera/{slug} with an empty heading.
+        $titleError = self::uniformTitleError($data);
+        if ($titleError !== null) {
+            $_SESSION['error_message'] = $titleError;
+            return $this->redirect($response, '/admin/opere/' . $id . '/edit');
+        }
         (new OpereRepository($this->db))->update($id, $data);
         return $this->redirect($response, '/admin/opere/' . $id);
+    }
+
+    /**
+     * Validation message for the uniform title of a create/update payload, or
+     * null when it is acceptable. A non-scalar value counts as blank;
+     * opere.titolo_uniforme is VARCHAR(255).
+     *
+     * @param array<string, mixed> $data
+     */
+    private static function uniformTitleError(array $data): ?string
+    {
+        $raw = $data['titolo_uniforme'] ?? '';
+        $title = is_scalar($raw) ? trim((string) $raw) : '';
+        if ($title === '') {
+            return __('Il titolo uniforme è obbligatorio.');
+        }
+        if (mb_strlen($title) > 255) {
+            return __('Il titolo uniforme non può superare 255 caratteri.');
+        }
+        return null;
     }
 
     public function adminDeleteAction(ServerRequestInterface $request, ResponseInterface $response, int $id): ResponseInterface

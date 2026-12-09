@@ -53,7 +53,11 @@ async function login(page, email, pass) {
 // POST inside the page realm so it reuses the page's own `csrfToken` const + cookies.
 function apiPost(page, urlPath, params) {
   return page.evaluate(async ({ u, p }) => {
-    const body = new URLSearchParams(Object.assign({ csrf_token: csrfToken }, p)).toString();
+    // The updates page defines a page-realm `csrfToken`; a staff account is
+    // sent to the dashboard instead (the page is for administrators), where
+    // the layout's meta tag carries the same session token.
+    const token = (typeof csrfToken !== 'undefined' ? csrfToken : (document.querySelector('meta[name="csrf-token"]') || {}).content);
+    const body = new URLSearchParams(Object.assign({ csrf_token: token }, p)).toString();
     const r = await fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
     let j = null; try { j = await r.json(); } catch (e) {}
     return { status: r.status, json: j };

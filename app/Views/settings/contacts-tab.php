@@ -138,18 +138,37 @@ use App\Support\HtmlHelper;
             // everyone else the field is masked AND disabled (disabled inputs are
             // not submitted), so the value neither leaks nor gets wiped on save.
             $isAdmin = $isAdmin ?? (($_SESSION['user']['tipo_utente'] ?? '') === 'admin');
-            $recaptchaSecret = (string) ($contactSettings['recaptcha_secret_key'] ?? '');
+            // Write-only, like the SMTP password: the stored secret (kept
+            // encrypted) is never printed, not even for an admin. An empty
+            // field leaves it as it is; removing it takes the checkbox below.
+            $recaptchaSecretSet = !empty($contactSettings['recaptcha_secret_set']);
           ?>
           <?php if (!empty($isAdmin)): ?>
+          <?php if (!empty($contactSettings['recaptcha_secret_unreadable'])): ?>
+          <div class="mt-1 mb-2 bg-amber-50 border border-amber-200 rounded-xl p-4" id="recaptcha-secret-unreadable" role="alert">
+            <div class="flex items-start gap-2">
+              <i class="fas fa-exclamation-triangle text-amber-600 mt-0.5" aria-hidden="true"></i>
+              <div class="text-xs text-amber-800">
+                <strong><?= __("Attenzione:") ?></strong> <?= __("La chiave segreta reCAPTCHA salvata non è leggibile con la chiave di cifratura attuale: i moduli protetti rifiutano ogni invio. Inseriscila di nuovo.") ?>
+              </div>
+            </div>
+          </div>
+          <?php endif; ?>
           <input type="password" autocomplete="off"
                  id="recaptcha_secret_key"
                  name="recaptcha_secret_key"
-                 value="<?php echo htmlspecialchars((string) $recaptchaSecret, ENT_QUOTES, 'UTF-8'); ?>"
+                 <?php if ($recaptchaSecretSet): ?>placeholder="<?= htmlspecialchars(__('Già impostata: lascia vuoto per non modificarla'), ENT_QUOTES, 'UTF-8') ?>"<?php endif; ?>
                  class="mt-1 block w-full rounded-xl border-gray-300 focus:border-gray-500 focus:ring-gray-500 text-sm py-3 px-4 font-mono" />
+          <?php if ($recaptchaSecretSet): ?>
+          <label class="mt-2 inline-flex items-center gap-2 text-sm text-gray-700">
+            <input type="checkbox" name="recaptcha_secret_key_clear" value="1" class="rounded border-gray-300" />
+            <?= __("Rimuovi la chiave segreta salvata") ?>
+          </label>
+          <?php endif; ?>
           <?php else: ?>
           <input type="password" autocomplete="off" disabled
                  id="recaptcha_secret_key"
-                 value="<?php echo $recaptchaSecret !== '' ? '••••••••••••' : ''; ?>"
+                 value="<?php echo $recaptchaSecretSet ? '••••••••••••' : ''; ?>"
                  placeholder="<?= htmlspecialchars(__('Solo gli amministratori possono modificare questa chiave.'), ENT_QUOTES, 'UTF-8') ?>"
                  class="mt-1 block w-full rounded-xl border-gray-300 bg-gray-100 text-gray-400 text-sm py-3 px-4 font-mono cursor-not-allowed" />
           <?php endif; ?>

@@ -85,7 +85,7 @@ unset($workspaceHeader);
       <div class="mb-6 p-4 bg-amber-50 text-amber-800 rounded-lg border border-amber-200 slide-in-up" role="alert">
         <div class="flex items-center gap-2">
           <i class="fas fa-triangle-exclamation"></i>
-          <span><?= __("L'invito non è partito: l'email con il link per impostare la password non è stata inviata. Controlla le impostazioni email e l'indirizzo pubblico del sito, poi invia di nuovo l'invito dalla scheda dell'utente.") ?></span>
+          <span><?= __("L'invito non è partito: l'email con il link per impostare la password non è stata inviata. Controlla le impostazioni email e l'indirizzo pubblico del sito, poi chiedi all'utente di impostarla da «Password dimenticata» nella pagina di accesso.") ?></span>
         </div>
       </div>
     <?php endif; ?>
@@ -410,7 +410,7 @@ document.addEventListener('DOMContentLoaded', function() {
     serverSide: true,
     responsive: false, // Disabilitiamo responsive mode - usiamo solo scroll orizzontale
     searching: false, // We use custom search
-    dom: 'lfrtip',
+    dom: '<"pk-dt-top"lfp>rtip',
     scrollX: true,
     autoWidth: false,
     ajax: {
@@ -535,6 +535,8 @@ document.addEventListener('DOMContentLoaded', function() {
         searchable: false,
         render: function(data, type, row) {
           const id = encodeURIComponent(String(data ?? ''));
+          // row.can_edit is UserRoleAssignment::canEdit(), computed by /api/utenti:
+          // the link is offered exactly where the edit form does not answer 403.
           return `
             <div class="flex items-center gap-1">
               <a href="${window.BASE_PATH || ''}/admin/users/details/${id}"
@@ -542,11 +544,11 @@ document.addEventListener('DOMContentLoaded', function() {
                  title="${i18nViewDetails}" aria-label="${i18nViewDetails}">
                 <i class="fas fa-eye text-sm"></i>
               </a>
-              <a href="${window.BASE_PATH || ''}/admin/users/edit/${id}"
+              ${row.can_edit === true ? `<a href="${window.BASE_PATH || ''}/admin/users/edit/${id}"
                  class="btn-icon btn-secondary p-2 text-yellow-600 hover:bg-yellow-50 rounded-lg transition-colors duration-200"
                  title="${i18nEdit}" aria-label="${i18nEdit}">
                 <i class="fas fa-edit text-sm"></i>
-              </a>
+              </a>` : ''}
               ${canDeleteUsers ? `<button type="button" data-pk-action="users-delete" data-user-id="${Number(data)}"
                       class="btn-icon btn-danger-outline p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors duration-200"
                       title="${i18nDelete}" aria-label="${i18nDelete}">
@@ -723,19 +725,30 @@ document.addEventListener('DOMContentLoaded', function() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
+          'Accept': 'application/json',
         },
         body: `csrf_token=${encodeURIComponent(csrfToken)}`
       })
-      .then(response => {
-        if (response.ok || response.redirected) {
-          table.ajax.reload(null, false);
-          window.SwalApp.success(__('Eliminato!'), __('L\'utente è stato eliminato.'));
-        } else {
-          return response.text().then(text => {
-            console.error('Delete failed - Status:', response.status, 'Body:', text);
-            window.SwalApp.error(undefined, __('Non è stato possibile eliminare l\'utente. Controlla la console.'));
-          });
+      .then(async (response) => {
+        // Only the server's own JSON verdict counts. An answer that merely
+        // loaded (a redirect followed to an HTML page, an expired session)
+        // says nothing about the reader and must not read as "deleted".
+        const text = await response.text();
+        let data = null;
+        try { data = JSON.parse(text); } catch (e) { data = null; }
+        table.ajax.reload(null, false);
+        if (response.ok && data && data.success === true) {
+          if (data.outcome === 'suspended') {
+            // Kept for the history and suspended: not the same as erased.
+            window.SwalApp.warning(undefined, [data.message, data.warning].filter(Boolean).join(' '));
+          } else {
+            window.SwalApp.success(__('Eliminato!'), __('L\'utente è stato eliminato.'));
+          }
+          return;
         }
+        console.error('Delete failed - Status:', response.status, 'Body:', text);
+        const reason = data && typeof (data.error || data.message) === 'string' ? (data.error || data.message) : '';
+        window.SwalApp.error(undefined, reason || __('Non è stato possibile eliminare l\'utente. Controlla la console.'));
       })
       .catch(error => {
         console.error('Delete error:', error);

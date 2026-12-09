@@ -127,6 +127,12 @@ final class SettingsEncryption
         return self::AAD_DOMAIN . "\0" . $category . "\0" . $key;
     }
 
+    /** Whether this installation has a key to encrypt settings with. */
+    public static function isAvailable(): bool
+    {
+        return self::getEncryptionKey() !== null;
+    }
+
     private static function getEncryptionKey(): ?string
     {
         if (self::$keyResolved) {

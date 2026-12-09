@@ -43,6 +43,14 @@ class BulkEnrichController
         // Batch scraping can exceed the default 30s max_execution_time
         // (each book takes ~2-5s for API calls + 1s inter-book rate limit).
         set_time_limit(300);
+        // The route marks itself as the top-level HTTP request: release the
+        // session lock so the operator's other tabs are not frozen for the
+        // whole run (same rule as ScrapeController::byIsbn). In-process
+        // callers (Mobile API delegation) do not set the attribute and keep
+        // their session open. Nothing below writes $_SESSION.
+        if ($request->getAttribute('session.release_lock', false) && session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
 
         $service = new BulkEnrichmentService($db);
 

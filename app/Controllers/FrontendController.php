@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace App\Controllers;
 
+use App\Models\GenereRepository;
 use App\Repositories\RecensioniRepository;
 use App\Support\Branding;
 use App\Support\ConfigStore;
@@ -457,7 +458,7 @@ class FrontendController
         }
 
         // Get hierarchical genre display based on current selection
-        $genre_display = $this->getDisplayGenres($filter_options['generi'], (int)($filters['genere_id'] ?? 0));
+        $genre_display = $this->getDisplayGenres($db, $filter_options['generi'], (int)($filters['genere_id'] ?? 0));
 
         // Render template
         $container = $this->container;
@@ -613,7 +614,7 @@ class FrontendController
         }
 
         // Get hierarchical genre display for correct sidebar rendering
-        $genre_display = $this->getDisplayGenres($filter_options['generi'], (int)($filters['genere_id'] ?? 0));
+        $genre_display = $this->getDisplayGenres($db, $filter_options['generi'], (int)($filters['genere_id'] ?? 0));
 
         // Available-books count (same filter set, restricted to loanable copies)
         // so the home hero "Disponibili" stat can show a real number instead of
@@ -1145,7 +1146,11 @@ class FrontendController
      */
     private function buildBookDetailStatic(mysqli $db, int $book_id): ?array
     {
-        // Query per recuperare i dettagli completi del libro con gerarchia generi
+        // Query per recuperare i dettagli completi del libro con gerarchia generi.
+        // The ORDER BY picks autore_principale, i.e. the author slug of the
+        // canonical URL: first principal author in credit order, then by id.
+        // It must match ResourceSyncPlugin::primaryAuthorSelect() and the
+        // catalogue author projection, or their links get a 301.
         $query = "
             SELECT l.*,
                    a.nome AS autore_principale,
@@ -1165,6 +1170,7 @@ class FrontendController
             LEFT JOIN generi sg ON l.sottogenere_id = sg.id
             LEFT JOIN editori e ON l.editore_id = e.id
             WHERE l.id = ? AND l.deleted_at IS NULL AND " . \App\Support\BookVisibility::discoverable($db, 'l') . "
+            ORDER BY COALESCE(la.ordine_credito, 2147483647), la.autore_id
             LIMIT 1
         ";
 
@@ -1676,17 +1682,24 @@ class FrontendController
             $rawTipoMedia = $rawTipoMedia[0] ?? '';
         }
 
+        // Every remaining filter is read as text or left empty. PHP builds an
+        // array out of `sort[]=x`, and the catalogue is anonymous: an array
+        // handed on from here is a TypeError in buildOrderBy(string) and an
+        // "Array" literal in the SQL parameters — a 500 anyone can ask for.
+        $scalar = static fn (mixed $value): string => is_scalar($value) ? trim((string) $value) : '';
+        $sort = $scalar($params['sort'] ?? '');
+
         return [
             'search' => $searchTerm,
-            'genere_id' => (int)($params['genere_id'] ?? 0),
-            'disponibilita' => $params['disponibilita'] ?? '',
-            'editore' => $params['editore'] ?? '',
-            'anno_min' => $params['anno_min'] ?? '',
-            'anno_max' => $params['anno_max'] ?? '',
+            'genere_id' => (int) $scalar($params['genere_id'] ?? 0),
+            'disponibilita' => $scalar($params['disponibilita'] ?? ''),
+            'editore' => $scalar($params['editore'] ?? ''),
+            'anno_min' => $scalar($params['anno_min'] ?? ''),
+            'anno_max' => $scalar($params['anno_max'] ?? ''),
             'tipo_media' => trim((string) $rawTipoMedia),
-            'autore_id' => (int)($params['autore_id'] ?? 0),
+            'autore_id' => (int) $scalar($params['autore_id'] ?? 0),
             'autore' => is_scalar($params['autore'] ?? '') ? mb_substr(trim((string)($params['autore'] ?? '')), 0, 200) : '',
-            'sort' => $params['sort'] ?? 'newest'
+            'sort' => $sort !== '' ? $sort : 'newest'
         ];
     }
 
@@ -2307,7 +2320,10 @@ private function computeFilterOptions(mysqli $db, array $filters = []): array
 
     public function homeAPI(Request $request, Response $response, mysqli $db, string $section): Response
     {
-        $page = (int)($request->getQueryParams()['page'] ?? 1);
+        // A page below 1 is the first page: (page - 1) * limit would otherwise
+        // be a negative OFFSET, which the server refuses.
+        $rawPage = $request->getQueryParams()['page'] ?? 1;
+        $page = max(1, is_scalar($rawPage) ? (int) $rawPage : 1);
         $limit = 12;
         $offset = ($page - 1) * $limit;
 
@@ -2345,9 +2361,21 @@ private function computeFilterOptions(mysqli $db, array $filters = []): array
                 break;
 
             case 'genre':
-                $genere_id = (int)($request->getQueryParams()['id'] ?? 0);
-                if (!$genere_id) {
+                $rawGenreId = $request->getQueryParams()['id'] ?? 0;
+                $genere_id = is_scalar($rawGenreId) ? (int) $rawGenreId : 0;
+                if ($genere_id <= 0) {
                     return $response->withStatus(400);
+                }
+                // The count below is cached under the genre id. Without this
+                // check every integer an anonymous caller asks for becomes a
+                // cache entry of its own.
+                $genreStmt = $db->prepare('SELECT 1 FROM generi WHERE id = ?');
+                $genreStmt->bind_param('i', $genere_id);
+                $genreStmt->execute();
+                $genreExists = $genreStmt->get_result()->fetch_row() !== null;
+                $genreStmt->close();
+                if (!$genreExists) {
+                    return $response->withStatus(404);
                 }
 
                 $query = "
@@ -2658,18 +2686,26 @@ private function computeFilterOptions(mysqli $db, array $filters = []): array
         $idPlaceholders = implode(',', array_fill(0, count($genreIds), '?'));
         $idTypes = str_repeat('i', count($genreIds));
 
+        // A book belongs to a genre through genere_id OR sottogenere_id, as
+        // the catalogue filter already reads it (buildWhereConditions): one
+        // filed under "Narrativa" with the sub-genre "Giallo" is a "Giallo"
+        // book, and was missing from that genre's own page.
+        $genreMatch = "(l.genere_id IN ($idPlaceholders) OR l.sottogenere_id IN ($idPlaceholders))";
+        $genreMatchIds = array_merge($genreIds, $genreIds);
+        $genreMatchTypes = $idTypes . $idTypes;
+
         // Count total books
         $countQuery = "
             SELECT COUNT(l.id) as total
             FROM libri l
-            WHERE l.genere_id IN ($idPlaceholders) AND l.deleted_at IS NULL AND " . \App\Support\BookVisibility::catalogue($db, 'l') . "
+            WHERE {$genreMatch} AND l.deleted_at IS NULL AND " . \App\Support\BookVisibility::catalogue($db, 'l') . "
         ";
         $stmt = $db->prepare($countQuery);
         if ($stmt === false) {
             \App\Support\SecureLogger::error('Failed to prepare genre count query', ['db_error' => $db->error]);
             return $response->withStatus(500);
         }
-        $stmt->bind_param($idTypes, ...$genreIds);
+        $stmt->bind_param($genreMatchTypes, ...$genreMatchIds);
         $stmt->execute();
         $row = $stmt->get_result()->fetch_assoc();
         $totalBooks = $row['total'] ?? 0;
@@ -2685,9 +2721,9 @@ private function computeFilterOptions(mysqli $db, array $filters = []): array
                    e.nome AS editore,
                    g.nome AS genere
             FROM libri l
-            JOIN generi g ON l.genere_id = g.id
+            LEFT JOIN generi g ON l.genere_id = g.id
             LEFT JOIN editori e ON l.editore_id = e.id
-            WHERE l.genere_id IN ($idPlaceholders) AND l.deleted_at IS NULL AND " . \App\Support\BookVisibility::catalogue($db, 'l') . "
+            WHERE {$genreMatch} AND l.deleted_at IS NULL AND " . \App\Support\BookVisibility::catalogue($db, 'l') . "
             ORDER BY l.created_at DESC
             LIMIT ? OFFSET ?
         ";
@@ -2697,8 +2733,8 @@ private function computeFilterOptions(mysqli $db, array $filters = []): array
             \App\Support\SecureLogger::error('Failed to prepare genre books query', ['db_error' => $db->error]);
             return $response->withStatus(500);
         }
-        $allParams = array_merge($genreIds, [$limit, $offset]);
-        $stmt->bind_param($idTypes . 'ii', ...$allParams);
+        $allParams = array_merge($genreMatchIds, [$limit, $offset]);
+        $stmt->bind_param($genreMatchTypes . 'ii', ...$allParams);
         $stmt->execute();
         $result = $stmt->get_result();
 
@@ -3175,7 +3211,7 @@ private function computeFilterOptions(mysqli $db, array $filters = []): array
      * @param int $selectedGenreId Currently selected genre ID (0 = none)
      * @return array ['genres' => display genres, 'level' => current level, 'parent' => parent genre for back button]
      */
-    private function getDisplayGenres(array $allGenres, int $selectedGenreId): array
+    private function getDisplayGenres(mysqli $db, array $allGenres, int $selectedGenreId): array
     {
         if ($selectedGenreId === 0) {
             // Level 0: Show all root genres
@@ -3190,12 +3226,15 @@ private function computeFilterOptions(mysqli $db, array $filters = []): array
         // genre facet now lists every level, and so does the filter.
         [$selectedGenreData, $parentGenre] = self::findGenreInTree($allGenres, $selectedGenreId);
 
-        if (!$selectedGenreData) {
-            return [
-                'genres' => $allGenres,
-                'level' => 0,
-                'parent' => null
-            ];
+        if ($selectedGenreData === null) {
+            // Genres without visible books are absent from the facet tree, but
+            // a saved catalogue URL can still select one by ID.
+            $genre = (new GenereRepository($db))->getById($selectedGenreId);
+            $display = ['genres' => $allGenres, 'level' => 0, 'parent' => null];
+            if ($genre !== null) {
+                $display['selectedGenre'] = ['id' => $selectedGenreId, 'nome' => $genre['nome']];
+            }
+            return $display;
         }
 
         // Determine level: if selected genre is a root (no parent), it's level 1
@@ -3558,8 +3597,8 @@ private function computeFilterOptions(mysqli $db, array $filters = []): array
         $eventsEnabled = $repository->get('cms', 'events_page_enabled', '1');
 
         if ($eventsEnabled !== '1') {
-            $response->getBody()->write('Pagina non trovata');
-            return $response->withStatus(404);
+            // The site's own 404 page, in the visitor's language.
+            return $this->render404($response);
         }
 
         // Featured-image layout (issue #137): admin-controlled rendering
@@ -3589,8 +3628,7 @@ private function computeFilterOptions(mysqli $db, array $filters = []): array
         $stmt->close();
 
         if (!$event) {
-            $response->getBody()->write('Evento non trovato');
-            return $response->withStatus(404);
+            return $this->render404($response);
         }
 
         // Prepare SEO variables with fallbacks

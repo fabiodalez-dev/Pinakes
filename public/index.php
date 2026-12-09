@@ -139,11 +139,14 @@ if (file_exists($maintenanceFile)) {
     $requestUri = $_SERVER['REQUEST_URI'] ?? '/';
     // Strip base path for subfolder installations (consistent with Slim app)
     $maintenanceBasePath = \App\Support\HtmlHelper::getBasePath();
-    if (
-        $maintenanceBasePath !== ''
-        && ($requestUri === $maintenanceBasePath || str_starts_with($requestUri, $maintenanceBasePath . '/'))
-    ) {
-        $requestUri = substr($requestUri, strlen($maintenanceBasePath)) ?: '/';
+    // A failed update rolled back by a release that did not restore this file
+    // leaves it next to an older app/ without MaintenanceGate: the narrow rule
+    // below then keeps the update page reachable instead of a fatal error.
+    $hasMaintenanceGate = class_exists(\App\Support\MaintenanceGate::class);
+    if ($hasMaintenanceGate) {
+        $requestUri = \App\Support\MaintenanceGate::stripBasePath($requestUri, $maintenanceBasePath);
+    } elseif ($maintenanceBasePath !== '' && str_starts_with($requestUri, $maintenanceBasePath . '/')) {
+        $requestUri = substr($requestUri, strlen($maintenanceBasePath));
     }
     // Allow update endpoints and static assets during maintenance, plus the
     // login/logout routes so an admin can ALWAYS authenticate while the site is
@@ -151,19 +154,20 @@ if (file_exists($maintenanceFile)) {
     // the very account needed to clear it (the emergency clear-maintenance
     // endpoint is admin-only). The localised slugs are added on top of the
     // defaults so it works whatever install locale is active.
-    $allowedPaths = ['/admin/updates', '/assets/', '/favicon.ico', '/login', '/logout'];
+    $maintenanceAuthRoutes = [];
     try {
-        $allowedPaths[] = \App\Support\RouteTranslator::route('login');
-        $allowedPaths[] = \App\Support\RouteTranslator::route('logout');
+        $maintenanceAuthRoutes[] = \App\Support\RouteTranslator::route('login');
+        $maintenanceAuthRoutes[] = \App\Support\RouteTranslator::route('logout');
     } catch (\Throwable) {
-        // Defaults above already cover the fallback case.
+        // The gate's own defaults (/login, /logout) cover the fallback case.
     }
-    $isAllowed = false;
-    foreach ($allowedPaths as $path) {
-        if ($path !== '' && strpos($requestUri, $path) === 0) {
-            $isAllowed = true;
-            break;
-        }
+    if ($hasMaintenanceGate) {
+        $isAllowed = \App\Support\MaintenanceGate::allows($requestUri, $maintenanceAuthRoutes);
+    } else {
+        $maintenancePath = rawurldecode((string) parse_url($requestUri, PHP_URL_PATH));
+        $isAllowed = preg_match('#^/[^/]+/[^/]+/\d+/?$#', $maintenancePath) !== 1
+            && (preg_match('#^/(admin/updates(/|$)|assets/)#', $maintenancePath) === 1
+                || in_array(rtrim($maintenancePath, '/'), ['/favicon.ico', '/login', '/logout', ...$maintenanceAuthRoutes], true));
     }
 
     if (!$isAllowed) {

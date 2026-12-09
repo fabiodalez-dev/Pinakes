@@ -4,16 +4,19 @@ declare(strict_types=1);
 
 namespace App\Plugins\MobileApi\Controllers;
 
+use App\Controllers\AuthController as WebAuthController;
 use App\Plugins\MobileApi\Support\Input;
 use App\Plugins\MobileApi\Support\AppAuthMiddleware;
 use App\Plugins\MobileApi\Support\JsonBody;
 use App\Plugins\MobileApi\Support\ResponseEnvelope;
 use App\Plugins\MobileApi\Support\TokenService;
+use App\Support\AfterResponse;
 use App\Support\ConfigStore;
 use App\Support\EmailService;
 use App\Support\Mailer;
 use App\Support\NotificationService;
 use App\Support\RateLimiter;
+use App\Support\RegistrationAttemptNotice;
 use App\Support\RegistrationFields;
 use App\Support\RouteTranslator;
 use App\Support\SecureLogger;
@@ -30,6 +33,8 @@ use Psr\Http\Message\ServerRequestInterface as Request;
  *                                 return plaintext once + user payload. Throttled.
  *   POST /auth/register         — only if instance registration enabled; reuses
  *                                 the exact web INSERT + email-verification flow.
+ *                                 Same 201 for a new and a registered address
+ *                                 (no member enumeration).
  *   POST /auth/forgot-password  — reuses the web reset-token + email flow.
  *
  * Authenticated (AppAuthMiddleware):
@@ -77,6 +82,20 @@ final class AuthController
             return ResponseEnvelope::error($response, 'invalid_credentials', __('Email o password non validi.'), 401);
         }
 
+        // The web login's per account + address limit, on the same counter
+        // (WebAuthController::loginPairKey): failures on the form and in the
+        // app add up. Checked before the account is looked up, keyed on the
+        // submitted address, so an email without an account is answered
+        // exactly like one with an account.
+        $clientIp   = \App\Middleware\RateLimitMiddleware::clientIp($request);
+        $accountKey = RateLimiter::accountKey($email, $this->db);
+        $pairKey    = WebAuthController::loginPairKey($accountKey, $clientIp);
+        if (RateLimiter::isLimited($pairKey, WebAuthController::PAIR_MAX_FAILURES, WebAuthController::PAIR_WINDOW_SECONDS, false)) {
+            SecureLogger::warning('[MobileApi] login.pair_rate_limited');
+            return ResponseEnvelope::error($response, 'rate_limited', __('Troppe richieste. Riprova più tardi.'), 429)
+                ->withHeader('Retry-After', (string) WebAuthController::PAIR_WINDOW_SECONDS);
+        }
+
         try {
             $stmt = $this->db->prepare(
                 'SELECT id, email, password, tipo_utente, email_verificata, stato, nome, cognome, locale
@@ -104,7 +123,13 @@ final class AuthController
 
             if (!$passwordOk || $row === null || !$customValidation) {
                 SecureLogger::warning('[MobileApi] login.invalid_credentials');
-                return ResponseEnvelope::error($response, 'invalid_credentials', __('Email o password non validi.'), 401);
+                // Same counters as the web form: the pair, and the
+                // distinct-address alarm that mails the holder (after the answer).
+                WebAuthController::countFailure($this->db, $pairKey, $accountKey, $clientIp, is_array($row) ? $row : null);
+                // The holder's notice may now be queued (AfterResponse::defer()):
+                // under mod_php/CGI the 401 must end by length, or the app
+                // waits for the mail. Unchanged when nothing is queued.
+                return AfterResponse::finalize(ResponseEnvelope::error($response, 'invalid_credentials', __('Email o password non validi.'), 401));
             }
 
             if (((int) ($row['email_verificata'] ?? 0)) !== 1) {
@@ -123,6 +148,11 @@ final class AuthController
             if ($issued === null) {
                 return ResponseEnvelope::error($response, 'internal_error', __('Errore del server.'), 500);
             }
+
+            // As on the web: the right password from this address forgives its
+            // failures, and the sign-in is recorded (data_ultimo_accesso).
+            RateLimiter::reset($pairKey);
+            \App\Support\RememberMeService::recordAccess($this->db, (int) $row['id']);
 
             SecureLogger::info('[MobileApi] login.success user_id=' . (int) $row['id']);
 
@@ -213,6 +243,16 @@ final class AuthController
         if (strlen($nome) > 100 || strlen($cognome) > 100) {
             return ResponseEnvelope::error($response, 'name_too_long', __('Nome o cognome troppo lunghi.'), 422);
         }
+        // Values the utenti columns cannot store (invalid UTF-8, telefono
+        // VARCHAR(20), indirizzo TEXT) are refused here with one code, before
+        // anything looks at the address, instead of failing in the database.
+        if (!mb_check_encoding($nome, 'UTF-8') || !mb_check_encoding($cognome, 'UTF-8')
+            || !mb_check_encoding($email, 'UTF-8') || !mb_check_encoding($telefono, 'UTF-8')
+            || !mb_check_encoding($indirizzo, 'UTF-8')
+            || mb_strlen($telefono, 'UTF-8') > 20 || strlen($indirizzo) > 65535
+        ) {
+            return ResponseEnvelope::error($response, 'invalid_field', __('Controlla i dati inseriti: un valore non è valido o è troppo lungo.'), 422);
+        }
         if (strlen($password) > 72 || strlen($password) < 8) {
             return ResponseEnvelope::error($response, 'invalid_password', __('La password deve avere tra 8 e 72 caratteri.'), 422);
         }
@@ -220,26 +260,53 @@ final class AuthController
             return ResponseEnvelope::error($response, 'weak_password', __('La password deve contenere maiuscole, minuscole e numeri.'), 422);
         }
 
-        try {
-            $stmt = $this->db->prepare('SELECT id FROM utenti WHERE email = ? LIMIT 1');
-            if ($stmt === false) {
-                return ResponseEnvelope::error($response, 'internal_error', __('Errore del server.'), 500);
-            }
-            $stmt->bind_param('s', $email);
-            $stmt->execute();
-            $res    = $stmt->get_result();
-            $exists = $res instanceof \mysqli_result && $res->num_rows > 0;
-            $stmt->close();
-            if ($exists) {
-                return ResponseEnvelope::error($response, 'email_exists', __('Esiste già un account con questa email.'), 409);
-            }
+        // One answer for a new address and for one that already has an account:
+        // an anonymous caller must not be able to tell members from non-members
+        // (same rule as the web form, which never says which field is taken).
+        // No user_id in the payload either: it could not be given for an
+        // existing account without leaking it or standing out.
+        $accepted = static fn (): ResponseInterface => ResponseEnvelope::success(
+            $response,
+            [
+                'email_verification' => true,
+                'requires_approval'  => (bool) ConfigStore::get('registration.require_admin_approval', true),
+            ],
+            ['message' => __('Registrazione completata. Controlla la tua email per confermare l\'account.')],
+            201
+        );
 
+        // An address that already has an account gets the same answer, and its
+        // holder a notice (core RegistrationAttemptNotice, shared with the web
+        // form: same text, same per-address budget). The notice is sent after
+        // the answer has gone out, like the mails of a new signup, so the two
+        // paths take the same time.
+        $db = $this->db;
+        $noticeAndAccept = static function () use ($db, $email, $accepted): ResponseInterface {
+            AfterResponse::defer(static function () use ($db, $email): void {
+                RegistrationAttemptNotice::send($db, $email, 'MobileApi');
+            });
+            // Same call as the new-signup path, so the headers match too.
+            return AfterResponse::finalize($accepted());
+        };
+
+        try {
+            // Hashed before anything touches the database, so both paths pay
+            // the same cost.
+            $hash = password_hash($password, PASSWORD_DEFAULT);
+
+            // No lookup of the address: a known and an unknown address go
+            // through the same preparation and the same INSERT. For a known
+            // address the INSERT fails on the email key after the same column
+            // checks, and the duplicate is answered like a success below.
             $codiceTessera = $this->generateTessera();
-            $hash          = password_hash($password, PASSWORD_DEFAULT);
             $token         = bin2hex(random_bytes(24));
 
             $this->db->query("SET SESSION time_zone = '+00:00'");
-            $scadenzaTessera = gmdate('Y-m-d', (int) strtotime('+5 years'));
+            // Card validity: the default patron type's card duration when it sets
+            // one (circulation policy), otherwise the historical 5 years — the same
+            // expression as the web RegistrationController.
+            $scadenzaTessera = \App\Support\PatronTypeAssignment::automaticCardExpiry($this->db, null)
+                ?? gmdate('Y-m-d', (int) strtotime('+5 years'));
             $scadenzaToken   = gmdate('Y-m-d H:i:s', time() + 24 * 60 * 60);
             $accettazione    = gmdate('Y-m-d H:i:s');
             $privacyVersion  = '1.0';
@@ -290,8 +357,15 @@ final class AuthController
                 } catch (\Throwable) {
                     // best-effort — preserve the original failure
                 }
-                if ($e instanceof \mysqli_sql_exception && $e->getCode() === 1062) {
-                    return ResponseEnvelope::error($response, 'email_exists', __('Esiste già un account con questa email.'), 409);
+                // A duplicate key on the email (an address that already has an
+                // account, or a concurrent signup with the same address) gets
+                // the same 201 and a notice to the holder; nothing was written,
+                // custom values and consent follow a successful INSERT only. A
+                // duplicate on another column (the card code) stays a generic
+                // server error.
+                if ($e instanceof \mysqli_sql_exception && $e->getCode() === 1062
+                    && RegistrationAttemptNotice::emailRegistered($this->db, $email)) {
+                    return $noticeAndAccept();
                 }
                 throw $e;
             } finally {
@@ -300,31 +374,26 @@ final class AuthController
                 }
             }
 
+            // GDPR Art. 7 audit row, as the web flow writes. Independently
+            // guarded and before the mails, so an SMTP failure cannot skip it
+            // and a consent_log failure cannot fail the registration.
+            $this->logPrivacyConsent($userId, $privacyVersion, $request);
+
             // Registration already committed: notification failures must not
-            // turn a successfully-created account into an API 500.
-            try {
-                $notifications = new NotificationService($this->db);
-                $notifications->sendUserRegistrationPending($userId);
-                $notifications->notifyNewUserRegistration($userId);
-                $notifications->notifyNewUserInApp($userId, trim($nome . ' ' . $cognome), $email);
-            } catch (\Throwable $e) {
-                SecureLogger::error('[MobileApi] registration side-effect failed for user ' . $userId . ': ' . $e->getMessage());
-            }
+            // turn a successfully-created account into an API 500. The mails
+            // and the in-app notice run after the answer has gone out.
+            AfterResponse::defer(static function () use ($db, $userId, $nome, $cognome, $email): void {
+                try {
+                    $notifications = new NotificationService($db);
+                    $notifications->sendUserRegistrationPending($userId);
+                    $notifications->notifyNewUserRegistration($userId);
+                    $notifications->notifyNewUserInApp($userId, trim($nome . ' ' . $cognome), $email);
+                } catch (\Throwable $e) {
+                    SecureLogger::error('[MobileApi] registration side-effect failed for user ' . $userId . ': ' . $e->getMessage());
+                }
+            });
 
-            $requiresApproval = (bool) ConfigStore::get('registration.require_admin_approval', true);
-
-            $data = [
-                'user_id'             => $userId,
-                'email_verification'  => true,
-                'requires_approval'   => $requiresApproval,
-            ];
-
-            return ResponseEnvelope::success(
-                $response,
-                $data,
-                ['message' => __('Registrazione completata. Controlla la tua email per confermare l\'account.')],
-                201
-            );
+            return AfterResponse::finalize($accepted());
         } catch (\Throwable $e) {
             SecureLogger::error('[MobileApi] register failed: ' . $e->getMessage());
             return ResponseEnvelope::error($response, 'internal_error', __('Errore durante la registrazione.'), 500);
@@ -592,6 +661,45 @@ final class AuthController
         $privateMode = (string) ConfigStore::get('advanced.private_mode', '0') === '1';
 
         return !$privateMode;
+    }
+
+    /**
+     * consent_log row for the privacy acceptance of an app signup, mirroring
+     * the web RegistrationController::logConsent(). Best effort: a missing
+     * table (installs older than 0.4.0) or any failure is logged, never thrown.
+     */
+    private function logPrivacyConsent(int $userId, string $version, Request $request): void
+    {
+        try {
+            $tables = $this->db->query("SHOW TABLES LIKE 'consent_log'");
+            if (!$tables instanceof \mysqli_result || $tables->num_rows === 0) {
+                return;
+            }
+
+            $server    = $request->getServerParams();
+            $ipAddress = isset($server['REMOTE_ADDR']) && is_string($server['REMOTE_ADDR']) && $server['REMOTE_ADDR'] !== ''
+                ? substr($server['REMOTE_ADDR'], 0, 45)
+                : null;
+            $userAgent = isset($server['HTTP_USER_AGENT']) && is_string($server['HTTP_USER_AGENT']) && $server['HTTP_USER_AGENT'] !== ''
+                ? $server['HTTP_USER_AGENT']
+                : null;
+
+            $stmt = $this->db->prepare(
+                "INSERT INTO consent_log (utente_id, consent_type, consent_given, consent_version, ip_address, user_agent)
+                 VALUES (?, 'privacy_policy', 1, ?, ?, ?)"
+            );
+            if ($stmt === false) {
+                throw new \RuntimeException('Unable to prepare the consent_log insert');
+            }
+            try {
+                $stmt->bind_param('isss', $userId, $version, $ipAddress, $userAgent);
+                $stmt->execute();
+            } finally {
+                $stmt->close();
+            }
+        } catch (\Throwable $e) {
+            SecureLogger::error('[MobileApi] consent log failed for user ' . $userId . ' (errno ' . (int) $e->getCode() . ')');
+        }
     }
 
     private function sendResetEmail(string $email, string $name, string $resetToken): void

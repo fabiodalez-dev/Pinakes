@@ -29,8 +29,12 @@ final class CustomRoleRepository
         return $rows;
     }
 
-    /** A batch either changes the entire matrix or changes nothing. */
-    public function save(array $rows, array $new): void
+    /**
+     * A batch either changes the entire matrix or changes nothing. $staffSelfCirculation
+     * is the Staff row's "Prestiti sul proprio account" box (issue #555), saved in the
+     * same transaction; null leaves the stored option as it is.
+     */
+    public function save(array $rows, array $new, ?bool $staffSelfCirculation = null): void
     {
         if (count($rows) > 100) { throw new \InvalidArgumentException(__('Troppi ruoli.')); }
         $this->db->begin_transaction();
@@ -69,6 +73,9 @@ final class CustomRoleRepository
                 $stmt->execute();
                 $stmt->close();
             }
+            if ($staffSelfCirculation !== null) {
+                (new SettingsRepository($this->db))->set('loans', Permissions::STAFF_SELF_CIRCULATION_SETTING, $staffSelfCirculation ? '1' : '0');
+            }
             $this->db->commit();
         } catch (\Throwable $e) {
             $this->db->rollback();
@@ -84,6 +91,15 @@ final class CustomRoleRepository
             throw new \InvalidArgumentException(__('Nome del ruolo non valido.'));
         }
         $permissions = Permissions::normalize($row['permissions'] ?? []);
+        // normalize() drops loans.self without loans.manage; saying so beats a box
+        // that unticks itself after saving.
+        $submitted = is_array($row['permissions'] ?? null) ? $row['permissions'] : [];
+        if (in_array(Permissions::SELF_CIRCULATION, $submitted, true) && !in_array(Permissions::SELF_CIRCULATION, $permissions, true)) {
+            throw new \InvalidArgumentException(sprintf(
+                __('Il ruolo «%s»: «Prestiti sul proprio account» richiede anche «Gestione prestiti».'),
+                \App\Support\RolePresets::displayName($name)
+            ));
+        }
         return [$name, json_encode($permissions, JSON_THROW_ON_ERROR)];
     }
 }

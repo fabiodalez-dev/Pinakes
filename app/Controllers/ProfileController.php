@@ -66,7 +66,7 @@ class ProfileController
         $p2 = (string) ($data['password_confirm'] ?? '');
         if ($p1 === '' || $p1 !== $p2) {
             $profileUrl = RouteTranslator::route('profile');
-            return $response->withHeader('Location', $profileUrl . '?error=invalid')->withStatus(302);
+            return $response->withHeader('Location', $profileUrl . '?error=password_mismatch')->withStatus(302);
         }
 
         // Verify current password
@@ -138,10 +138,11 @@ class ProfileController
             return $response->withHeader('Location', $profileUrl . '?error=server')->withStatus(302);
         }
 
-        $_SESSION['success_message'] = ($revoked['sessions'] + $revoked['mobile']) > 0
-            ? __('Password aggiornata. Gli altri dispositivi collegati sono stati disconnessi.')
-            : __('Password aggiornata con successo.');
-        return $response->withHeader('Location', RouteTranslator::route('profile'))->withStatus(302);
+        // The confirmation travels in the URL and the profile page words it.
+        // A session flash is printed by the admin layout only: a reader never
+        // saw it, and an operator met it pages later.
+        $success = ($revoked['sessions'] + $revoked['mobile']) > 0 ? 'password_devices' : 'password';
+        return $response->withHeader('Location', RouteTranslator::route('profile') . '?success=' . $success)->withStatus(302);
     }
 
     public function update(Request $request, Response $response, mysqli $db): Response
@@ -203,6 +204,15 @@ class ProfileController
         ) {
             $profileUrl = RouteTranslator::route('profile');
             return $response->withHeader('Location', $profileUrl . '?error=required_fields')->withStatus(302);
+        }
+
+        // Lengths and the birth date used to be left to the database, which
+        // answered every one of them with the generic "server error".
+        if (mb_strlen($nome, 'UTF-8') > 100 || mb_strlen($cognome, 'UTF-8') > 100) {
+            return $response->withHeader('Location', RouteTranslator::route('profile') . '?error=name_too_long')->withStatus(302);
+        }
+        if (!\App\Controllers\RegistrationController::registrationFieldsStorable($nome, $cognome, '', (string) $telefono, (string) $indirizzo, $cod_fiscale, $data_nascita)) {
+            return $response->withHeader('Location', RouteTranslator::route('profile') . '?error=invalid_field')->withStatus(302);
         }
 
         // Custom registration fields (issue #255): validate before writing.
@@ -342,18 +352,30 @@ class ProfileController
                 $_SESSION['locale'] = $runtimeLocale;
                 $_SESSION['user']['locale'] = $locale;
             }
-            // Flash message AFTER locale switch so it renders in the new language
-            $_SESSION['success_message'] = __('Profilo aggiornato con successo.');
         } else {
             SecureLogger::error('ProfileController: profile update failed', [
                 'user_id' => $uid,
                 'db_error' => $stmt->error
             ]);
-            $_SESSION['error_message'] = __('Errore durante l\'aggiornamento del profilo.');
         }
 
         $stmt->close();
-        return $response->withHeader('Location', RouteTranslator::route('profile'))->withStatus(302);
+        // Confirmation and failure travel in the URL, where the profile page
+        // words them for every kind of account (see changePassword()).
+        if (!$updated) {
+            return $response->withHeader('Location', RouteTranslator::route('profile') . '?error=server')->withStatus(302);
+        }
+        $response = $response->withHeader('Location', RouteTranslator::route('profile') . '?success=profile')->withStatus(302);
+        if ($localeProvided) {
+            // Keep the cookie the login page reads once the session is gone in
+            // step with the preference just saved (an empty choice means "site
+            // default": the cookie then carries the language that resolves to).
+            $response = $response->withAddedHeader(
+                'Set-Cookie',
+                \App\Controllers\LanguageController::localeCookie(\App\Support\I18n::resolveUserLocale($locale))
+            );
+        }
+        return $response;
     }
 
     /**

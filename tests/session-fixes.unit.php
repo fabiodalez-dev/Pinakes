@@ -167,8 +167,8 @@ $check(strpos($bookDetail, '.genre-separator') !== false
 $webRoutes = (string) file_get_contents($ROOT . '/app/Routes/web.php');
 
 // 17. Login rate limit relaxed to 15/300 (and the old 5/300 login limiter is gone).
-$check(strpos($webRoutes, "RateLimitMiddleware(15, 300, 'login')") !== false
-    && strpos($webRoutes, "RateLimitMiddleware(5, 300, 'login')") === false,
+$check(preg_match("/RateLimitMiddleware\(15, 300, 'login'\s*[,)]/", $webRoutes) === 1
+    && preg_match("/RateLimitMiddleware\(5, 300, 'login'\s*[,)]/", $webRoutes) === 0,
     "web.php: login limiter is 15/300 (not 5/300)");
 
 $cmsCtrl = (string) file_get_contents($ROOT . '/app/Controllers/CmsController.php');

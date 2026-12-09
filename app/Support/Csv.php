@@ -95,6 +95,25 @@ final class Csv
         return self::configureWriter($writer, $delimiter, $formulaPrefix);
     }
 
+    /**
+     * Undo the Pinakes CSV formula prefix. A repeated apostrophe is data:
+     * older exports and files from other applications contain it verbatim.
+     */
+    public static function unescapeFormula(string $value, string $formulaPrefix = "'"): string
+    {
+        if ($formulaPrefix === '' || !str_starts_with($value, $formulaPrefix)) {
+            return $value;
+        }
+        $unprefixed = substr($value, strlen($formulaPrefix));
+
+        return self::startsWithFormula($unprefixed) ? $unprefixed : $value;
+    }
+
+    private static function startsWithFormula(string $value): bool
+    {
+        return $value !== '' && in_array($value[0], EscapeFormula::FORMULA_STARTING_CHARS, true);
+    }
+
     private static function configureReader(Reader $reader, string $delimiter, bool $useHeader): Reader
     {
         $reader->setDelimiter($delimiter);
@@ -115,9 +134,15 @@ final class Csv
         $writer->setEscape('');
 
         if ($formulaPrefix !== null) {
-            // escapeRecord() is the non-deprecated replacement for the
-            // invokable EscapeFormula (deprecated since league/csv 9.11).
-            $writer->addFormatter((new EscapeFormula($formulaPrefix))->escapeRecord(...));
+            // Keep the established file format independently of league/csv:
+            // an apostrophe by itself never triggers escaping.
+            $writer->addFormatter(static fn (array $row): array => array_map(
+                static function (mixed $cell) use ($formulaPrefix): mixed {
+                    $value = is_string($cell) || $cell instanceof \Stringable ? (string) $cell : '';
+                    return self::startsWithFormula($value) ? $formulaPrefix . $value : $cell;
+                },
+                $row
+            ));
         }
 
         return $writer;
