@@ -66,6 +66,7 @@ test.describe.serial('#558 books list: wanted titles and column choice', () => {
 
   test.afterAll(() => {
     const ids = Object.values(books).map((b) => b.id).filter(Boolean);
+    // CI-SOFT-DELETE-EXEMPT: fixture cleanup removes its own rows, soft-deleted ones included.
     if (ids.length) F.dbQuery(`DELETE FROM libri WHERE id IN (${ids.join(',')})`);
   });
 
@@ -122,9 +123,13 @@ test.describe.serial('#558 books list: wanted titles and column choice', () => {
     const menu = await openColumnsMenu(page);
     await menu.locator('[data-column-toggle="cover"]').uncheck();
     await menu.locator('[data-column-toggle="genre"]').uncheck();
-    // A click elsewhere closes it (Escape would clear every filter: a page shortcut).
-    await page.locator('h1').first().click();
+    // Escape, with focus still on a box, closes the menu and nothing else:
+    // the page-wide Escape shortcut must not clear the search typed above.
+    await page.keyboard.press('Escape');
     await expect(page.locator('#columns-menu')).toBeHidden();
+    await expect(page.locator('.columns-btn')).toBeFocused();
+    await expect(page.locator('#search_text')).toHaveValue(TAG);
+    await expect(rows(page)).toHaveCount(4, { timeout: 15000 });
 
     const copiesHeader = page.locator('#libri-table thead th.pk-col-copies');
     await copiesHeader.click();

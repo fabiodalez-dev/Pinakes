@@ -530,6 +530,18 @@ document.addEventListener('DOMContentLoaded', function() {
         menu.classList.add('hidden');
         btn.setAttribute('aria-expanded', 'false');
       });
+      // Escape closes an open menu and stops there: the page-wide Escape
+      // shortcut clears every filter, and dismissing a menu must not (#558).
+      const closeOnEscape = (e) => {
+        if (e.key !== 'Escape' || menu.classList.contains('hidden')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        menu.classList.add('hidden');
+        btn.setAttribute('aria-expanded', 'false');
+        btn.focus();
+      };
+      btn.addEventListener('keydown', closeOnEscape);
+      menu.addEventListener('keydown', closeOnEscape);
     }
   };
 
@@ -1015,7 +1027,7 @@ document.addEventListener('DOMContentLoaded', function() {
           const series = String(data || '').trim();
           if (!row || !series) return '<span class="text-gray-400 text-xs">-</span>';
           const number = String(row.numero_serie || '').trim();
-          return `<div class="text-xs leading-tight"><div class="font-medium text-gray-700">${escapeHtml(series)}</div>${number ? `<div class="text-gray-500">${escapeHtml(<?= json_encode(__('n. %s'), JSON_HEX_TAG) ?>.replace('%s', number))}</div>` : ''}</div>`;
+          return `<div class="text-xs leading-tight"><div class="font-medium text-gray-700">${escapeHtml(series)}</div>${number ? `<div class="text-gray-500">${escapeHtml(<?= json_encode(__('n. %s'), JSON_HEX_TAG) ?>.replace('%s', () => number))}</div>` : ''}</div>`;
         }
       },
       { // Actions

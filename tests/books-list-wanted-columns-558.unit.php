@@ -66,6 +66,7 @@ $hasWanted = \App\Support\BookVisibility::hasDesiderata($db);
 $ids = [];
 Exact501::onCleanup(static function () use ($db, &$ids): void {
     if ($ids) {
+        // CI-SOFT-DELETE-EXEMPT: fixture cleanup removes its own rows, soft-deleted ones included.
         $db->query('DELETE FROM libri WHERE id IN (' . implode(',', array_map('intval', $ids)) . ')');
     }
 });

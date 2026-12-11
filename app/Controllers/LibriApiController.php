@@ -37,6 +37,11 @@ class LibriApiController
         $fornitore_id = (int) ($q['fornitore_filter'] ?? 0);
         // #558: 'catalogue' keeps the books the library holds, 'wanted' keeps
         // the titles it is looking for. Anything else lists both.
+        // A withdrawn book (is_desiderata = 1 with catalogued_at set) counts as
+        // wanted on purpose: staff re-flag it as a request, and the desiderata
+        // plugin then lists it, counts it (wantedCount()) and takes offers for
+        // it. Splitting it out with BookVisibility::everCatalogued() would make
+        // this list disagree with the plugin's own.
         $desiderata = trim((string) ($q['desiderata_filter'] ?? ''));
 
         // Build WHERE clause with prepared statement parameters
