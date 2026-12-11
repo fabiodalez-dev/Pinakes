@@ -409,7 +409,9 @@ class LibriController
         } catch (\Throwable) {
             $copyCatalogingAvailable = false;
         }
-        $data = ['libri' => $libri, 'genreFilterName' => $genreFilterName, 'subgenreFilterName' => $subgenreFilterName, 'fornitori' => (new \App\Models\SupplierRepository($db))->options()];
+        $data = ['libri' => $libri, 'genreFilterName' => $genreFilterName, 'subgenreFilterName' => $subgenreFilterName, 'fornitori' => (new \App\Models\SupplierRepository($db))->options(),
+            // #558: the wanted badge and filter exist where the desiderata plugin made the column.
+            'hasDesiderata' => \App\Support\BookVisibility::hasDesiderata($db)];
         // extract($data);
         require __DIR__ . '/../Views/libri/index.php';
         $content = ob_get_clean();

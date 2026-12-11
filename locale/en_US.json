@@ -9482,5 +9482,8 @@
   "Patch post-installazione: SQL non applicato: %s": "Post-install patch: SQL not applied: %s",
   "Prestiti sul proprio account": "Loans on own account",
   "Il ruolo «%s»: «Prestiti sul proprio account» richiede anche «Gestione prestiti».": "The role “%s”: “Loans on own account” also requires “Loans management”.",
-  "Prestiti sul proprio account permette a un operatore di registrare prestiti, prenotazioni, restituzioni, rinnovi e movimenti di cassa a proprio nome. Senza questo permesso deve chiederlo a un altro operatore o a un amministratore. Richiede Gestione prestiti; per lo Staff si attiva dalla sua riga.": "Loans on own account lets an operator record loans, reservations, returns, renewals and ledger entries in their own name. Without it, they have to ask another operator or an administrator. It requires Loans management; for Staff it is turned on from the Staff row."
+  "Prestiti sul proprio account permette a un operatore di registrare prestiti, prenotazioni, restituzioni, rinnovi e movimenti di cassa a proprio nome. Senza questo permesso deve chiederlo a un altro operatore o a un amministratore. Richiede Gestione prestiti; per lo Staff si attiva dalla sua riga.": "Loans on own account lets an operator record loans, reservations, returns, renewals and ledger entries in their own name. Without it, they have to ask another operator or an administrator. It requires Loans management; for Staff it is turned on from the Staff row.",
+  "Solo in catalogo": "Catalogue only",
+  "Solo desiderati": "Wanted only",
+  "Colonne predefinite": "Default columns"
 }

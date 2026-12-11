@@ -9482,5 +9482,8 @@
   "Patch post-installazione: SQL non applicato: %s": "Patch efter installation: SQL ikke anvendt: %s",
   "Prestiti sul proprio account": "Udlån på egen konto",
   "Il ruolo «%s»: «Prestiti sul proprio account» richiede anche «Gestione prestiti».": "Rollen “%s”: “Udlån på egen konto” kræver også “Udlånsadministration”.",
-  "Prestiti sul proprio account permette a un operatore di registrare prestiti, prenotazioni, restituzioni, rinnovi e movimenti di cassa a proprio nome. Senza questo permesso deve chiederlo a un altro operatore o a un amministratore. Richiede Gestione prestiti; per lo Staff si attiva dalla sua riga.": "Udlån på egen konto lader en medarbejder registrere udlån, reservationer, afleveringer, fornyelser og kassebevægelser i eget navn. Uden denne rettighed skal medarbejderen bede en anden medarbejder eller en administrator om det. Den kræver Udlånsadministration; for Personale slås den til i rækken Personale."
+  "Prestiti sul proprio account permette a un operatore di registrare prestiti, prenotazioni, restituzioni, rinnovi e movimenti di cassa a proprio nome. Senza questo permesso deve chiederlo a un altro operatore o a un amministratore. Richiede Gestione prestiti; per lo Staff si attiva dalla sua riga.": "Udlån på egen konto lader en medarbejder registrere udlån, reservationer, afleveringer, fornyelser og kassebevægelser i eget navn. Uden denne rettighed skal medarbejderen bede en anden medarbejder eller en administrator om det. Den kræver Udlånsadministration; for Personale slås den til i rækken Personale.",
+  "Solo in catalogo": "Kun katalog",
+  "Solo desiderati": "Kun ønskede bøger",
+  "Colonne predefinite": "Standardkolonner"
 }
