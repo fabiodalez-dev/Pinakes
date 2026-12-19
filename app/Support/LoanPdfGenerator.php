@@ -96,7 +96,7 @@ class LoanPdfGenerator
     {
         $logoRelative = Branding::fullLogo(); // e.g., '/assets/brand/logo.png'
 
-        // Handle absolute URLs (TCPDF supports them directly)
+        // Absolute URLs are passed on: renderHeader() fetches them through SsrfGuard
         if ($logoRelative && preg_match('/^https?:\/\//i', $logoRelative)) {
             return $logoRelative;
         }
@@ -120,9 +120,22 @@ class LoanPdfGenerator
     {
         // Logo (scaled to fit max 60x25mm)
         if ($logoPath) {
-            // Only use getimagesize on local files to avoid HTTP blocking
-            $isLocal = !preg_match('/^https?:\/\//i', $logoPath);
-            $imageInfo = $isLocal ? @getimagesize($logoPath) : false;
+            $imageInfo = false;
+            $imageSource = $logoPath;
+            if (preg_match('/^https?:\/\//i', $logoPath)) {
+                // A remote logo is fetched here, through SsrfGuard (every
+                // redirect hop validated, connection pinned to a public IP),
+                // and handed to TCPDF as bytes. TCPDF's own fetcher follows
+                // redirects to any host (PKSA-2q83-1815-s24b), so it is never
+                // given a URL. Only JPEG and PNG: what TCPDF reads from memory.
+                $fetched = SsrfGuard::fetchImage($logoPath, 2 * 1024 * 1024);
+                if ($fetched !== null && in_array($fetched[1], ['image/jpeg', 'image/png'], true)) {
+                    $imageInfo = @getimagesizefromstring($fetched[0]);
+                    $imageSource = '@' . $fetched[0];
+                }
+            } else {
+                $imageInfo = @getimagesize($logoPath);
+            }
             if ($imageInfo && $imageInfo[0] > 0 && $imageInfo[1] > 0) {
                 $width = $imageInfo[0];
                 $height = $imageInfo[1];
@@ -140,14 +153,7 @@ class LoanPdfGenerator
                 }
 
                 $logoX = (210 - $logoWidth) / 2; // Center on A4 page
-                $pdf->Image($logoPath, $logoX, 15, $logoWidth, $logoHeight, '', '', '', false, 300, '', false, false, 0);
-                $pdf->SetY(15 + $logoHeight + 5);
-            } elseif (!$isLocal) {
-                // Remote logo: use default dimensions, let TCPDF fetch the URL
-                $logoWidth = 40;
-                $logoHeight = 20;
-                $logoX = (210 - $logoWidth) / 2;
-                $pdf->Image($logoPath, $logoX, 15, $logoWidth, $logoHeight, '', '', '', false, 300, '', false, false, 0);
+                $pdf->Image($imageSource, $logoX, 15, $logoWidth, $logoHeight, '', '', '', false, 300, '', false, false, 0);
                 $pdf->SetY(15 + $logoHeight + 5);
             } else {
                 $pdf->SetY(15);
