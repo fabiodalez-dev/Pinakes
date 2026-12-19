@@ -444,6 +444,8 @@ phpstan.json
 PHPSTAN_FIXES.md
 vendor/phpstan/
 vendor/bin/
+# slim/psr7 1.9 ships its own PHPUnit suite (no export-ignore)
+vendor/slim/psr7/tests/
 
 # ========================================
 # PHPUnit & Tests

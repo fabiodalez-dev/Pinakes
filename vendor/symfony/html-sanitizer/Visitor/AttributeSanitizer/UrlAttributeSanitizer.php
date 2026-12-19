@@ -19,6 +19,8 @@ use Symfony\Component\HtmlSanitizer\TextSanitizer\UrlSanitizer;
  */
 final class UrlAttributeSanitizer implements AttributeSanitizerInterface
 {
+    private const DOCUMENT_ELEMENTS = ['embed', 'frame', 'iframe', 'link', 'object', 'portal'];
+
     public function getSupportedElements(): ?array
     {
         // Check all elements for URL attributes
@@ -27,11 +29,16 @@ final class UrlAttributeSanitizer implements AttributeSanitizerInterface
 
     public function getSupportedAttributes(): ?array
     {
-        return ['src', 'srcset', 'imagesrcset', 'href', 'lowsrc', 'background', 'ping', 'action', 'formaction', 'poster', 'cite', 'data', 'codebase', 'archive', 'longdesc'];
+        return ['src', 'srcset', 'imagesrcset', 'href', 'lowsrc', 'background', 'ping', 'action', 'formaction', 'poster', 'cite', 'data', 'codebase', 'archive', 'longdesc', 'attributename'];
     }
 
     public function sanitizeAttribute(string $element, string $attribute, string $value, HtmlSanitizerConfig $config): ?string
     {
+        if ('attributename' === $attribute) {
+            // SVG animation elements can set the link of an element from attributes that hold no URL otherwise
+            return \in_array(strtolower(trim($value, " \t\n\f\r")), ['href', 'xlink:href'], true) ? null : $value;
+        }
+
         if (\in_array($element, ['a', 'area'], true) || \in_array($attribute, ['action', 'formaction', 'cite'], true)) {
             $allowedSchemes = $config->getAllowedLinkSchemes();
             $allowedHosts = $config->getAllowedLinkHosts();
@@ -40,6 +47,11 @@ final class UrlAttributeSanitizer implements AttributeSanitizerInterface
             $allowedSchemes = $config->getAllowedMediaSchemes();
             $allowedHosts = $config->getAllowedMediaHosts();
             $allowRelative = $config->getAllowRelativeMedias();
+
+            // A data URL has no host to check, and holds a document written by the author of the HTML
+            if (null !== $allowedHosts && \in_array($element, self::DOCUMENT_ELEMENTS, true)) {
+                $allowedSchemes = array_values(array_diff($allowedSchemes, ['data']));
+            }
         }
 
         if (\in_array($attribute, ['srcset', 'imagesrcset'], true)) {
@@ -83,7 +95,10 @@ final class UrlAttributeSanitizer implements AttributeSanitizerInterface
                 $descriptors = self::consumeSrcsetDescriptors($value, $position, $length);
             }
 
-            if (null === $url = UrlSanitizer::sanitize($url, $allowedSchemes, $forceHttps, $allowedHosts, $allowRelative)) {
+            $url = UrlSanitizer::sanitize($url, $allowedSchemes, $forceHttps, $allowedHosts, $allowRelative);
+
+            // The rebuilt URL can end with a comma, as when an empty port is dropped, which would turn the descriptors into another URL
+            if (null === $url || str_ends_with($url, ',')) {
                 continue;
             }
 
