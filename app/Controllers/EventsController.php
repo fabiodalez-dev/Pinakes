@@ -193,8 +193,13 @@ class EventsController
             $errors[] = __('La data dell\'evento è obbligatoria e deve essere nel formato corretto.');
         }
 
-        $eventTime = $data['event_time'] ?? null;
-        if (!empty($eventTime) && !preg_match('/^\d{2}:\d{2}(:\d{2})?$/', $eventTime)) {
+        // An empty time field is "no time", stored as NULL. Passed through as ''
+        // it is an invalid TIME, and MariaDB in strict mode (its default)
+        // rejects the write: the form answered with a 500.
+        $eventTime = trim((string) ($data['event_time'] ?? ''));
+        if ($eventTime === '') {
+            $eventTime = null;
+        } elseif (!preg_match('/^\d{2}:\d{2}(:\d{2})?$/', $eventTime)) {
             $errors[] = __('L\'ora dell\'evento deve essere nel formato corretto (HH:MM).');
         }
 
@@ -338,8 +343,13 @@ class EventsController
             $errors[] = __('La data dell\'evento è obbligatoria.');
         }
 
-        $eventTime = $data['event_time'] ?? null;
-        if (!empty($eventTime) && !preg_match('/^\d{2}:\d{2}(:\d{2})?$/', $eventTime)) {
+        // An empty time field is "no time", stored as NULL. Passed through as ''
+        // it is an invalid TIME, and MariaDB in strict mode (its default)
+        // rejects the write: the form answered with a 500.
+        $eventTime = trim((string) ($data['event_time'] ?? ''));
+        if ($eventTime === '') {
+            $eventTime = null;
+        } elseif (!preg_match('/^\d{2}:\d{2}(:\d{2})?$/', $eventTime)) {
             $errors[] = __('L\'ora deve essere nel formato corretto (HH:MM).');
         }
 
