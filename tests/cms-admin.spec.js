@@ -32,6 +32,21 @@ async function login(page) {
 const listToggle = (key) => `[data-section-key="${key}"] input[type=checkbox]`;
 const sectionActive = (key) => db(`SELECT is_active FROM home_content WHERE section_key='${key}'`);
 
+// Flips a toggle in the ordering list and waits for the write it sends. A
+// fixed pause used to stand in for that wait, and on a busy CI runner the
+// request could still be in flight when the test read the database. A toggle
+// already in the wanted state sends nothing, so it is left alone instead of
+// waiting for a response that never comes.
+async function setListToggle(page, key, on) {
+  const toggle = page.locator(listToggle(key));
+  if ((await toggle.isChecked()) === on) return;
+  const written = page.waitForResponse(r =>
+    r.url().includes('/admin/cms/home/toggle-visibility') && r.request().method() === 'POST');
+  await (on ? toggle.check() : toggle.uncheck());
+  const response = await written;
+  expect(response.ok(), `toggle ${key} write`).toBe(true);
+}
+
 // Everything this suite changes is put back, so it can run on a working
 // installation without leaving the homepage rearranged.
 let originalState = {};
@@ -88,13 +103,11 @@ test.describe.serial('CMS admin', () => {
   test('a section switched off in the list stays off when the page is saved', async ({ page }) => {
     await login(page);
     await page.goto(BASE + '/admin/cms/home');
-    await page.locator(listToggle('features_title')).check();
-    await page.waitForTimeout(800);
+    await setListToggle(page, 'features_title', true);
     await page.reload();
 
     // Switch it off in the ordering list…
-    await page.locator(listToggle('features_title')).uncheck();
-    await page.waitForTimeout(800);
+    await setListToggle(page, 'features_title', false);
     expect(sectionActive('features_title'), 'the toggle writes immediately').toBe('0');
     // …the card's own checkbox must follow, or the form will re-send "on".
     await expect(page.locator('#features_visible')).not.toBeChecked();
@@ -130,11 +143,7 @@ test.describe.serial('CMS admin', () => {
     await login(page);
     await page.goto(BASE + '/admin/cms/home');
     for (const key of ['feature_1', 'feature_2', 'feature_3', 'feature_4']) {
-      const toggle = page.locator(listToggle(key));
-      if (!(await toggle.isChecked())) {
-        await toggle.check();
-        await page.waitForTimeout(400);
-      }
+      await setListToggle(page, key, true);
     }
     await page.locator('#features_visible').check();
     await page.locator('button[type=submit]').first().click();
@@ -151,8 +160,7 @@ test.describe.serial('CMS admin', () => {
     // a live library published four cards reading "Feature 1" to "Feature 4",
     // a star icon each and no text.
     await page.goto(BASE + '/admin/cms/home');
-    await page.locator(listToggle('feature_1')).uncheck();
-    await page.waitForTimeout(900);
+    await setListToggle(page, 'feature_1', false);
 
     await reader.goto(BASE + '/?cb=' + Date.now());
     await expect(reader.locator('[data-section="features_title"] .feature-card')).toHaveCount(3);
@@ -161,8 +169,7 @@ test.describe.serial('CMS admin', () => {
     // With every card off, the empty grid is not drawn at all.
     await page.goto(BASE + '/admin/cms/home');
     for (const key of ['feature_2', 'feature_3', 'feature_4']) {
-      await page.locator(listToggle(key)).uncheck();
-      await page.waitForTimeout(400);
+      await setListToggle(page, key, false);
     }
     await reader.goto(BASE + '/?cb=' + Date.now());
     await expect(reader.locator('[data-section="features_title"]')).toHaveCount(1);
@@ -171,8 +178,7 @@ test.describe.serial('CMS admin', () => {
     // Put the cards back.
     await page.goto(BASE + '/admin/cms/home');
     for (const key of ['feature_1', 'feature_2', 'feature_3', 'feature_4']) {
-      await page.locator(listToggle(key)).check();
-      await page.waitForTimeout(400);
+      await setListToggle(page, key, true);
     }
     await reader.goto(BASE + '/?cb=' + Date.now());
     await expect(reader.locator('[data-section="features_title"] .feature-card')).toHaveCount(4);
