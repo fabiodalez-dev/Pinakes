@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- * The event time is validated by value, not only by format: "12:60" or
+ * The event time and date are validated by value, not only by format: "12:60" or
  * "25:00" used to pass the HH:MM pattern and reach the database, where
  * MariaDB in strict mode refused the write with a 500 instead of the form
  * showing its validation error. An empty field is "no time" (NULL), and a
@@ -37,9 +37,19 @@ foreach (['12:60', '24:00', '25:00', '99:99', '12:30:60', '9:30', '12:3', '12-30
 $check(EventsController::isValidEventTime(trim(' 12:30 ')), 'a valid time with outer spaces is valid once trimmed');
 $check(!EventsController::isValidEventTime(trim(' 12:60 ')), 'an out-of-range time with outer spaces is still refused');
 
+// The date is checked by value too: 2026-02-31 matched the format, and with
+// strict SQL the INSERT threw an error 500.
+foreach (['2026-02-28', '2028-02-29', '2030-12-31', '1999-01-01'] as $date) {
+    $check(EventsController::isValidEventDate($date), "{$date} is a valid date");
+}
+foreach (['2026-02-31', '2027-02-29', '2026-13-01', '2026-00-10', '2026-04-31', '26-02-01', '2026-2-1', '', "2026-02-28\n", '2026/02/28'] as $date) {
+    $check(!EventsController::isValidEventDate($date), json_encode($date) . ' is refused');
+}
+
 // Both the create and the update path go through the same check.
 $source = (string) file_get_contents(dirname(__DIR__) . '/app/Controllers/EventsController.php');
 $check(substr_count($source, 'self::isValidEventTime($eventTime)') === 2, 'create and update both validate through isValidEventTime()');
 $check(!preg_match('/preg_match\(\'\/\^\\\\d\{2\}:\\\\d\{2\}/', $source), 'no format-only time pattern is left in the controller');
+$check(substr_count($source, 'self::isValidEventDate((string) $eventDate)') === 2, 'create and update both validate the date through isValidEventDate()');
 
 echo "SUCCESS {$checks} checks\n";

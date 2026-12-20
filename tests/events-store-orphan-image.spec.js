@@ -1,6 +1,7 @@
 // @ts-check
 //
-// Creating an event that the server refuses must not leave its image behind.
+// Creating or editing an event that the server refuses must not leave its new
+// image behind.
 //
 // EventsController::store() saved the uploaded image before it looked at the
 // other fields. When one of them was refused (an empty title, a bad date, a
@@ -8,8 +9,10 @@
 // stayed in public/uploads/events/ with nothing pointing at it: every retry
 // added one more. update() already removed the new file on the same path.
 //
-// The control case creates a valid event with the same image, so the refused
-// case cannot pass just because the upload never worked.
+// Refusals come from the form (a time like 25:00, a date like 2026-02-31) and
+// from the database (a title longer than its column). The control case
+// creates a valid event with the same image, so the refused cases cannot pass
+// just because the upload never worked.
 //
 // Run:
 //   /tmp/run-e2e.sh tests/events-store-orphan-image.spec.js \
@@ -60,13 +63,15 @@ async function submitCreate(page, { title, date, time }) {
     document.querySelector('input[name="event_time"]').value = time;
   }, { date, time });
   await page.setInputFiles('input[name="featured_image"]', { name: 'orphan-test.jpg', mimeType: 'image/jpeg', buffer: JPEG });
-  await Promise.all([
-    page.waitForURL(/\/admin\/cms\/events(\/create)?(\?|$)/, { timeout: 15000 }),
+  const [post] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === 'POST' && /\/admin\/cms\/events$/.test(new URL(r.url()).pathname), { timeout: 15000 }),
     page.locator('form button[type="submit"]').last().click(),
   ]);
+  await page.waitForLoadState('domcontentloaded');
+  return post.status();
 }
 
-test.describe.serial('Event creation refused by the server leaves no image behind', () => {
+test.describe.serial('An event the server refuses leaves no image behind', () => {
   test.beforeAll(() => {
     const missing = ['E2E_ADMIN_EMAIL', 'E2E_ADMIN_PASS', 'E2E_DB_USER', 'E2E_DB_NAME', 'E2E_DB_PASS'].filter(n => !process.env[n]);
     if (missing.length) throw new Error(`Run with /tmp/run-e2e.sh — missing: ${missing.join(', ')}`);
@@ -92,6 +97,54 @@ test.describe.serial('Event creation refused by the server leaves no image behin
 
     expect(page.url(), 'the form comes back').toContain('/admin/cms/events/create');
     expect(db(`SELECT COUNT(*) FROM events WHERE title LIKE 'ZZORPHAN ${RUN_ID}%'`), 'no row is written').toBe('0');
+    expect(uploadedFiles().filter(f => !before.includes(f)), 'no new file stays in uploads/events').toEqual([]);
+  });
+
+  test('a date that does not exist is refused by the form, not by the database', async ({ page }) => {
+    // 2026-02-31 matched the YYYY-MM-DD pattern. Strict SQL then refused the
+    // INSERT with an exception: an error 500, and the image stayed on disk.
+    await login(page);
+    const before = uploadedFiles();
+
+    await submitCreate(page, { title: TITLE + ' bad date', date: '2026-02-31', time: '18:30' });
+
+    expect(page.url(), 'the form comes back with its message').toContain('/admin/cms/events/create');
+    expect(db(`SELECT COUNT(*) FROM events WHERE title LIKE 'ZZORPHAN ${RUN_ID}%'`), 'no row is written').toBe('0');
+    expect(uploadedFiles().filter(f => !before.includes(f)), 'no new file stays in uploads/events').toEqual([]);
+  });
+
+  test('a write the database refuses removes the image and answers with the message', async ({ page }) => {
+    // Nothing in the form limits the title, and the column holds 255
+    // characters: strict SQL refuses the INSERT with an exception. It used to
+    // reach the user as an error 500 and keep the image; it is now handled
+    // like any failed write.
+    await login(page);
+    const before = uploadedFiles();
+
+    const status = await submitCreate(page, { title: TITLE + ' ' + 'x'.repeat(300), date: '2030-05-10', time: '18:30' });
+
+    expect(status, 'a redirect with the message, not an error 500').toBe(302);
+    expect(db(`SELECT COUNT(*) FROM events WHERE title LIKE 'ZZORPHAN ${RUN_ID}%'`), 'no row is written').toBe('0');
+    expect(uploadedFiles().filter(f => !before.includes(f)), 'no new file stays in uploads/events').toEqual([]);
+  });
+
+  test('an edit the database refuses keeps the event and removes the new image', async ({ page }) => {
+    await login(page);
+    db(`INSERT INTO events (title, slug, event_date, is_active, content) VALUES ('${TITLE} edit', 'zzorphan-${RUN_ID}-edit', '2030-05-11', 1, '<p>x</p>')`);
+    const id = db(`SELECT id FROM events WHERE slug='zzorphan-${RUN_ID}-edit'`);
+    const before = uploadedFiles();
+
+    await page.goto(`${BASE}/admin/cms/events/edit/${id}`);
+    await page.locator('input[name="title"]').fill(TITLE + ' edit ' + 'x'.repeat(300));
+    await page.setInputFiles('input[name="featured_image"]', { name: 'orphan-test.jpg', mimeType: 'image/jpeg', buffer: JPEG });
+    const [post] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith(`/admin/cms/events/update/${id}`), { timeout: 15000 }),
+      page.locator('form button[type="submit"]').last().click(),
+    ]);
+
+    expect(post.status(), 'a redirect with the message, not an error 500').toBe(302);
+    expect(db(`SELECT title FROM events WHERE id=${id}`), 'the event keeps its title').toBe(`${TITLE} edit`);
+    expect(db(`SELECT COALESCE(featured_image, '') FROM events WHERE id=${id}`), 'and no image').toBe('');
     expect(uploadedFiles().filter(f => !before.includes(f)), 'no new file stays in uploads/events').toEqual([]);
   });
 
