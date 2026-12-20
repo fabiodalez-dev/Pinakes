@@ -103,7 +103,7 @@ $check(HeaderOnlyGenerator::canStore(sys_get_temp_dir()), 'a writable TCPDF cach
 $check(!HeaderOnlyGenerator::canStore($readOnly) || (function_exists('posix_geteuid') && posix_geteuid() === 0), 'a read-only TCPDF cache folder leaves the logo out');
 $check(!HeaderOnlyGenerator::canStore($readOnly . '/missing'), 'a missing TCPDF cache folder leaves the logo out');
 rmdir($readOnly);
-$check(preg_match('/tcpdfCanStoreImage\(.*?\$imageSource = \'@\'/s', (string) file_get_contents(dirname(__DIR__) . '/app/Support/LoanPdfGenerator.php')) === 1,
+$check(preg_match('/self::tcpdfCanStoreImage\(.*?\$imageSource = \'@\'/s', (string) file_get_contents(dirname(__DIR__) . '/app/Support/LoanPdfGenerator.php')) === 1,
     'the header checks the TCPDF cache folder before handing over the logo bytes');
 
 // A local logo still goes to TCPDF as a file path.
