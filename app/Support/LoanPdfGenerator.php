@@ -114,6 +114,16 @@ class LoanPdfGenerator
     }
 
     /**
+     * Whether TCPDF can write image bytes passed as '@...' into its cache folder.
+     * When it cannot, TCPDF::Error() destroys the document, so the caller must
+     * leave the image out rather than hand it over.
+     */
+    protected static function tcpdfCanStoreImage(string $cacheDir): bool
+    {
+        return $cacheDir !== '' && is_dir($cacheDir) && is_writable($cacheDir);
+    }
+
+    /**
      * Render PDF header with logo and library name
      */
     protected function renderHeader(TCPDF $pdf, string $appName, ?string $logoPath, ?string $documentTitle = null): void
@@ -129,14 +139,24 @@ class LoanPdfGenerator
                 // redirects to any host (PKSA-2q83-1815-s24b), so it is never
                 // given a URL. Only JPEG and PNG: what TCPDF reads from memory.
                 $fetched = SsrfGuard::fetchImage($logoPath, 2 * 1024 * 1024);
-                if ($fetched !== null && in_array($fetched[1], ['image/jpeg', 'image/png'], true)) {
+                $reason = null;
+                if ($fetched === null) {
+                    $reason = 'not fetched';
+                } elseif (!in_array($fetched[1], ['image/jpeg', 'image/png'], true)) {
+                    $reason = 'type ' . $fetched[1] . ' (JPEG or PNG only)';
+                } elseif (!self::tcpdfCanStoreImage(defined('K_PATH_CACHE') ? (string) K_PATH_CACHE : sys_get_temp_dir())) {
+                    // TCPDF writes '@' bytes to its cache folder first; if it cannot,
+                    // Error() destroys the whole document. Leave the logo out instead.
+                    $reason = 'TCPDF cache folder not writable';
+                } else {
                     $imageInfo = @getimagesizefromstring($fetched[0]);
                     $imageSource = '@' . $fetched[0];
-                } else {
+                }
+                if ($reason !== null) {
                     // Only the host: the path or query of a logo URL may carry a token.
                     SecureLogger::warning('Receipt logo left out: remote logo not usable', [
                         'host' => (string) parse_url($logoPath, PHP_URL_HOST),
-                        'reason' => $fetched === null ? 'not fetched' : 'type ' . $fetched[1] . ' (JPEG or PNG only)',
+                        'reason' => $reason,
                     ]);
                 }
             } else {

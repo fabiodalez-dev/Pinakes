@@ -50,6 +50,11 @@ final class HeaderOnlyGenerator extends LoanPdfGenerator
     {
         $this->renderHeader($pdf, 'Biblioteca', $logo, 'Ricevuta');
     }
+
+    public static function canStore(string $dir): bool
+    {
+        return self::tcpdfCanStoreImage($dir);
+    }
 }
 
 $newPdf = static function (): ImageRecordingPdf {
@@ -78,10 +83,28 @@ $logSize = is_file($appLog) ? (int) filesize($appLog) : 0;
 $generator->header($newPdf(), 'http://127.0.0.1:9/secret-path/logo.png?token=s3cr3t');
 clearstatcache();
 $logged = is_file($appLog) ? (string) file_get_contents($appLog, false, null, $logSize) : '';
-$check(str_contains($logged, 'Receipt logo left out') && str_contains($logged, '127.0.0.1'),
-    'a remote logo left out is logged with its host');
+$entry = null;
+foreach (preg_split('/\R/', $logged) ?: [] as $line) {
+    $decoded = json_decode($line, true);
+    if (is_array($decoded) && str_contains((string) ($decoded['message'] ?? ''), 'Receipt logo left out')) {
+        $entry = $decoded;
+    }
+}
+$check(is_array($entry) && ($entry['context']['host'] ?? null) === '127.0.0.1',
+    'the log entry for the logo left out names its host in the context');
 $check(!str_contains($logged, 's3cr3t') && !str_contains($logged, 'secret-path'),
     'the log line carries neither the path nor the query of the logo URL');
+
+// TCPDF writes '@' image bytes to its cache folder, and Error() destroys the
+// document when it cannot: the logo is handed over only if that folder is writable.
+$readOnly = sys_get_temp_dir() . '/pk-logo-ro-' . bin2hex(random_bytes(4));
+mkdir($readOnly, 0555);
+$check(HeaderOnlyGenerator::canStore(sys_get_temp_dir()), 'a writable TCPDF cache folder accepts the logo bytes');
+$check(!HeaderOnlyGenerator::canStore($readOnly) || (function_exists('posix_geteuid') && posix_geteuid() === 0), 'a read-only TCPDF cache folder leaves the logo out');
+$check(!HeaderOnlyGenerator::canStore($readOnly . '/missing'), 'a missing TCPDF cache folder leaves the logo out');
+rmdir($readOnly);
+$check(preg_match('/tcpdfCanStoreImage\(.*?\$imageSource = \'@\'/s', (string) file_get_contents(dirname(__DIR__) . '/app/Support/LoanPdfGenerator.php')) === 1,
+    'the header checks the TCPDF cache folder before handing over the logo bytes');
 
 // A local logo still goes to TCPDF as a file path.
 $base = tempnam(sys_get_temp_dir(), 'logo');
