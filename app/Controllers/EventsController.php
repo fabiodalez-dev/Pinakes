@@ -236,6 +236,9 @@ class EventsController
         }
 
         if (!empty($errors)) {
+            // The image was saved before the other fields were refused: no row
+            // will ever point at it, so it goes now, as update() does.
+            $this->deleteUploadedImageFile($featuredImagePath);
             // Plain text: the view escapes what it is given, so a <br> between
             // two errors was shown as the literal tag.
             $_SESSION['error_message'] = implode(' · ', $errors);
@@ -266,6 +269,8 @@ class EventsController
 
             $_SESSION['success_message'] = __('Evento creato con successo!');
         } else {
+            // No row was written, so nothing will ever reference the image.
+            $this->deleteUploadedImageFile($featuredImagePath);
             $_SESSION['error_message'] = __('Errore durante la creazione dell\'evento.');
         }
         $stmt->close();
@@ -505,7 +510,7 @@ class EventsController
      * upload directory (matches the safety contract of
      * handleImageUpload()).
      *
-     * Callsites (keep the four in sync — they implement the
+     * Callsites (keep the six in sync — they implement the
      * "file on disk must never outlive the DB reference" invariant):
      *   1. update() success branch with image replacement — unlinks the
      *      OLD path after the UPDATE commits.
@@ -517,6 +522,9 @@ class EventsController
      *      DB row.
      *   4. delete() success branch — unlinks the path captured BEFORE
      *      the DELETE, now that the row is gone.
+     *   5. store() validation-error short-circuit — unlinks the
+     *      just-uploaded path: no row is written, so none ever points at it.
+     *   6. store() INSERT failure — same reason.
      */
     private function deleteUploadedImageFile(?string $relativePath): void
     {
