@@ -71,6 +71,18 @@ foreach (['http://127.0.0.1:9/logo.png', 'https://10.0.0.1/logo.png', 'http://[:
     $check(abs($pdf->GetY() - 15.0) > 0.001, "{$url}: the header is still drawn");
 }
 
+// A remote logo left out is logged, with the host only: the path or query of
+// a logo URL may carry a token, and it never reaches the log.
+$appLog = dirname(__DIR__) . '/storage/logs/app.log';
+$logSize = is_file($appLog) ? (int) filesize($appLog) : 0;
+$generator->header($newPdf(), 'http://127.0.0.1:9/secret-path/logo.png?token=s3cr3t');
+clearstatcache();
+$logged = is_file($appLog) ? (string) file_get_contents($appLog, false, null, $logSize) : '';
+$check(str_contains($logged, 'Receipt logo left out') && str_contains($logged, '127.0.0.1'),
+    'a remote logo left out is logged with its host');
+$check(!str_contains($logged, 's3cr3t') && !str_contains($logged, 'secret-path'),
+    'the log line carries neither the path nor the query of the logo URL');
+
 // A local logo still goes to TCPDF as a file path.
 $base = tempnam(sys_get_temp_dir(), 'logo');
 $png = $base . '.png';

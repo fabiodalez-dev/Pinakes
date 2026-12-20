@@ -132,6 +132,12 @@ class LoanPdfGenerator
                 if ($fetched !== null && in_array($fetched[1], ['image/jpeg', 'image/png'], true)) {
                     $imageInfo = @getimagesizefromstring($fetched[0]);
                     $imageSource = '@' . $fetched[0];
+                } else {
+                    // Only the host: the path or query of a logo URL may carry a token.
+                    SecureLogger::warning('Receipt logo left out: remote logo not usable', [
+                        'host' => (string) parse_url($logoPath, PHP_URL_HOST),
+                        'reason' => $fetched === null ? 'not fetched' : 'type ' . $fetched[1] . ' (JPEG or PNG only)',
+                    ]);
                 }
             } else {
                 $imageInfo = @getimagesize($logoPath);
