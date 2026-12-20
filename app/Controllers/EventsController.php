@@ -199,7 +199,7 @@ class EventsController
         $eventTime = trim((string) ($data['event_time'] ?? ''));
         if ($eventTime === '') {
             $eventTime = null;
-        } elseif (!preg_match('/^\d{2}:\d{2}(:\d{2})?$/', $eventTime)) {
+        } elseif (!self::isValidEventTime($eventTime)) {
             $errors[] = __('L\'ora dell\'evento deve essere nel formato corretto (HH:MM).');
         }
 
@@ -349,7 +349,7 @@ class EventsController
         $eventTime = trim((string) ($data['event_time'] ?? ''));
         if ($eventTime === '') {
             $eventTime = null;
-        } elseif (!preg_match('/^\d{2}:\d{2}(:\d{2})?$/', $eventTime)) {
+        } elseif (!self::isValidEventTime($eventTime)) {
             $errors[] = __('L\'ora deve essere nel formato corretto (HH:MM).');
         }
 
@@ -730,5 +730,16 @@ class EventsController
         }
 
         return $slug;
+    }
+
+    /**
+     * A time of day as the form sends it: HH:MM or HH:MM:SS, hours 00-23,
+     * minutes and seconds 00-59. The format alone let "12:60" or "25:00"
+     * through, and MariaDB in strict mode refused the write with a 500
+     * instead of the form showing its validation error.
+     */
+    public static function isValidEventTime(string $time): bool
+    {
+        return preg_match('/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/D', $time) === 1;
     }
 }
