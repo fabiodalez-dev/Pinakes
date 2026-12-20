@@ -5,6 +5,8 @@
 $title = "Libri";
 $libri = $data['libri'];
 $fornitoriFilter = $data['fornitori'] ?? [];
+// #558: wanted titles get a badge and a filter where the desiderata plugin made the column.
+$hasDesiderata = !empty($data['hasDesiderata']);
 // A positive integer or 0: (int) on an array or "3abc" would pick a supplier by accident.
 $fornitoreUrl = (int) (filter_var($_GET['fornitore'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 0);
 ?>
@@ -112,6 +114,36 @@ ob_start();
                 <i class="fas fa-file-code mr-2"></i><?= __("UNIMARC (.mrc)") ?>
               </a>
               <?php endif; ?>
+            </div>
+          </div>
+
+          <!-- Column chooser (#558): which columns the table shows, kept in this browser -->
+          <div class="relative columns-dropdown">
+            <button class="btn-secondary columns-btn" title="<?= htmlspecialchars(__("Colonne"), ENT_QUOTES, 'UTF-8') ?>" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="columns-menu">
+              <i class="fas fa-columns mr-2" aria-hidden="true"></i><?= __("Colonne") ?><i class="fas fa-chevron-down ml-2 text-xs" aria-hidden="true"></i>
+            </button>
+            <div id="columns-menu" class="columns-menu dropdown-menu hidden absolute right-0 mt-2 w-56 bg-white rounded-lg shadow-lg border border-gray-200 z-10">
+              <?php
+              $columnChoices = [
+                  'status' => __('Stato'),
+                  'media' => __('Tipo Media'),
+                  'cover' => __('Cover'),
+                  'genre' => __('Genere'),
+                  'position' => __('Posizione'),
+                  'year' => __('Anno'),
+                  'copies' => __('Copie'),
+                  'series' => __('Collana'),
+              ];
+              foreach ($columnChoices as $columnName => $columnLabel): ?>
+              <label class="flex items-center gap-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 cursor-pointer<?= $columnName === 'status' ? ' rounded-t-lg' : '' ?>">
+                <input type="checkbox" data-column-toggle="<?= htmlspecialchars($columnName, ENT_QUOTES, 'UTF-8') ?>" class="w-4 h-4 rounded border-gray-300 text-gray-800 focus:ring-gray-500 cursor-pointer" />
+                <span><?= htmlspecialchars($columnLabel, ENT_QUOTES, 'UTF-8') ?></span>
+              </label>
+              <?php endforeach; ?>
+              <hr class="border-gray-200">
+              <button type="button" id="columns-reset" class="flex items-center gap-2 w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-50 rounded-b-lg">
+                <i class="fas fa-undo w-4 text-center" aria-hidden="true"></i><span><?= __("Colonne predefinite") ?></span>
+              </button>
             </div>
           </div>
 
@@ -227,13 +259,28 @@ unset($workspaceHeader);
             </label>
             <select id="stato_filter" class="form-input">
               <option value=""><?= __("Tutti") ?></option>
-              <option value="Disponibile"><?= __("Disponibile") ?></option>
-              <option value="Prestato"><?= __("Prestato") ?></option>
-              <option value="Riservato"><?= __("Riservato") ?></option>
-              <option value="Danneggiato"><?= __("Danneggiato") ?></option>
-              <option value="Perso"><?= __("Perso") ?></option>
+              <option value="disponibile"><?= __("Disponibile") ?></option>
+              <option value="prestato"><?= __("Prestato") ?></option>
+              <option value="prenotato"><?= __("Riservato") ?></option>
+              <option value="non_disponibile"><?= __("Non disponibile") ?></option>
+              <option value="danneggiato"><?= __("Danneggiato") ?></option>
+              <option value="perso"><?= __("Perso") ?></option>
             </select>
           </div>
+
+          <?php if ($hasDesiderata): ?>
+          <!-- Wanted titles (#558) -->
+          <div>
+            <label for="desiderata_filter" class="form-label books-filter-label">
+              <i class="fas fa-hand-holding-heart mr-1"></i><?= __("Desiderata") ?>
+            </label>
+            <select id="desiderata_filter" class="form-input">
+              <option value=""><?= __("Tutti") ?></option>
+              <option value="catalogue"><?= __("Solo in catalogo") ?></option>
+              <option value="wanted"><?= __("Solo desiderati") ?></option>
+            </select>
+          </div>
+          <?php endif; ?>
 
           <!-- Media Type -->
           <div>
@@ -378,6 +425,8 @@ unset($workspaceHeader);
                 <th><?= __("Genere") ?></th>
                 <th><?= __("Posizione") ?></th>
                 <th><?= __("Anno") ?></th>
+                <th><?= __("Copie") ?></th>
+                <th><?= __("Collana") ?></th>
                 <th><?= __("Azioni") ?></th>
               </tr>
             </thead>
@@ -481,12 +530,25 @@ document.addEventListener('DOMContentLoaded', function() {
         menu.classList.add('hidden');
         btn.setAttribute('aria-expanded', 'false');
       });
+      // Escape closes an open menu and stops there: the page-wide Escape
+      // shortcut clears every filter, and dismissing a menu must not (#558).
+      const closeOnEscape = (e) => {
+        if (e.key !== 'Escape' || menu.classList.contains('hidden')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        menu.classList.add('hidden');
+        btn.setAttribute('aria-expanded', 'false');
+        btn.focus();
+      };
+      btn.addEventListener('keydown', closeOnEscape);
+      menu.addEventListener('keydown', closeOnEscape);
     }
   };
 
   setupDropdown('.export-btn', '.export-menu');
   setupDropdown('.import-btn', '.import-menu');
   setupDropdown('.export-btn-mobile', '.export-menu-mobile');
+  setupDropdown('.columns-btn', '.columns-menu');
 
   const urlParams = new URLSearchParams(window.location.search);
   const initialGenere = parseInt(urlParams.get('genere') || urlParams.get('genere_filter') || '0', 10) || 0;
@@ -594,6 +656,33 @@ document.addEventListener('DOMContentLoaded', function() {
     return { cls: 'bg-gray-400', icon: 'fa-question-circle' };
   };
 
+  // #558: wanted titles carry a badge, so they can be told from the books the library holds.
+  const HAS_DESIDERATA = <?= $hasDesiderata ? 'true' : 'false' ?>;
+  const WANTED_LABEL = <?= json_encode(__('Desiderata'), JSON_HEX_TAG) ?>;
+  const wantedBadge = (row) => (HAS_DESIDERATA && row && String(row.is_desiderata) === '1')
+    ? `<div class="mt-1"><span class="pk-wanted-badge inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-700"><i class="fas fa-hand-holding-heart text-[10px]" aria-hidden="true"></i>${escapeHtml(WANTED_LABEL)}</span></div>`
+    : '';
+
+  // #558: the columns the table shows. The choice is the user's and stays in
+  // this browser; a column never chosen follows the default below. Storage
+  // that is full or blocked leaves the defaults and the menu still works.
+  const COLUMN_PREFS_KEY = 'pinakes_books_columns';
+  const COLUMN_DEFAULTS = { status: true, media: true, cover: true, genre: true, position: true, year: true, copies: true, series: false };
+  const readColumnPrefs = () => {
+    try {
+      const v = JSON.parse(localStorage.getItem(COLUMN_PREFS_KEY) || '{}');
+      return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+    } catch { return {}; }
+  };
+  let columnPrefs = readColumnPrefs();
+  const columnVisible = (name) => (typeof columnPrefs[name] === 'boolean' ? columnPrefs[name] : COLUMN_DEFAULTS[name] !== false);
+  const saveColumnPrefs = () => {
+    try {
+      if (Object.keys(columnPrefs).length === 0) localStorage.removeItem(COLUMN_PREFS_KEY);
+      else localStorage.setItem(COLUMN_PREFS_KEY, JSON.stringify(columnPrefs));
+    } catch { /* not kept: the choice lasts until the page is left */ }
+  };
+
   // Recent searches management
   const RECENT_SEARCHES_KEY = 'pinakes_recent_searches';
   const MAX_RECENT_SEARCHES = 10;
@@ -688,6 +777,12 @@ document.addEventListener('DOMContentLoaded', function() {
     searching: false,
     stateSave: true,
     stateDuration: 60 * 60 * 24,
+    // Column visibility is the user's lasting choice (#558), kept apart from
+    // this one-day state: the saved state must not bring back a column the
+    // menu hid, nor hide one it shows.
+    stateSaveParams: function(settings, data) {
+      (data.columns || []).forEach(c => { delete c.visible; });
+    },
     stateLoadCallback: function(settings) {
       // When URL filters are active, reset saved pagination to page 1
       // to avoid "Showing 2501 to 44 of 44" when saved state had a high page offset
@@ -707,6 +802,9 @@ document.addEventListener('DOMContentLoaded', function() {
       }
       if (hasUrlFilter && state) {
         state.start = 0;
+      }
+      if (state && Array.isArray(state.columns)) {
+        state.columns.forEach(c => { if (c) delete c.visible; });
       }
       return state;
     },
@@ -733,7 +831,8 @@ document.addEventListener('DOMContentLoaded', function() {
           anno_to: document.getElementById('anno_to').value,
           collana: collanaFilter,
           tipo_media: document.getElementById('tipo_media_filter').value,
-          fornitore_filter: document.getElementById('fornitore_filter')?.value || 0
+          fornitore_filter: document.getElementById('fornitore_filter')?.value || 0,
+          desiderata_filter: document.getElementById('desiderata_filter')?.value || ''
         };
       },
       dataSrc: function(json) {
@@ -749,10 +848,11 @@ document.addEventListener('DOMContentLoaded', function() {
     columns: [
       { // Checkbox
         data: null,
+        name: 'select',
         orderable: false,
         searchable: false,
         width: '40px',
-        className: 'text-center align-middle',
+        className: 'pk-col-select text-center align-middle',
         render: function(_, __, row) {
           if (!row || row.id == null) return '';
           const checked = selectedBooks.has(row.id) ? 'checked' : '';
@@ -762,10 +862,12 @@ document.addEventListener('DOMContentLoaded', function() {
       },
       { // Status with tooltip
         data: null,
+        name: 'status',
+        visible: columnVisible('status'),
         orderable: false,
         searchable: false,
         width: '50px',
-        className: 'text-center align-middle',
+        className: 'pk-col-status text-center align-middle',
         render: function(_, __, row) {
           if (!row) return '<span class="text-gray-400">-</span>';
           const statusMeta = getStatusMeta(row.stato);
@@ -787,10 +889,12 @@ document.addEventListener('DOMContentLoaded', function() {
       },
       { // Media type icon
         data: 'tipo_media',
+        name: 'media',
+        visible: columnVisible('media'),
         orderable: false,
         searchable: false,
         width: '30px',
-        className: 'text-center align-middle',
+        className: 'pk-col-media text-center align-middle',
         render: function(data) {
           const icons = { libro: 'fa-book', disco: 'fa-compact-disc', audiolibro: 'fa-headphones', dvd: 'fa-film', altro: 'fa-box' };
           const labels = { libro: <?= json_encode(__('Libro'), JSON_HEX_TAG) ?>, disco: <?= json_encode(__('Disco'), JSON_HEX_TAG) ?>, audiolibro: <?= json_encode(__('Audiolibro'), JSON_HEX_TAG) ?>, dvd: <?= json_encode(__('Film e video'), JSON_HEX_TAG) ?>, altro: <?= json_encode(__('Altro'), JSON_HEX_TAG) ?> };
@@ -800,10 +904,12 @@ document.addEventListener('DOMContentLoaded', function() {
       },
       { // Cover
         data: 'copertina_url',
+        name: 'cover',
+        visible: columnVisible('cover'),
         orderable: false,
         searchable: false,
         width: '60px',
-        className: 'text-center align-middle',
+        className: 'pk-col-cover text-center align-middle',
         render: function(data, type, row) {
           if (!row) return '<div class="w-12 h-16 mx-auto bg-gray-100 rounded"></div>';
           const rawUrl = data || '/uploads/copertine/placeholder.jpg';
@@ -816,8 +922,9 @@ document.addEventListener('DOMContentLoaded', function() {
       },
       { // Info
         data: null,
+        name: 'title',
         width: '250px',
-        className: 'align-top',
+        className: 'pk-col-info align-top',
         render: function(_, type, row) {
           if (!row) return '<span class="text-gray-400">-</span>';
           const titolo = escapeHtml(row.titolo || window.__('Senza titolo'));
@@ -853,14 +960,16 @@ document.addEventListener('DOMContentLoaded', function() {
             : `<span class="font-medium text-gray-900 line-clamp-2 leading-tight">${titolo}</span>`;
           return `<div class="min-w-0">
             ${titleLink}
-            ${sottotitolo}${autoriHtml}${editoreHtml}${isbnHtml}
+            ${sottotitolo}${wantedBadge(row)}${autoriHtml}${editoreHtml}${isbnHtml}
           </div>`;
         }
       },
       { // Genre
         data: 'genere_display',
+        name: 'genre',
+        visible: columnVisible('genre'),
         width: '120px',
-        className: 'text-sm align-middle',
+        className: 'pk-col-genre text-sm align-middle',
         render: function(data) {
           const str = (data || '').toString().trim();
           if (!str) return '<span class="text-gray-400 text-xs">-</span>';
@@ -872,8 +981,10 @@ document.addEventListener('DOMContentLoaded', function() {
       },
       { // Position
         data: 'posizione_display',
+        name: 'position',
+        visible: columnVisible('position'),
         width: '120px',
-        className: 'text-xs align-middle',
+        className: 'pk-col-position text-xs align-middle',
         render: function(data) {
           const str = String(data || '').trim();
           if (!str || str === 'N/D') return '<span class="text-gray-400 text-xs">-</span>';
@@ -883,19 +994,49 @@ document.addEventListener('DOMContentLoaded', function() {
       },
       { // Year
         data: 'anno_pubblicazione_formatted',
+        name: 'year',
+        visible: columnVisible('year'),
         width: '60px',
-        className: 'text-center align-middle',
+        className: 'pk-col-year text-center align-middle',
         render: function(data, type, row) {
           if (!row || !data) return '<span class="text-gray-400">-</span>';
           return `<span class="text-xs font-mono text-gray-600">${escapeHtml(data)}</span>`;
         }
       },
+      { // Copies (#558): available out of total, as on the book page
+        data: null,
+        name: 'copies',
+        visible: columnVisible('copies'),
+        width: '70px',
+        className: 'pk-col-copies text-center align-middle',
+        render: function(_, type, row) {
+          if (!row) return '<span class="text-gray-400">-</span>';
+          const total = parseInt(row.copie_totali, 10) || 0;
+          const available = parseInt(row.copie_disponibili, 10) || 0;
+          const label = escapeHtml(<?= json_encode(__('%1$d copie disponibili su %2$d'), JSON_HEX_TAG) ?>.replace('%1$d', String(available)).replace('%2$d', String(total)));
+          return `<span class="text-xs font-mono ${total === 0 ? 'text-gray-400' : 'text-gray-600'}" title="${label}" aria-label="${label}">${available} / ${total}</span>`;
+        }
+      },
+      { // Series (#558), with its number
+        data: 'collana',
+        name: 'series',
+        visible: columnVisible('series'),
+        width: '120px',
+        className: 'pk-col-series text-xs align-middle',
+        render: function(data, type, row) {
+          const series = String(data || '').trim();
+          if (!row || !series) return '<span class="text-gray-400 text-xs">-</span>';
+          const number = String(row.numero_serie || '').trim();
+          return `<div class="text-xs leading-tight"><div class="font-medium text-gray-700">${escapeHtml(series)}</div>${number ? `<div class="text-gray-500">${escapeHtml(<?= json_encode(__('n. %s'), JSON_HEX_TAG) ?>.replace('%s', () => number))}</div>` : ''}</div>`;
+        }
+      },
       { // Actions
         data: 'id',
+        name: 'actions',
         orderable: false,
         searchable: false,
         width: '100px',
-        className: 'text-center align-middle',
+        className: 'pk-col-actions text-center align-middle',
         render: function(data, type, row) {
           if (!row || data == null) return '<span class="text-gray-400">-</span>';
           const safeActionId = parseInt(data, 10);
@@ -942,6 +1083,33 @@ document.addEventListener('DOMContentLoaded', function() {
     window.showImageModal(bookData);
   });
 
+  // Column menu (#558)
+  const columnsMenu = document.getElementById('columns-menu');
+  if (columnsMenu) {
+    // A click inside the menu (a box, its label) must not close it.
+    columnsMenu.addEventListener('click', (e) => e.stopPropagation());
+    const syncColumnMenu = () => {
+      columnsMenu.querySelectorAll('[data-column-toggle]').forEach(cb => {
+        cb.checked = table.column(cb.dataset.columnToggle + ':name').visible();
+      });
+    };
+    columnsMenu.addEventListener('change', (e) => {
+      const cb = e.target.closest('[data-column-toggle]');
+      if (!cb) return;
+      const name = cb.dataset.columnToggle;
+      table.column(name + ':name').visible(cb.checked);
+      columnPrefs[name] = cb.checked;
+      saveColumnPrefs();
+    });
+    document.getElementById('columns-reset').addEventListener('click', () => {
+      columnPrefs = {};
+      saveColumnPrefs();
+      Object.keys(COLUMN_DEFAULTS).forEach(name => table.column(name + ':name').visible(COLUMN_DEFAULTS[name]));
+      syncColumnMenu();
+    });
+    syncColumnMenu();
+  }
+
   // Filter event handlers
   const reloadDebounced = debounce(() => {
     const searchText = document.getElementById('search_text').value;
@@ -952,7 +1120,7 @@ document.addEventListener('DOMContentLoaded', function() {
     updateActiveFilters();
   });
 
-  ['search_text', 'search_isbn', 'stato_filter', 'tipo_media_filter', 'fornitore_filter', 'acq_from', 'acq_to', 'anno_from', 'anno_to'].forEach(id => {
+  ['search_text', 'search_isbn', 'stato_filter', 'tipo_media_filter', 'fornitore_filter', 'desiderata_filter', 'acq_from', 'acq_to', 'anno_from', 'anno_to'].forEach(id => {
     const el = document.getElementById(id);
     if (el) {
       el.addEventListener('input', reloadDebounced);
@@ -988,8 +1156,14 @@ document.addEventListener('DOMContentLoaded', function() {
       filters.push({ key: 'editore', label: `${<?= json_encode(__("Editore"), JSON_HEX_TAG) ?>}: ${editore}`, icon: 'fa-building' });
     }
 
-    const stato = document.getElementById('stato_filter').value;
-    if (stato) filters.push({ key: 'stato_filter', label: `${<?= json_encode(__("Stato"), JSON_HEX_TAG) ?>}: ${stato}`, icon: 'fa-info-circle' });
+    // The chip names the status as the menu does, not by its stored value.
+    const statoSel = document.getElementById('stato_filter');
+    if (statoSel.value) filters.push({ key: 'stato_filter', label: `${<?= json_encode(__("Stato"), JSON_HEX_TAG) ?>}: ${statoSel.options[statoSel.selectedIndex].text}`, icon: 'fa-info-circle' });
+
+    const desiderataSel = document.getElementById('desiderata_filter');
+    if (desiderataSel && desiderataSel.value) {
+      filters.push({ key: 'desiderata_filter', label: desiderataSel.options[desiderataSel.selectedIndex].text, icon: 'fa-hand-holding-heart' });
+    }
 
     const tipoMedia = document.getElementById('tipo_media_filter').value;
     if (tipoMedia) filters.push({ key: 'tipo_media_filter', label: `${<?= json_encode(__("Tipo Media"), JSON_HEX_TAG) ?>}: ${tipoMedia}`, icon: 'fa-compact-disc' });
@@ -1028,6 +1202,7 @@ document.addEventListener('DOMContentLoaded', function() {
     else if (key === 'stato_filter') document.getElementById('stato_filter').value = '';
     else if (key === 'tipo_media_filter') document.getElementById('tipo_media_filter').value = '';
     else if (key === 'fornitore_filter') document.getElementById('fornitore_filter').value = '';
+    else if (key === 'desiderata_filter') document.getElementById('desiderata_filter').value = '';
     else if (key === 'genere') { document.getElementById('filter_genere').value = ''; document.getElementById('genere_id').value = ''; genereUrlFilter = 0; sottogenereUrlFilter = 0; }
     table.ajax.reload();
     updateActiveFilters();
@@ -1035,7 +1210,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
   // Clear all filters
   document.getElementById('clear-filters').addEventListener('click', function() {
-    ['search_text', 'search_isbn', 'stato_filter', 'tipo_media_filter', 'fornitore_filter', 'acq_from', 'acq_to', 'anno_from', 'anno_to', 'filter_autore', 'filter_editore', 'filter_genere', 'filter_posizione'].forEach(id => {
+    ['search_text', 'search_isbn', 'stato_filter', 'tipo_media_filter', 'fornitore_filter', 'desiderata_filter', 'acq_from', 'acq_to', 'anno_from', 'anno_to', 'filter_autore', 'filter_editore', 'filter_genere', 'filter_posizione'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.value = '';
     });
@@ -1657,6 +1832,7 @@ document.addEventListener('DOMContentLoaded', function() {
             </div>
             <div class="p-3 mt-auto">
               <h3 class="font-medium text-sm text-gray-900 line-clamp-2 leading-tight">${titolo}</h3>
+              ${wantedBadge(book)}
               <p class="text-xs text-gray-500 mt-1 line-clamp-1">${autori}</p>
               ${anno ? `<p class="text-xs text-gray-400 mt-0.5">${anno}</p>` : ''}
             </div>
@@ -1895,7 +2071,7 @@ table#libri-table { border: 1px solid #e5e7eb; width: 100% !important; }
 #libri-table tbody tr:hover { background: #f9fafb; }
 
 /* Info column text wrapping */
-#libri-table tbody td:nth-child(5) { overflow-wrap: anywhere; white-space: normal !important; }
+#libri-table tbody td.pk-col-info { overflow-wrap: anywhere; white-space: normal !important; }
 
 .dataTables_wrapper .dataTables_length select,
 .dt-container .dt-length select { background:#fff; border:1px solid #d1d5db; border-radius:var(--radius); font-size:.875rem; padding:.375rem 2rem .375rem .5rem; }
@@ -1930,22 +2106,23 @@ table#libri-table { border: 1px solid #e5e7eb; width: 100% !important; }
 
 @media (max-width: 639px) {
   #libri-table { table-layout: fixed; min-width: 0 !important; max-width: 100%; }
-  #libri-table col:nth-child(3), #libri-table col:nth-child(4), #libri-table col:nth-child(6), #libri-table col:nth-child(7), #libri-table col:nth-child(8),
-  #libri-table th:nth-child(3), #libri-table td:nth-child(3),
-  #libri-table th:nth-child(4), #libri-table td:nth-child(4),
-  #libri-table th:nth-child(6), #libri-table td:nth-child(6),
-  #libri-table th:nth-child(7), #libri-table td:nth-child(7),
-  #libri-table th:nth-child(8), #libri-table td:nth-child(8) { display: none; }
-  #libri-table col:first-child, #libri-table th:first-child, #libri-table td:first-child { width:2.5rem !important; padding:.55rem .2rem !important; }
-  #libri-table col:nth-child(2), #libri-table th:nth-child(2), #libri-table td:nth-child(2) { width:2.75rem !important; padding:.55rem .2rem !important; }
-  #libri-table col:nth-child(5), #libri-table th:nth-child(5), #libri-table td:nth-child(5) { width:auto !important; min-width:0; padding:.55rem .35rem !important; }
-  #libri-table col:last-child, #libri-table th:last-child, #libri-table td:last-child { width:3.25rem !important; padding:.55rem .2rem !important; }
+  /* Each column is named by its class (cells) and by data-dt-column (the
+     <col>, which DataTables numbers by definition order, hidden columns
+     included): 2 media, 3 cover, 5 genre, 6 position, 7 year, 8 copies,
+     9 series. A position count would shift as soon as the column menu hides
+     a column. */
+  #libri-table :is(col[data-dt-column="2"], col[data-dt-column="3"], col[data-dt-column="5"], col[data-dt-column="6"], col[data-dt-column="7"], col[data-dt-column="8"], col[data-dt-column="9"]),
+  #libri-table :is(th, td):is(.pk-col-media, .pk-col-cover, .pk-col-genre, .pk-col-position, .pk-col-year, .pk-col-copies, .pk-col-series) { display: none; }
+  #libri-table col[data-dt-column="0"], #libri-table :is(th, td).pk-col-select { width:2.5rem !important; padding:.55rem .2rem !important; }
+  #libri-table col[data-dt-column="1"], #libri-table :is(th, td).pk-col-status { width:2.75rem !important; padding:.55rem .2rem !important; }
+  #libri-table col[data-dt-column="4"], #libri-table :is(th, td).pk-col-info { width:auto !important; min-width:0; padding:.55rem .35rem !important; }
+  #libri-table col[data-dt-column="10"], #libri-table :is(th, td).pk-col-actions { width:3.25rem !important; padding:.55rem .2rem !important; }
   /* The three row actions keep the size of every admin list (admin-ui.css),
      one under the other: side by side they took a third of the row and stuck
      out of the table. */
-  #libri-table td:last-child > div { flex-direction:column; gap:.3rem; }
+  #libri-table td.pk-col-actions > div { flex-direction:column; gap:.3rem; }
   /* With the room the actions gave back, a title and subtitle read in full. */
-  #libri-table td:nth-child(5) :is(.line-clamp-1, .line-clamp-2) { display:block; -webkit-line-clamp:unset; overflow:visible; overflow-wrap:anywhere; }
+  #libri-table td.pk-col-info :is(.line-clamp-1, .line-clamp-2) { display:block; -webkit-line-clamp:unset; overflow:visible; overflow-wrap:anywhere; }
 
   .dataTables_wrapper .dataTables_length,
   .dataTables_wrapper .dataTables_info,
