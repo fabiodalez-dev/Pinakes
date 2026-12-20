@@ -150,6 +150,8 @@
 - /vendor/**/vendor/
 # PHPMailer's standalone OAuth token helper is a web-runnable script, not library code
 - /vendor/phpmailer/phpmailer/get_oauth_token.php
+# slim/psr7 1.9 ships its own PHPUnit suite (no export-ignore): not library code
+- /vendor/slim/psr7/tests/
 
 # Testing (root level only — don't strip vendor test utilities)
 - .phpunit.result.cache

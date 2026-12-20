@@ -27,7 +27,12 @@
       "php": "8.2.0"
     },
     "optimize-autoloader": true,
-    "apcu-autoloader": true
+    "apcu-autoloader": true,
+    "audit": {
+      "ignore": {
+        "PKSA-2q83-1815-s24b": "TCPDF SSRF via redirects when TCPDF itself fetches a remote resource; fixed only in TCPDF 7, a different engine whose fonts must be generated at install time. Pinakes never hands TCPDF a URL: the only remote image (a logo URL in the receipts) is fetched through SsrfGuard and passed as bytes (tests/loan-pdf-remote-logo.unit.php). Remove when TCPDF 7 lands."
+      }
+    }
   },
   "autoload": {
     "psr-4": {

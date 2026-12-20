@@ -10,11 +10,13 @@ declare(strict_types=1);
 
 namespace Slim\Middleware;
 
+use DOMDocument;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use RuntimeException;
+use SimpleXMLElement;
 
 use function count;
 use function explode;
@@ -26,7 +28,8 @@ use function libxml_clear_errors;
 use function libxml_disable_entity_loader;
 use function libxml_use_internal_errors;
 use function parse_str;
-use function simplexml_load_string;
+use function simplexml_import_dom;
+use function strstr;
 use function strtolower;
 use function trim;
 
@@ -109,6 +112,13 @@ class BodyParsingMiddleware implements MiddlewareInterface
 
         $this->registerBodyParser('application/x-www-form-urlencoded', static function ($input) {
             /** @var string $input */
+
+            // Truncate at the first NUL byte, as parse_str() throws a ValueError on them since PHP 8.6
+            $beforeNulByte = strstr($input, "\0", true);
+            if ($beforeNulByte !== false) {
+                $input = $beforeNulByte;
+            }
+
             parse_str($input, $data);
 
             return $data;
@@ -117,19 +127,20 @@ class BodyParsingMiddleware implements MiddlewareInterface
         $xmlCallable = static function ($input) {
             /** @var string $input */
 
-            $backup = self::disableXmlEntityLoader(true);
-            $backup_errors = libxml_use_internal_errors(true);
-            $result = simplexml_load_string($input);
-
-            self::disableXmlEntityLoader($backup);
-            libxml_clear_errors();
-            libxml_use_internal_errors($backup_errors);
-
-            if ($result === false) {
+            if (trim($input) === '') {
                 return null;
             }
 
-            return $result;
+            $backup = self::disableXmlEntityLoader(true);
+            $backup_errors = libxml_use_internal_errors(true);
+
+            try {
+                return self::parseXml($input);
+            } finally {
+                self::disableXmlEntityLoader($backup);
+                libxml_clear_errors();
+                libxml_use_internal_errors($backup_errors);
+            }
         };
 
         $this->registerBodyParser('application/xml', $xmlCallable);
@@ -184,6 +195,20 @@ class BodyParsingMiddleware implements MiddlewareInterface
         }
 
         return null;
+    }
+
+    private static function parseXml(string $input): ?SimpleXMLElement
+    {
+        $document = new DOMDocument();
+        if (!$document->loadXML($input)) {
+            return null;
+        }
+
+        if ($document->doctype !== null && $document->doctype->entities->length > 0) {
+            return null;
+        }
+
+        return simplexml_import_dom($document);
     }
 
     protected static function disableXmlEntityLoader(bool $disable): bool
