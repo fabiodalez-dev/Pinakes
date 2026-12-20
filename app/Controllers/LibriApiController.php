@@ -181,6 +181,11 @@ class LibriApiController
             } elseif ($desiderata === 'wanted') {
                 $where .= ' AND l.is_desiderata = 1';
             }
+        } elseif ($desiderata === 'wanted') {
+            // No column (or it cannot be confirmed): no book is wanted. Answering
+            // with the whole catalogue would put held books under "Only wanted",
+            // where a bulk action could pick them up.
+            $where .= ' AND 1 = 0';
         }
 
         $orderBy = 'ORDER BY ' . self::orderByClause($q);

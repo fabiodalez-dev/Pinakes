@@ -128,6 +128,10 @@ if ($hasWanted) {
     Exact501::same('1', (string) $wantedRow['is_desiderata'], 'a wanted row carries the flag the badge reads');
     Exact501::finish(10 + 12 + 7);
 } else {
-    echo "SKIP C: no is_desiderata column (desiderata plugin never set up)\n";
-    Exact501::finish(10 + 12);
+    // No column: no book is wanted. "Only wanted" must not fall back to the
+    // whole catalogue, where a bulk action would pick up held books.
+    Exact501::same([], $idsOf($list(['desiderata_filter' => 'wanted'])), 'without the column, the wanted filter lists no book');
+    Exact501::same($sorted([$wanted, $heldNone, $reserved, $second]), $idsOf($list(['desiderata_filter' => 'catalogue'])), 'without the column, the catalogue filter lists every book');
+    // A and B run 24 checks without the column (the old 10 + 12 was never exercised).
+    Exact501::finish(24 + 2);
 }
