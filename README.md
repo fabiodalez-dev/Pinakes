@@ -25,13 +25,11 @@ Pinakes is a self-hosted, full-featured ILS for schools, municipalities, and pri
 [![Documentation](https://img.shields.io/badge/Documentazione-Docsify-4285f4?style=for-the-badge&logo=readthedocs&logoColor=white)](https://fabiodalez-dev.github.io/Pinakes/)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/fabiodalez)
 
-## What's New in v0.9.7
+## What's New in v0.9.8
 
-**A review of every application flow, end to end.** I followed each flow of 0.9.6 from the first request to the last write and fixed every finding that held up, each with a test that fails on the old code ([#552](https://github.com/fabiodalez-dev/Pinakes/pull/552)). Private mode and the maintenance page no longer let a logged-out visitor learn a book's title; suspending or deleting an account signs it out everywhere, the last administrator can no longer be removed, and sign-in is limited per account and address without ever locking an account; loan and reservation limits hold under concurrent requests; a failed update rolls back the whole application, plugins and front controllers included.
+**Security updates, and a books list you can shape.** Guzzle, Slim, slim/psr7, symfony/html-sanitizer, phpdotenv and Carbon move to the versions that fix the advisories published between 11 and 19 December ([#563](https://github.com/fabiodalez-dev/Pinakes/pull/563)). The loan and payment receipts no longer let TCPDF fetch a remote logo itself: Pinakes downloads it with the checks it uses for book covers. In the admin books list, wanted titles carry the Desiderata badge and have their own filter, and a Columns menu adds Copies and Series ([#558](https://github.com/fabiodalez-dev/Pinakes/issues/558)). On MariaDB an event saved without a time no longer ends in an error 500, and a time or date that does not exist is refused by the form ([#564](https://github.com/fabiodalez-dev/Pinakes/pull/564)).
 
-**New for the library desk.** An administrator can let operators lend to themselves with the "Loans on own account" permission in `/admin/roles`, off until you turn it on ([#555](https://github.com/fabiodalez-dev/Pinakes/issues/555)). The long admin lists have a pager above the table and return to the first row after a page change ([#544](https://github.com/fabiodalez-dev/Pinakes/issues/544)), the filter chip of the public catalogue shows the genre name ([#547](https://github.com/fabiodalez-dev/Pinakes/issues/547)), and an ICS closure that repeats every year can skip single years. CSV and LibraryThing imports no longer overwrite an unrelated book or a cover uploaded by hand, and the popup at the end speaks the administrator's language ([#551](https://github.com/fabiodalez-dev/Pinakes/pull/551)). SRU 2.0 and OAI-PMH work with more third-party clients.
-
-**Before you update.** Two migrations run from 0.9.6: `migrate_0.9.7-beta.2.sql` adds a column to the closures calendar and `migrate_0.9.7-beta.3.sql` repairs existing data. An installation that chose SMTP in the installer and never saved the Email tab sends through SMTP from now on. PHPMailer is at 7.4.1 and DOMPurify at 3.5.1, for advisories published in the first days of December. The upgrade notes and the full list are in [CHANGELOG.md](CHANGELOG.md).
+**Before you update.** No migration and no new setting. A library logo set to a URL appears on receipts only when it is a JPEG or a PNG. The full list is in [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -57,13 +55,13 @@ The showcase contains 50 catalogue books, 8 desiderata, 3 periodicals with 10 is
 
 Highlights of the two releases before the current one are below; the README never lists more than the last three versions. The full version-by-version history lives in **[CHANGELOG.md](CHANGELOG.md)**.
 
+### v0.9.7
+
+**A review of every application flow, end to end** ([#552](https://github.com/fabiodalez-dev/Pinakes/pull/552)): private mode no longer reveals a book's title, suspending an account signs it out everywhere, loan limits hold under concurrent requests and a failed update rolls back plugins too. New "Loans on own account" permission ([#555](https://github.com/fabiodalez-dev/Pinakes/issues/555)), a pager above the admin lists ([#544](https://github.com/fabiodalez-dev/Pinakes/issues/544)), safer CSV and LibraryThing imports. Migrations `migrate_0.9.7-beta.2.sql` and `migrate_0.9.7-beta.3.sql`; upgrade notes in **[CHANGELOG.md](CHANGELOG.md)**.
+
 ### v0.9.6
 
 **A security release, and films catalogued as films.** Everything a full security audit of 0.9.5 confirmed is fixed, each with a regression test ([#536](https://github.com/fabiodalez-dev/Pinakes/pull/536), [#537](https://github.com/fabiodalez-dev/Pinakes/pull/537), [#538](https://github.com/fabiodalez-dev/Pinakes/pull/538)), public API keys are stored as a SHA-256 hash, and the `dvd` media type becomes "Film e video" with running time, cast, subtitles, age rating and region code ([#539](https://github.com/fabiodalez-dev/Pinakes/issues/539)). Migration `migrate_0.9.6.sql`; read the upgrade notes in **[CHANGELOG.md](CHANGELOG.md)** before updating.
-
-### v0.9.5
-
-**Loans and reservations, audited with 120 new browser scenarios.** A book whose reader is late can be reserved as a place in the queue, the staff page to edit a reservation works again, staff can cancel a loan booked for a later date, and a closure deleted by mistake can give back the days it added to the loans ([#533](https://github.com/fabiodalez-dev/Pinakes/pull/533)). Mobile API 1.12.1. No migration. Full details in **[CHANGELOG.md](CHANGELOG.md)**.
 
 Older releases are in **[CHANGELOG.md](CHANGELOG.md)**.
 
