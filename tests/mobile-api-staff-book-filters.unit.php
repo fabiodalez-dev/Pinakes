@@ -142,13 +142,33 @@ Exact501::same(
 Exact501::same(false, in_array($wanted, $publicIds, true) && $hasWanted, 'the public catalogue still hides the wanted title');
 
 // ── D. discovery ──────────────────────────────────────────────────────────
-$health = (string) file_get_contents($plugin . '/Controllers/HealthController.php');
-Exact501::same(1, preg_match("/'staff_book_filters'\\s*=>\\s*true/", $health), '/health advertises staff_book_filters');
-$doc = (string) file_get_contents($plugin . '/Support/StaffOpenApi.php');
+// Ask the controllers, as the app does: a flag left only in a comment, or
+// StaffOpenApi no longer merged into the document, must fail here.
+require_once dirname($plugin) . '/MobileApiPlugin.php';
+$healthRes = (new \App\Plugins\MobileApi\Controllers\HealthController($db))
+    ->index((new ServerRequestFactory())->createServerRequest('GET', '/api/v1/health'), new Response());
+$healthBody = json_decode((string) $healthRes->getBody(), true, 512, JSON_THROW_ON_ERROR);
 Exact501::same(
-    [1, 1, 1],
-    [preg_match("/\\\$query\\('status'/", $doc), preg_match("/\\\$query\\('wanted'/", $doc), preg_match("/'staff_book_filters'/", $doc)],
-    'the OpenAPI document lists both parameters and the health flag'
+    [200, true],
+    [$healthRes->getStatusCode(), $healthBody['data']['features']['staff_book_filters'] ?? null],
+    '/health advertises staff_book_filters'
+);
+$docRes = (new \App\Plugins\MobileApi\Controllers\OpenApiController(null))
+    ->document((new ServerRequestFactory())->createServerRequest('GET', 'https://library.example.org/api/v1/openapi.json'), new Response());
+$openApi = json_decode((string) $docRes->getBody(), true, 512, JSON_THROW_ON_ERROR);
+$bookParams = array_map(
+    static fn (array $p): string => (string) ($p['name'] ?? ''),
+    $openApi['paths']['/staff/books']['get']['parameters'] ?? []
+);
+Exact501::same(
+    [200, true, true, true],
+    [
+        $docRes->getStatusCode(),
+        in_array('status', $bookParams, true),
+        in_array('wanted', $bookParams, true),
+        str_contains(json_encode($openApi, JSON_THROW_ON_ERROR), '"staff_book_filters"'),
+    ],
+    'the OpenAPI document served lists both parameters and the health flag'
 );
 $manifest = json_decode((string) file_get_contents(dirname($plugin) . '/plugin.json'), true, 512, JSON_THROW_ON_ERROR);
 Exact501::same(true, version_compare((string) $manifest['version'], '1.13.0', '>='), 'the plugin says Mobile API 1.13.0 or later');
