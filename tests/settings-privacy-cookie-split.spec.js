@@ -125,8 +125,13 @@ async function loginAsAdmin(page) {
   }
 }
 
+// Not "networkidle": every admin page asks /admin/updates/available, which
+// queries GitHub from the server with timeouts up to 30 s. On a runner with a
+// slow network the page never went idle and the test timed out at 120 s
+// (flaky on #563, shard 4). The page's own load event and the form are what
+// the test needs.
 async function openPrivacyTab(page) {
-  await page.goto(`${BASE}/admin/settings?tab=privacy`, { waitUntil: 'networkidle' });
+  await page.goto(`${BASE}/admin/settings?tab=privacy`, { waitUntil: 'load' });
   await page.locator('form[action*="settings/privacy"]').first().waitFor({ timeout: 15000 });
 }
 
@@ -134,7 +139,8 @@ async function openPrivacyTab(page) {
 async function submitForm(page, actionFragment) {
   await page.evaluate(() => { if (window.tinymce) { window.tinymce.triggerSave(); } });
   await Promise.all([
-    page.waitForLoadState('networkidle'),
+    // The POST redirects back to the tab: wait for that document to load.
+    page.waitForEvent('load'),
     page.evaluate((fragment) => {
       const form = document.querySelector(`form[action*="${fragment}"]`);
       form.querySelector('button[type="submit"]').click();

@@ -2,6 +2,21 @@
 
 Full version-by-version history for Pinakes. The README shows only the last three releases; everything older lives here.
 
+## [0.9.8]
+
+Security updates for the advisories published between 11 and 19 December, the books list requested in [#558](https://github.com/fabiodalez-dev/Pinakes/issues/558), and a fix for events on MariaDB. No migration.
+
+- **Security updates** ([#563](https://github.com/fabiodalez-dev/Pinakes/pull/563)): Guzzle 7.19.1, Slim 4.16.2, slim/psr7 1.9.0, symfony/html-sanitizer 6.4.53, vlucas/phpdotenv 5.8.1 and Carbon 3.15.2. The two high-severity advisories are in Guzzle (a proxy header used as the HTTP proxy) and in Slim's XML body parser; Pinakes does not use that parser, nor Slim's `_METHOD` override, so nothing else changes in how it answers.
+- **PDF receipts and TCPDF**: TCPDF before 7.0 follows redirects to any host when it loads a remote file itself (PKSA-2q83-1815-s24b). The only place Pinakes gave it an address was the library logo on loan and payment receipts, when the logo is set to a URL. Pinakes now downloads that logo itself, with the same checks it applies to book covers (every redirect checked, no private or internal address), and hands TCPDF the image, so TCPDF never connects anywhere. A logo that cannot be downloaded or is not a JPEG or a PNG, or that arrives when TCPDF's cache folder is missing or not writable, is left out of the receipt, which is still produced, and the reason is written to the application log with the logo's host only. The fix upstream is TCPDF 7, a new engine whose fonts are generated at install time; until Pinakes moves to it, `composer audit` is told to ignore this one advisory, with the reason written in `composer.json`.
+- **Books list** ([#558](https://github.com/fabiodalez-dev/Pinakes/issues/558), [#560](https://github.com/fabiodalez-dev/Pinakes/pull/560)): with the Desiderata plugin on, a wanted title carries the plugin's badge in the table and in the grid, and a new **Wanted** filter shows only wanted titles or only the books the library holds. A **Columns** menu next to Export chooses the columns of the table, and keeps the choice in the browser; two columns are new, **Copies** (available out of total) and **Series** (with its number, off by default), and both sort. The status filter matched no book for "Reserved" and could not select unavailable books; it now offers the stored statuses, "Not available" included.
+- **Events** ([#564](https://github.com/fabiodalez-dev/Pinakes/pull/564)): on MariaDB, which runs in strict mode by default, saving an event with the time left empty answered with an error 500. An empty time is now "no time". A time or a date that does not exist, such as 25:00 or 31 February, is refused with the form's message instead of an error page; a write the database refuses (for example a title over its length) shows the form's error instead of a 500; and an event the server refuses, on creation or on edit, no longer leaves its uploaded image on disk.
+- **Tests** ([#565](https://github.com/fabiodalez-dev/Pinakes/pull/565)): three browser tests waited a fixed time or for the network to go quiet and failed now and then on a busy machine; they now wait for what they check.
+
+### Upgrade notes
+
+- No database migration, no new setting.
+- A library logo set to a URL appears on receipts only when it is a JPEG or a PNG. A logo stored on the server is unchanged.
+
 ## [0.9.7]
 
 First stable release of the 0.9.7 cycle. It contains everything in 0.9.7-beta.1, beta.2, beta.3 and beta.4 below; the code is the same as beta.4. Upgrading from 0.9.6 runs two migrations, `migrate_0.9.7-beta.2.sql` (one new column for the annual exceptions of the closures calendar) and `migrate_0.9.7-beta.3.sql` (data only); both can run twice without harm. Upgrading from beta.3 or beta.4 runs none.

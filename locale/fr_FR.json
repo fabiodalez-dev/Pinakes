@@ -9482,5 +9482,8 @@
   "Patch post-installazione: SQL non applicato: %s": "Correctif post-installation : SQL non appliqué : %s",
   "Prestiti sul proprio account": "Emprunts sur son propre compte",
   "Il ruolo «%s»: «Prestiti sul proprio account» richiede anche «Gestione prestiti».": "Le rôle « %s » : « Emprunts sur son propre compte » nécessite aussi « Gestion des emprunts ».",
-  "Prestiti sul proprio account permette a un operatore di registrare prestiti, prenotazioni, restituzioni, rinnovi e movimenti di cassa a proprio nome. Senza questo permesso deve chiederlo a un altro operatore o a un amministratore. Richiede Gestione prestiti; per lo Staff si attiva dalla sua riga.": "Emprunts sur son propre compte permet à un opérateur d’enregistrer à son propre nom des emprunts, des réservations, des retours, des prolongations et des mouvements de caisse. Sans ce droit, il doit le demander à un autre opérateur ou à un administrateur. Il nécessite Gestion des emprunts ; pour l’Équipe, il s’active depuis sa ligne."
+  "Prestiti sul proprio account permette a un operatore di registrare prestiti, prenotazioni, restituzioni, rinnovi e movimenti di cassa a proprio nome. Senza questo permesso deve chiederlo a un altro operatore o a un amministratore. Richiede Gestione prestiti; per lo Staff si attiva dalla sua riga.": "Emprunts sur son propre compte permet à un opérateur d’enregistrer à son propre nom des emprunts, des réservations, des retours, des prolongations et des mouvements de caisse. Sans ce droit, il doit le demander à un autre opérateur ou à un administrateur. Il nécessite Gestion des emprunts ; pour l’Équipe, il s’active depuis sa ligne.",
+  "Solo in catalogo": "Catalogue uniquement",
+  "Solo desiderati": "Livres recherchés uniquement",
+  "Colonne predefinite": "Colonnes par défaut"
 }

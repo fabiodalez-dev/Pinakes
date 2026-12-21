@@ -65,8 +65,11 @@ test.describe.serial('Public Frontend', () => {
   test.afterAll(async () => { await context.close(); });
 
   test('Test 1: Catalog page loads with search and grid', async () => {
-    const resp = await page.goto(`${BASE}/catalogo`);
-    await page.waitForLoadState('networkidle');
+    // Not "networkidle": the catalogue keeps loading covers and asks its own
+    // API, and on a busy runner the network never went quiet before the 120 s
+    // timeout (flaky locally while preparing 0.9.8). What the test needs is the
+    // count, so it waits on the count.
+    const resp = await page.goto(`${BASE}/catalogo`, { waitUntil: 'domcontentloaded' });
 
     // Verify page loads successfully
     expect(resp.status()).toBe(200);
@@ -80,16 +83,14 @@ test.describe.serial('Public Frontend', () => {
     await expect(totalCount).toBeVisible({ timeout: 5000 });
 
     // Verify total count is a positive number
-    const countText = await totalCount.textContent();
-    expect(parseInt(countText.replace(/\D/g, ''))).toBeGreaterThan(0);
+    const count = async () => parseInt(((await totalCount.textContent()) || '').replace(/\D/g, ''), 10);
+    await expect.poll(count, { timeout: 15000 }).toBeGreaterThan(0);
 
     // Test search via URL parameter (server-side filtering)
-    const searchResp = await page.goto(`${BASE}/catalogo?q=zzz-nonexistent-xyz`);
-    await page.waitForLoadState('networkidle');
+    const searchResp = await page.goto(`${BASE}/catalogo?q=zzz-nonexistent-xyz`, { waitUntil: 'domcontentloaded' });
     expect(searchResp.status()).toBe(200);
     // Count should be 0 for nonsense search
-    const filteredCount = await page.locator('#total-count').textContent();
-    expect(parseInt(filteredCount.replace(/\D/g, ''))).toBe(0);
+    await expect.poll(count, { timeout: 15000 }).toBe(0);
   });
 
   test('Test 2: Public events list loads', async () => {

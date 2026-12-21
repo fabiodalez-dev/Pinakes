@@ -9482,5 +9482,8 @@
   "Patch post-installazione: SQL non applicato: %s": "Post-Installations-Patch: SQL nicht angewendet: %s",
   "Prestiti sul proprio account": "Ausleihen auf das eigene Konto",
   "Il ruolo «%s»: «Prestiti sul proprio account» richiede anche «Gestione prestiti».": "Rolle „%s“: „Ausleihen auf das eigene Konto“ erfordert auch „Ausleihverwaltung“.",
-  "Prestiti sul proprio account permette a un operatore di registrare prestiti, prenotazioni, restituzioni, rinnovi e movimenti di cassa a proprio nome. Senza questo permesso deve chiederlo a un altro operatore o a un amministratore. Richiede Gestione prestiti; per lo Staff si attiva dalla sua riga.": "Ausleihen auf das eigene Konto erlaubt einer Bedienperson, Ausleihen, Vormerkungen, Rückgaben, Verlängerungen und Kontobewegungen auf den eigenen Namen zu erfassen. Ohne dieses Recht muss sie eine andere Bedienperson oder eine Administratorin bzw. einen Administrator darum bitten. Es erfordert Ausleihverwaltung; für Mitarbeiter wird es in deren Zeile aktiviert."
+  "Prestiti sul proprio account permette a un operatore di registrare prestiti, prenotazioni, restituzioni, rinnovi e movimenti di cassa a proprio nome. Senza questo permesso deve chiederlo a un altro operatore o a un amministratore. Richiede Gestione prestiti; per lo Staff si attiva dalla sua riga.": "Ausleihen auf das eigene Konto erlaubt einer Bedienperson, Ausleihen, Vormerkungen, Rückgaben, Verlängerungen und Kontobewegungen auf den eigenen Namen zu erfassen. Ohne dieses Recht muss sie eine andere Bedienperson oder eine Administratorin bzw. einen Administrator darum bitten. Es erfordert Ausleihverwaltung; für Mitarbeiter wird es in deren Zeile aktiviert.",
+  "Solo in catalogo": "Nur Katalog",
+  "Solo desiderati": "Nur Wunschbücher",
+  "Colonne predefinite": "Standardspalten"
 }

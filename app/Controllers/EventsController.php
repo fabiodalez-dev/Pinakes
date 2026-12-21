@@ -189,12 +189,17 @@ class EventsController
         }
 
         $eventDate = $data['event_date'] ?? '';
-        if (empty($eventDate) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $eventDate)) {
+        if (!self::isValidEventDate((string) $eventDate)) {
             $errors[] = __('La data dell\'evento è obbligatoria e deve essere nel formato corretto.');
         }
 
-        $eventTime = $data['event_time'] ?? null;
-        if (!empty($eventTime) && !preg_match('/^\d{2}:\d{2}(:\d{2})?$/', $eventTime)) {
+        // An empty time field is "no time", stored as NULL. Passed through as ''
+        // it is an invalid TIME, and MariaDB in strict mode (its default)
+        // rejects the write: the form answered with a 500.
+        $eventTime = trim((string) ($data['event_time'] ?? ''));
+        if ($eventTime === '') {
+            $eventTime = null;
+        } elseif (!self::isValidEventTime($eventTime)) {
             $errors[] = __('L\'ora dell\'evento deve essere nel formato corretto (HH:MM).');
         }
 
@@ -231,39 +236,53 @@ class EventsController
         }
 
         if (!empty($errors)) {
+            // The image was saved before the other fields were refused: no row
+            // will ever point at it, so it goes now, as update() does.
+            $this->deleteUploadedImageFile($featuredImagePath);
             // Plain text: the view escapes what it is given, so a <br> between
             // two errors was shown as the literal tag.
             $_SESSION['error_message'] = implode(' · ', $errors);
             return $response->withHeader('Location', url('/admin/cms/events/create'))->withStatus(302);
         }
 
-        // Insert event
-        $stmt = $db->prepare("
-            INSERT INTO events (
-                title, slug, content, event_date, event_time, featured_image,
-                seo_title, seo_description, seo_keywords, og_image,
-                og_title, og_description, og_type, og_url,
-                twitter_card, twitter_title, twitter_description, twitter_image,
-                is_active
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ");
-        $stmt->bind_param('ssssssssssssssssssi',
-            $title, $slug, $content, $eventDate, $eventTime, $featuredImagePath,
-            $seoTitle, $seoDescription, $seoKeywords, $ogImage,
-            $ogTitle, $ogDescription, $ogType, $ogUrl,
-            $twitterCard, $twitterTitle, $twitterDescription, $twitterImage,
-            $isActive
-        );
+        // Insert event. With MYSQLI_REPORT_STRICT (config/container.php) a
+        // refused write throws instead of returning false: either way no row
+        // exists, so the new image goes and the form answers with its message.
+        $inserted = false;
+        try {
+            $stmt = $db->prepare("
+                INSERT INTO events (
+                    title, slug, content, event_date, event_time, featured_image,
+                    seo_title, seo_description, seo_keywords, og_image,
+                    og_title, og_description, og_type, og_url,
+                    twitter_card, twitter_title, twitter_description, twitter_image,
+                    is_active
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ");
+            $stmt->bind_param('ssssssssssssssssssi',
+                $title, $slug, $content, $eventDate, $eventTime, $featuredImagePath,
+                $seoTitle, $seoDescription, $seoKeywords, $ogImage,
+                $ogTitle, $ogDescription, $ogType, $ogUrl,
+                $twitterCard, $twitterTitle, $twitterDescription, $twitterImage,
+                $isActive
+            );
 
-        if ($stmt->execute()) {
+            $inserted = $stmt->execute();
+            $stmt->close();
+        } catch (\Throwable $e) {
+            SecureLogger::error('EventsController::store insert failed', ['error' => $e->getMessage()]);
+        }
+
+        if ($inserted) {
             \App\Support\ContentCache::homeContentChanged();
 
             $_SESSION['success_message'] = __('Evento creato con successo!');
         } else {
+            // No row was written, so nothing will ever reference the image.
+            $this->deleteUploadedImageFile($featuredImagePath);
             $_SESSION['error_message'] = __('Errore durante la creazione dell\'evento.');
         }
-        $stmt->close();
 
         return $response->withHeader('Location', url('/admin/cms/events'))->withStatus(302);
     }
@@ -334,12 +353,17 @@ class EventsController
         }
 
         $eventDate = $data['event_date'] ?? '';
-        if (empty($eventDate) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $eventDate)) {
+        if (!self::isValidEventDate((string) $eventDate)) {
             $errors[] = __('La data dell\'evento è obbligatoria.');
         }
 
-        $eventTime = $data['event_time'] ?? null;
-        if (!empty($eventTime) && !preg_match('/^\d{2}:\d{2}(:\d{2})?$/', $eventTime)) {
+        // An empty time field is "no time", stored as NULL. Passed through as ''
+        // it is an invalid TIME, and MariaDB in strict mode (its default)
+        // rejects the write: the form answered with a 500.
+        $eventTime = trim((string) ($data['event_time'] ?? ''));
+        if ($eventTime === '') {
+            $eventTime = null;
+        } elseif (!self::isValidEventTime($eventTime)) {
             $errors[] = __('L\'ora deve essere nel formato corretto (HH:MM).');
         }
 
@@ -425,44 +449,53 @@ class EventsController
             return $response->withHeader('Location', url('/admin/cms/events/edit/' . $id))->withStatus(302);
         }
 
-        // Update event
-        if ($updateImage) {
-            $stmt = $db->prepare("
-                UPDATE events SET
-                    title = ?, slug = ?, content = ?, event_date = ?, event_time = ?, featured_image = ?,
-                    seo_title = ?, seo_description = ?, seo_keywords = ?, og_image = ?,
-                    og_title = ?, og_description = ?, og_type = ?, og_url = ?,
-                    twitter_card = ?, twitter_title = ?, twitter_description = ?, twitter_image = ?,
-                    is_active = ?
-                WHERE id = ?
-            ");
-            $stmt->bind_param('ssssssssssssssssssii',
-                $title, $slug, $content, $eventDate, $eventTime, $featuredImagePath,
-                $seoTitle, $seoDescription, $seoKeywords, $ogImage,
-                $ogTitle, $ogDescription, $ogType, $ogUrl,
-                $twitterCard, $twitterTitle, $twitterDescription, $twitterImage,
-                $isActive, $id
-            );
-        } else {
-            $stmt = $db->prepare("
-                UPDATE events SET
-                    title = ?, slug = ?, content = ?, event_date = ?, event_time = ?,
-                    seo_title = ?, seo_description = ?, seo_keywords = ?, og_image = ?,
-                    og_title = ?, og_description = ?, og_type = ?, og_url = ?,
-                    twitter_card = ?, twitter_title = ?, twitter_description = ?, twitter_image = ?,
-                    is_active = ?
-                WHERE id = ?
-            ");
-            $stmt->bind_param('sssssssssssssssssii',
-                $title, $slug, $content, $eventDate, $eventTime,
-                $seoTitle, $seoDescription, $seoKeywords, $ogImage,
-                $ogTitle, $ogDescription, $ogType, $ogUrl,
-                $twitterCard, $twitterTitle, $twitterDescription, $twitterImage,
-                $isActive, $id
-            );
+        // Update event. A refused write throws under MYSQLI_REPORT_STRICT:
+        // handled like a false return, so the new image never outlives it.
+        $updated = false;
+        try {
+            if ($updateImage) {
+                $stmt = $db->prepare("
+                    UPDATE events SET
+                        title = ?, slug = ?, content = ?, event_date = ?, event_time = ?, featured_image = ?,
+                        seo_title = ?, seo_description = ?, seo_keywords = ?, og_image = ?,
+                        og_title = ?, og_description = ?, og_type = ?, og_url = ?,
+                        twitter_card = ?, twitter_title = ?, twitter_description = ?, twitter_image = ?,
+                        is_active = ?
+                    WHERE id = ?
+                ");
+                $stmt->bind_param('ssssssssssssssssssii',
+                    $title, $slug, $content, $eventDate, $eventTime, $featuredImagePath,
+                    $seoTitle, $seoDescription, $seoKeywords, $ogImage,
+                    $ogTitle, $ogDescription, $ogType, $ogUrl,
+                    $twitterCard, $twitterTitle, $twitterDescription, $twitterImage,
+                    $isActive, $id
+                );
+            } else {
+                $stmt = $db->prepare("
+                    UPDATE events SET
+                        title = ?, slug = ?, content = ?, event_date = ?, event_time = ?,
+                        seo_title = ?, seo_description = ?, seo_keywords = ?, og_image = ?,
+                        og_title = ?, og_description = ?, og_type = ?, og_url = ?,
+                        twitter_card = ?, twitter_title = ?, twitter_description = ?, twitter_image = ?,
+                        is_active = ?
+                    WHERE id = ?
+                ");
+                $stmt->bind_param('sssssssssssssssssii',
+                    $title, $slug, $content, $eventDate, $eventTime,
+                    $seoTitle, $seoDescription, $seoKeywords, $ogImage,
+                    $ogTitle, $ogDescription, $ogType, $ogUrl,
+                    $twitterCard, $twitterTitle, $twitterDescription, $twitterImage,
+                    $isActive, $id
+                );
+            }
+
+            $updated = $stmt->execute();
+            $stmt->close();
+        } catch (\Throwable $e) {
+            SecureLogger::error('EventsController::update failed', ['id' => $id, 'error' => $e->getMessage()]);
         }
 
-        if ($stmt->execute()) {
+        if ($updated) {
             \App\Support\ContentCache::homeContentChanged();
 
             $_SESSION['success_message'] = __('Evento aggiornato con successo!');
@@ -483,7 +516,6 @@ class EventsController
                 $this->deleteUploadedImageFile($featuredImagePath);
             }
         }
-        $stmt->close();
 
         return $response->withHeader('Location', url('/admin/cms/events'))->withStatus(302);
     }
@@ -495,7 +527,7 @@ class EventsController
      * upload directory (matches the safety contract of
      * handleImageUpload()).
      *
-     * Callsites (keep the four in sync — they implement the
+     * Callsites (keep the six in sync — they implement the
      * "file on disk must never outlive the DB reference" invariant):
      *   1. update() success branch with image replacement — unlinks the
      *      OLD path after the UPDATE commits.
@@ -507,6 +539,9 @@ class EventsController
      *      DB row.
      *   4. delete() success branch — unlinks the path captured BEFORE
      *      the DELETE, now that the row is gone.
+     *   5. store() validation-error short-circuit — unlinks the
+     *      just-uploaded path: no row is written, so none ever points at it.
+     *   6. store() INSERT failure — same reason.
      */
     private function deleteUploadedImageFile(?string $relativePath): void
     {
@@ -720,5 +755,29 @@ class EventsController
         }
 
         return $slug;
+    }
+
+    /**
+     * A time of day as the form sends it: HH:MM or HH:MM:SS, hours 00-23,
+     * minutes and seconds 00-59. The format alone let "12:60" or "25:00"
+     * through, and MariaDB in strict mode refused the write with a 500
+     * instead of the form showing its validation error.
+     */
+    public static function isValidEventTime(string $time): bool
+    {
+        return preg_match('/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/D', $time) === 1;
+    }
+
+    /**
+     * A calendar date as the form sends it, YYYY-MM-DD, that exists: the
+     * format alone let 2026-02-31 through, and with strict SQL the INSERT
+     * threw an error 500 instead of the form showing its message.
+     */
+    public static function isValidEventDate(string $date): bool
+    {
+        if (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $date, $m) !== 1) {
+            return false;
+        }
+        return checkdate((int) $m[2], (int) $m[3], (int) $m[1]);
     }
 }
