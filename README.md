@@ -25,11 +25,11 @@ Pinakes is a self-hosted, full-featured ILS for schools, municipalities, and pri
 [![Documentation](https://img.shields.io/badge/Documentazione-Docsify-4285f4?style=for-the-badge&logo=readthedocs&logoColor=white)](https://fabiodalez-dev.github.io/Pinakes/)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/fabiodalez)
 
-## What's New in v0.9.8
+## What's New in v0.9.9
 
-**Security updates, and a books list you can shape.** Guzzle, Slim, slim/psr7, symfony/html-sanitizer, phpdotenv and Carbon move to the versions that fix the advisories published between 11 and 19 December ([#563](https://github.com/fabiodalez-dev/Pinakes/pull/563)). The loan and payment receipts no longer let TCPDF fetch a remote logo itself: Pinakes downloads it with the checks it uses for book covers. In the admin books list, wanted titles carry the Desiderata badge and have their own filter, and a Columns menu adds Copies and Series ([#558](https://github.com/fabiodalez-dev/Pinakes/issues/558)). On MariaDB an event saved without a time no longer ends in an error 500, and a time or date that does not exist is refused by the form ([#564](https://github.com/fabiodalez-dev/Pinakes/pull/564)).
+**The books list filters reach the Android app.** The staff area of the app filters the book list by status, by wanted titles and by supplier, like the admin books list, through Mobile API 1.13.0 ([#567](https://github.com/fabiodalez-dev/Pinakes/pull/567)). Each row shows the status of the book. Pinakes Android 1.16.0 uses the new filters; older app versions keep working as before.
 
-**Before you update.** No migration and no new setting. A library logo set to a URL appears on receipts only when it is a JPEG or a PNG. The full list is in [CHANGELOG.md](CHANGELOG.md).
+**Before you update.** No migration and no new setting. The full list is in [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -55,13 +55,13 @@ The showcase contains 50 catalogue books, 8 desiderata, 3 periodicals with 10 is
 
 Highlights of the two releases before the current one are below; the README never lists more than the last three versions. The full version-by-version history lives in **[CHANGELOG.md](CHANGELOG.md)**.
 
+### v0.9.8
+
+**Security updates, and a books list you can shape.** Guzzle, Slim and four other libraries fix the December advisories ([#563](https://github.com/fabiodalez-dev/Pinakes/pull/563)), receipts no longer let TCPDF fetch a remote logo itself, wanted titles get a badge and a filter in the admin books list with a Columns menu ([#558](https://github.com/fabiodalez-dev/Pinakes/issues/558)), and events on MariaDB save without a time ([#564](https://github.com/fabiodalez-dev/Pinakes/pull/564)). No migration; details in **[CHANGELOG.md](CHANGELOG.md)**.
+
 ### v0.9.7
 
 **A review of every application flow, end to end** ([#552](https://github.com/fabiodalez-dev/Pinakes/pull/552)): private mode no longer reveals a book's title, suspending an account signs it out everywhere, loan limits hold under concurrent requests and a failed update rolls back plugins too. New "Loans on own account" permission ([#555](https://github.com/fabiodalez-dev/Pinakes/issues/555)), a pager above the admin lists ([#544](https://github.com/fabiodalez-dev/Pinakes/issues/544)), safer CSV and LibraryThing imports. Migrations `migrate_0.9.7-beta.2.sql` and `migrate_0.9.7-beta.3.sql`; upgrade notes in **[CHANGELOG.md](CHANGELOG.md)**.
-
-### v0.9.6
-
-**A security release, and films catalogued as films.** Everything a full security audit of 0.9.5 confirmed is fixed, each with a regression test ([#536](https://github.com/fabiodalez-dev/Pinakes/pull/536), [#537](https://github.com/fabiodalez-dev/Pinakes/pull/537), [#538](https://github.com/fabiodalez-dev/Pinakes/pull/538)), public API keys are stored as a SHA-256 hash, and the `dvd` media type becomes "Film e video" with running time, cast, subtitles, age rating and region code ([#539](https://github.com/fabiodalez-dev/Pinakes/issues/539)). Migration `migrate_0.9.6.sql`; read the upgrade notes in **[CHANGELOG.md](CHANGELOG.md)** before updating.
 
 Older releases are in **[CHANGELOG.md](CHANGELOG.md)**.
 

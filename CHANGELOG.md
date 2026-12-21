@@ -2,6 +2,16 @@
 
 Full version-by-version history for Pinakes. The README shows only the last three releases; everything older lives here.
 
+## [0.9.9]
+
+The Android app's staff book list gets the filters of the web books list. No migration.
+
+- **Mobile API 1.13.0** ([#567](https://github.com/fabiodalez-dev/Pinakes/pull/567)): `GET /api/v1/staff/books` filters by `status` (the stored states the web list offers: `disponibile`, `prestato`, `prenotato`, `non_disponibile`, `danneggiato`, `perso`) and by `wanted` (`wanted` for the wanted titles only, `catalogue` for the books the library holds), and every row carries its `status`. Without the Desiderata column, "wanted" lists no book, as the web list does since 0.9.8. A value the server does not know is refused with `422 validation_error` and the name of the field, instead of answering with the whole catalogue. `/health` announces the filters as `staff_book_filters`; the public catalogue is unchanged. Pinakes Android 1.16.0 uses them.
+
+### Upgrade notes
+
+- No database migration, no new setting. The Mobile API plugin goes to 1.13.0 with the update.
+
 ## [0.9.8]
 
 Security updates for the advisories published between 11 and 19 December, the books list requested in [#558](https://github.com/fabiodalez-dev/Pinakes/issues/558), and a fix for events on MariaDB. No migration.

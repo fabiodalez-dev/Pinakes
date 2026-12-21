@@ -115,7 +115,7 @@ $newLoan = static function (int $userId, string $start, string $due) use ($db, $
     $title = 'ZZ_LEDGER_' . $run . '_' . bin2hex(random_bytes(2));
     $db->query("INSERT INTO libri (titolo, copie_totali, copie_disponibili, stato) VALUES ('" . $db->real_escape_string($title) . "', 1, 0, 'prestato')");
     $bookId = (int) $db->insert_id;
-    $db->query("INSERT INTO copie (libro_id, numero_inventario, stato) VALUES ({$bookId}, 'ZZL-" . $db->real_escape_string($title) . "', 'prestato')");
+    $db->query("INSERT INTO copie (libro_id, numero_inventario, stato) VALUES ({$bookId}, 'ZZL-" . $db->real_escape_string($run) . "-{$bookId}', 'prestato')");
     $copyId = (int) $db->insert_id;
     $stmt = $db->prepare("INSERT INTO prestiti (libro_id, copia_id, utente_id, data_prestito, data_scadenza, stato, origine, attivo) VALUES (?, ?, ?, ?, ?, 'in_ritardo', 'diretto', 1)");
     $stmt->bind_param('iiiss', $bookId, $copyId, $userId, $start, $due);

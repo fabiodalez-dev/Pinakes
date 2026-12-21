@@ -57,6 +57,14 @@ final class CatalogController
     private const MAX_FILTER_LENGTH = 200;
     private const RELEVANCE_WORD_LIMIT = 12;
 
+    /**
+     * Operator view only (Mobile API 1.13.0): the stored book states the web
+     * book list filters on (`stato_filter` in /admin/books), and its
+     * wanted/catalogue switch (`desiderata_filter`).
+     */
+    public const STAFF_STATUSES = ['disponibile', 'prestato', 'prenotato', 'non_disponibile', 'danneggiato', 'perso'];
+    public const STAFF_WANTED_VALUES = ['wanted', 'catalogue'];
+
     private mysqli $db;
 
     /**
@@ -88,6 +96,9 @@ final class CatalogController
     ): ResponseInterface {
         try {
             $params = $request->getQueryParams();
+            if (($invalid = $this->invalidOperatorFilter($params)) !== null) {
+                return ResponseEnvelope::error($response, 'validation_error', __('Valore non valido.'), 422, ['field' => $invalid]);
+            }
 
             $limit = $this->clampLimit($params['limit'] ?? null);
             $query = isset($params['q']) ? trim(Input::str($params['q'])) : '';
@@ -234,6 +245,10 @@ final class CatalogController
             $wantedSelect = $this->operatorView && \App\Support\BookVisibility::hasDesiderata($this->db)
                 ? ', l.is_desiderata'
                 : '';
+            // The stored book state the web list shows (Mobile API 1.13.0).
+            if ($this->operatorView) {
+                $wantedSelect .= ', l.stato';
+            }
             $relevanceSelect = $relevance !== null
                 ? ",\n                    {$relevance['score_sql']} AS relevance_score"
                 : '';
@@ -795,6 +810,27 @@ final class CatalogController
             $types  .= 's';
         }
 
+        // Operator view only (GET /staff/books, Mobile API 1.13.0): the web book
+        // list's status and wanted filters (0.9.8). Values were checked by
+        // invalidOperatorFilter(). Without a confirmed `is_desiderata` column
+        // "wanted" lists nothing, as on the web: a bulk action on that page
+        // must never pick up titles the library holds.
+        if ($this->operatorView) {
+            $status = self::filterParam($params, 'status');
+            if ($status !== '') {
+                $conditions[] = 'l.stato = ?';
+                $bind[] = $status; $types .= 's';
+            }
+            $wanted = self::filterParam($params, 'wanted');
+            if ($wanted !== '') {
+                if (\App\Support\BookVisibility::hasDesiderata($this->db)) {
+                    $conditions[] = $wanted === 'wanted' ? 'l.is_desiderata = 1' : 'l.is_desiderata = 0';
+                } elseif ($wanted === 'wanted') {
+                    $conditions[] = '1 = 0';
+                }
+            }
+        }
+
         // available=1/true → loanable now (at least one available copy).
         if (isset($params['available'])) {
             $av = strtolower(trim(Input::str($params['available'])));
@@ -806,6 +842,34 @@ final class CatalogController
         }
 
         return [$conditions, $bind, $types];
+    }
+
+    /**
+     * The operator-only filter that carries a value this API does not know,
+     * or null. Only GET /staff/books reads them; the public catalogue ignores
+     * the keys, as before. An empty value means "no filter".
+     *
+     * @param array<string, mixed> $params
+     */
+    private function invalidOperatorFilter(array $params): ?string
+    {
+        if (!$this->operatorView) {
+            return null;
+        }
+        foreach (['status' => self::STAFF_STATUSES, 'wanted' => self::STAFF_WANTED_VALUES] as $key => $allowed) {
+            if (!array_key_exists($key, $params)) {
+                continue;
+            }
+            if (!is_string($params[$key])) {
+                return $key;
+            }
+            $value = trim($params[$key]);
+            if ($value !== '' && !in_array($value, $allowed, true)) {
+                return $key;
+            }
+        }
+
+        return null;
     }
 
     // ─── Row mappers ─────────────────────────────────────────────────────────
@@ -820,6 +884,7 @@ final class CatalogController
         if ($this->operatorView) {
             $item['is_wanted'] = (int) ($r['is_desiderata'] ?? 0) === 1;
             $item['updated_at'] = $this->nullableString($r['updated_at'] ?? null);
+            $item['status'] = $this->nullableString($r['stato'] ?? null);
         }
 
         return $item;

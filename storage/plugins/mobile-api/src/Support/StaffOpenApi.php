@@ -31,6 +31,7 @@ final class StaffOpenApi
 
         $features = &$doc['components']['schemas']['HealthPayload']['properties']['features']['properties'];
         $features['staff_catalog'] = ['type' => 'boolean', 'description' => 'The /staff/* routes exist (each call still checks the role).'];
+        $features['staff_book_filters'] = ['type' => 'boolean', 'description' => 'GET /staff/books reads the status and wanted filters and sends status on every row. Mobile API 1.13.0.'];
         $features['catalog_sync'] = ['type' => 'boolean', 'description' => 'GET /catalog/sync is available.'];
         $features['calendar_feed'] = ['type' => 'boolean', 'description' => 'Personal calendar feed available (false in catalogue mode).'];
         unset($features);
@@ -114,7 +115,9 @@ final class StaffOpenApi
                     $query('limit', 'integer', '1..50, default 20.'),
                     $query('sort', 'string', 'relevance|newest|oldest|title_asc|title_desc|author_asc|author_desc'),
                     $query('supplier_id', 'integer', 'Only titles acquired from this supplier (ignored while the suppliers module is off). Mobile API 1.10.0.'),
-                ], 'description' => 'Same filters and paging as /catalog/search.']),
+                    $query('status', 'string', 'Only titles in this stored state: disponibile|prestato|prenotato|non_disponibile|danneggiato|perso (the web book list\'s status filter). Another value is 422 validation_error with meta.field = status. Mobile API 1.13.0.'),
+                    $query('wanted', 'string', 'wanted = only titles the library wants (Desiderata), catalogue = only titles it holds. Without the wanted column, wanted lists nothing and catalogue filters nothing. Another value is 422 validation_error with meta.field = wanted. Mobile API 1.13.0.'),
+                ], 'description' => 'Same filters and paging as /catalog/search, plus the operator filters status and wanted (advertised as features.staff_book_filters).']),
                 'post' => $op('staff', 'staffCreateBook', 'Create a title (and its copies) through the admin book pipeline', [
                     '201' => $ok('Created.', $ref('StaffBook')),
                     '503' => $err('`lock_error`: identifier lock unavailable, retry.'),
@@ -328,6 +331,7 @@ final class StaffOpenApi
             ]],
             'StaffBookRow' => ['allOf' => [['$ref' => '#/components/schemas/BookSummary']], 'type' => 'object', 'properties' => [
                 'is_wanted' => ['type' => 'boolean'], 'updated_at' => $s,
+                'status' => $s + ['description' => 'Stored book state (disponibile, prestato, prenotato, non_disponibile, danneggiato, perso). Mobile API 1.13.0.'],
             ]],
             'StaffBook' => ['type' => 'object', 'properties' => [
                 'id' => ['type' => 'integer'], 'title' => ['type' => 'string'], 'subtitle' => $s,
