@@ -79,7 +79,10 @@ $statusById = [];
 foreach ($body['data'] as $row) {
     $statusById[(int) $row['id']] = $row['status'] ?? 'missing';
 }
-Exact501::same('prenotato', $statusById[$reserved] ?? null, 'a staff row carries the stored status');
+ksort($statusById);
+$expectedStatus = [$wanted => 'non_disponibile', $heldNone => 'non_disponibile', $reserved => 'prenotato', $free => 'disponibile'];
+ksort($expectedStatus);
+Exact501::same($expectedStatus, $statusById, 'every staff row carries its stored status');
 
 [$code, $body] = $call(['status' => 'prenotato']);
 Exact501::same([200, [$reserved]], [$code, $idsOf($body)], 'status=prenotato keeps the reserved title');
