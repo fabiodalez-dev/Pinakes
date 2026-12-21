@@ -93,6 +93,10 @@ final class HealthController
                     // app hides the matching entries. staff_catalog only says
                     // the routes exist: each call still checks the role.
                     'staff_catalog' => true,
+                    // Mobile API 1.13.0: GET /staff/books reads `status` and
+                    // `wanted` and sends `status` on every row (the web book
+                    // list's filters, Pinakes 0.9.8). Older servers omit it.
+                    'staff_book_filters' => true,
                     'catalog_sync'  => true,
                     'calendar_feed' => !$catalogueMode,
                     // Mobile API 1.9.0: the optional circulation modules of
