@@ -121,11 +121,22 @@ foreach ([
 }
 
 // ── C. the public catalogue is unchanged ─────────────────────────────────
+[$baseCode, $baseBody] = $call([], false);
 [$code, $body] = $call(['status' => 'Riservato', 'wanted' => 'only'], false);
-Exact501::same(200, $code, 'the public catalogue ignores status and wanted, whatever their value');
+Exact501::same([200, 200], [$baseCode, $code], 'the public catalogue ignores status and wanted, whatever their value');
+$publicIds = $idsOf($baseBody);
+Exact501::same(
+    [true, true, $publicIds],
+    [in_array($free, $publicIds, true), in_array($reserved, $publicIds, true), $idsOf($body)],
+    'the public catalogue lists the same held books with the two keys as without them'
+);
 $publicRows = $body['data'] ?? [];
-Exact501::same(false, $publicRows !== [] && array_key_exists('status', $publicRows[0]), 'a public row carries no stored status');
-Exact501::same(false, in_array($wanted, $idsOf($body), true) && $hasWanted, 'the public catalogue still hides the wanted title');
+Exact501::same(
+    [],
+    array_values(array_filter($publicRows, static fn (array $r): bool => array_key_exists('status', $r))),
+    'no public row carries the stored status'
+);
+Exact501::same(false, in_array($wanted, $publicIds, true) && $hasWanted, 'the public catalogue still hides the wanted title');
 
 // ── D. discovery ──────────────────────────────────────────────────────────
 $health = (string) file_get_contents($plugin . '/Controllers/HealthController.php');
@@ -139,4 +150,4 @@ Exact501::same(
 $manifest = json_decode((string) file_get_contents(dirname($plugin) . '/plugin.json'), true, 512, JSON_THROW_ON_ERROR);
 Exact501::same(true, version_compare((string) $manifest['version'], '1.13.0', '>='), 'the plugin says Mobile API 1.13.0 or later');
 
-Exact501::finish(19);
+Exact501::finish(20);
