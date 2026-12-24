@@ -253,10 +253,12 @@
     document.querySelectorAll('[data-pk-count-of]').forEach(function (el) {
       var list = document.getElementById(el.getAttribute('data-pk-count-of'));
       if (!list) return;
-      var n = list.querySelectorAll('.filter-option').length;
-      var label = (n === 1 && el.getAttribute('data-pk-count-label-one')) || el.getAttribute('data-pk-count-label') || '%d';
-      var total = Number(el.getAttribute('data-pk-count-total')) || 0;
+      var all = list.querySelectorAll('.filter-option').length;
       var part = el.getAttribute('data-pk-count-label-part');
+      // "N of M": N is what the finder leaves in sight.
+      var n = part ? list.querySelectorAll('.filter-option:not(.is-filtered-out)').length : all;
+      var label = (n === 1 && el.getAttribute('data-pk-count-label-one')) || el.getAttribute('data-pk-count-label') || '%d';
+      var total = Math.max(all, Number(el.getAttribute('data-pk-count-total')) || 0);
       el.textContent = part && total > n ? part.replace('%1$d', String(n)).replace('%2$d', String(total)) : label.replace('%d', String(n));
       el.hidden = n === 0;
     });
@@ -266,7 +268,7 @@
     var start = function () {
       document.querySelectorAll('[data-pk-count-of]').forEach(function (el) {
         var list = document.getElementById(el.getAttribute('data-pk-count-of'));
-        if (list) new MutationObserver(recount).observe(list, { childList: true });
+        if (list) new MutationObserver(recount).observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
       });
       recount();
     };

@@ -94,6 +94,28 @@ test('when the search does not answer, the names on the page can still be filter
   await failed;
   await expect(page.locator('#authors-filter .filter-option:visible')).toHaveCount(1);
   await expect(page.locator('#authors-filter .filter-option:visible')).toContainText('Aaron 007');
+  await expect(page.locator('[data-pk-count-of="authors-filter"]')).toHaveText(/^\s*1\D+121\D*$/);
+});
+
+test('a list that comes without its total is not taken for the whole one', async ({ page }) => {
+  // The count failed, or the answer was kept in the cache by the version before this one.
+  await page.goto(`${F.BASE}/catalogo?editore=${encodeURIComponent(house)}`);
+  await page.route((url) => /catalog/.test(url.pathname) && !url.searchParams.has('facet'), async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    delete json.filter_options.autori_total;
+    await route.fulfill({ response, json });
+  });
+  const updated = page.waitForResponse(/anno_max=2005/);
+  await page.evaluate(() => window.updateFilter('anno_max', 2005));
+  await updated;
+  const counter = page.locator('[data-pk-count-of="authors-filter"]');
+  await expect(counter).toContainText('100');
+  await expect(counter).not.toContainText('121');
+  const shown = page.locator('#authors-filter .filter-option:visible');
+  await page.locator('#author-filter-search').fill('quirino');
+  await expect(shown).toHaveCount(1);
+  await expect(shown).toContainText(last);
 });
 
 // The books do not answer, so nothing comes after the change of filter to put a wrong list right.

@@ -8100,7 +8100,7 @@
   "Non riesco a stabilire come è finito questo aggiornamento. La versione installata ora è %s: controlla il registro degli aggiornamenti.": "Jeg kan ikke afgøre, hvordan denne opdatering endte. Den installerede version er nu %s: tjek opdateringshistorikken.",
   "%1$d copia disponibile su %2$d": "%1$d eksemplar ledigt af %2$d",
   "%d autori": "%d forfattere",
-  "%1$d autori su %2$d": "%1$d af %2$d forfattere",
+  "%1$d su %2$d autori": "%1$d af %2$d forfattere",
   "%d autore": "%d forfatter",
   "%s titoli in catalogo": "%s titler i kataloget",
   "Aggiungi ai preferiti": "Føj til favoritter",

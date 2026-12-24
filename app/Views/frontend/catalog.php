@@ -82,7 +82,9 @@ $facetSuppress = $filter_options['suppress'] ?? [];
 $facetAutori = array_values($filter_options['autori'] ?? []);
 // A chosen author the other filters exclude is in the list for its name only (cnt 0).
 $facetAutoriReached = count(array_filter($facetAutori, static fn (array $a): bool => (int) ($a['cnt'] ?? 0) > 0));
-$facetAutoriTotal = max($facetAutoriReached, (int) ($filter_options['autori_total'] ?? 0));
+// Null when the total is not known: the count failed, or the options come from
+// the cache of a version that did not have it.
+$facetAutoriTotal = isset($filter_options['autori_total']) ? max($facetAutoriReached, (int) $filter_options['autori_total']) : null;
 $facetMediaTypes = array_values($filter_options['media_types'] ?? []);
 $facetAnnoBounds = $filter_options['anno_bounds'] ?? [];
 $yearMinBound = (int)($facetAnnoBounds['min'] ?? 1900);
@@ -275,7 +277,7 @@ ob_start();
                                 </a>
                             <?php endforeach; ?>
                         </div>
-                        <div class="pk-filter-total" data-pk-count-of="authors-filter" data-pk-count-label="<?= htmlspecialchars(__('%d autori'), ENT_QUOTES, 'UTF-8') ?>" data-pk-count-label-one="<?= htmlspecialchars(__('%d autore'), ENT_QUOTES, 'UTF-8') ?>" data-pk-count-label-part="<?= htmlspecialchars(__('%1$d autori su %2$d'), ENT_QUOTES, 'UTF-8') ?>" data-pk-count-total="<?= $facetAutoriTotal ?>" role="status"><?= htmlspecialchars($facetAutoriTotal > $facetAutoriReached ? __('%1$d autori su %2$d', $facetAutoriReached, $facetAutoriTotal) : __n('%d autore', '%d autori', $facetAutoriReached), ENT_QUOTES, 'UTF-8') ?></div>
+                        <div class="pk-filter-total" data-pk-count-of="authors-filter" data-pk-count-label="<?= htmlspecialchars(__('%d autori'), ENT_QUOTES, 'UTF-8') ?>" data-pk-count-label-one="<?= htmlspecialchars(__('%d autore'), ENT_QUOTES, 'UTF-8') ?>" data-pk-count-label-part="<?= htmlspecialchars(__('%1$d su %2$d autori'), ENT_QUOTES, 'UTF-8') ?>" data-pk-count-total="<?= $facetAutoriTotal ?>" role="status"><?= htmlspecialchars($facetAutoriTotal > $facetAutoriReached ? __('%1$d su %2$d autori', $facetAutoriReached, $facetAutoriTotal) : __n('%d autore', '%d autori', $facetAutoriReached), ENT_QUOTES, 'UTF-8') ?></div>
                     </div>
 
                     <!-- Publishers -->
@@ -616,7 +618,7 @@ const CURRENT_YEAR = {$currentYear};
 let YEAR_MIN = {$yearMinBound};
 let YEAR_MAX = {$yearMaxBound};
 let autoriData = {$autoriJson};
-let autoriTotal = {$autoriTotalJson};
+let autoriTotal = {$autoriTotalJson}; // null: not known
 let autoriFound = null;         // answer of the "Search author…" box: { autori, autori_total, scope }
 let authorSearchTimeout;
 let authorSearchController = null;
@@ -1155,7 +1157,7 @@ function updateFilterOptions(filterOptions, genreDisplay) {
     }
     if (filterOptions.autori) {
         autoriData = filterOptions.autori;
-        autoriTotal = Math.max(authorsReached(), Number(filterOptions.autori_total) || 0);
+        autoriTotal = Number.isInteger(filterOptions.autori_total) ? Math.max(authorsReached(), filterOptions.autori_total) : null;
         // Other filters, other authors: the box asks again for what it holds.
         searchAuthors(0);
     }
@@ -1354,7 +1356,7 @@ function searchAuthors(delay) {
     authorSearchController = null;
     delete input.dataset.pkFilterRemote;
     const name = input.value.trim();
-    if (name === '' || autoriTotal <= authorsReached()) {
+    if (name === '' || (autoriTotal !== null && autoriTotal <= authorsReached())) {
         if (autoriFound !== null) {
             autoriFound = null;
             renderFacets();
@@ -1396,7 +1398,7 @@ function buildAuthorOptions(container) {
     if (!found) delete document.getElementById('author-filter-search')?.dataset.pkFilterRemote;
     const shown = found || { autori: autoriData || [], autori_total: autoriTotal };
     const counter = document.querySelector('[data-pk-count-of="authors-filter"]');
-    if (counter) counter.dataset.pkCountTotal = String(shown.autori_total);
+    if (counter) counter.dataset.pkCountTotal = String(shown.autori_total ?? '');
     shown.autori.forEach((au) => {
         if ((au.cnt ?? 0) <= 0) {
             return;

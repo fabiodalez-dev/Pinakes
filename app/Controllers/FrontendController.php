@@ -2011,7 +2011,7 @@ private const AUTHOR_FACET_LIMIT = 100;
  * how many they are in all: the sidebar carries the first ones, its search box
  * asks here for the others (#569).
  *
- * @return array{autori: list<array<string, mixed>>, autori_total: int}
+ * @return array{autori: list<array<string, mixed>>, autori_total: int|null}
  */
 private function authorFacet(mysqli $db, array $filters, string $name = ''): array
 {
@@ -2100,17 +2100,18 @@ private function authorFacet(mysqli $db, array $filters, string $name = ''): arr
     }
 
     // The exact number costs a second scan: only when something was left out.
+    // When it cannot be had the total is null: unknown, not the length of the list.
     if ($cut) {
-        $ids = [];
         try {
             $ids = array_fill_keys(array_map(static fn (array $row): int => (int) $row['id'], $rows('SELECT DISTINCT a.id' . $from)), true);
             if ($articleAuthors !== []) {
                 $ids += array_fill_keys($unified->authorFacetIds($filters, $name), true);
             }
+            $total = max($total, count($ids));
         } catch (\Throwable $e) {
             \App\Support\SecureLogger::error('Author facet total unavailable: ' . $e->getMessage());
+            $total = null;
         }
-        $total = max($total, count($ids));
     }
 
     return ['autori' => $authors, 'autori_total' => $total];

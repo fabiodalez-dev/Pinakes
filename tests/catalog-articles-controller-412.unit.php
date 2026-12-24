@@ -171,12 +171,13 @@ try {
         $db->failOn = $second;
         $facet=$call(['facet'=>'autori','facet_q'=>"Penna$suffix"]);
         $check(count($facet['autori'])===100,"the list stands when the query that $does fails");
+        $check($facet['autori_total']===($second === 'SELECT DISTINCT a.id' ? null : 101),"the total is given only when it is known: the query that $does");
     }
     $db->failOn = '';
 
     // Sixty authors of books and sixty of articles: neither list is cut, their sum is.
     $db->query("DELETE la FROM libri_autori la JOIN autori a ON a.id=la.autore_id WHERE a.pseudonimo='Penna$suffix' AND a.nome>='Z060'");
-    $db->query("INSERT INTO emeroteca_contributi_autori(contributo_id,ordine_credito,autore_id,nome_credito,ruolo) SELECT $cutArticle,a.id,a.id,a.nome,'principale' FROM autori a WHERE a.pseudonimo='Penna$suffix' AND a.nome>='Z060'");
+    $db->query("INSERT INTO emeroteca_contributi_autori(contributo_id,ordine_credito,autore_id,nome_credito,ruolo) SELECT $cutArticle,ROW_NUMBER() OVER (ORDER BY a.id),a.id,a.nome,'principale' FROM autori a WHERE a.pseudonimo='Penna$suffix' AND a.nome>='Z060'");
     $facet=$call(['facet'=>'autori','facet_q'=>"Penna$suffix"]);
     $check(count($facet['autori'])===100 && $facet['autori_total']===101,'two short lists that add up to more than one hundred still say how many');
 
