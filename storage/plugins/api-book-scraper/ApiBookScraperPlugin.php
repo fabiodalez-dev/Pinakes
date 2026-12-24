@@ -572,6 +572,18 @@ class ApiBookScraperPlugin
             throw new \Exception('Richiesta HTTP fallita (timeout o errore di rete)');
         }
 
+        return $this->readApiResponse((int) $httpCode, (string) $response, $isbn);
+    }
+
+    /** The book in an answer of the API; null when the API does not know the code. */
+    private function readApiResponse(int $httpCode, string $response, string $isbn): ?array
+    {
+        // "Not found" is an answer, not a failure: the other sources go on.
+        if ($httpCode === 404) {
+            $this->log('warning', "ISBN non trovato: $isbn", ['isbn' => $isbn]);
+            return null;
+        }
+
         if ($httpCode !== 200) {
             throw new \Exception("HTTP $httpCode: Errore chiamata API");
         }
@@ -584,6 +596,10 @@ class ApiBookScraperPlugin
 
         if (json_last_error() !== JSON_ERROR_NONE) {
             throw new \Exception("Errore parsing JSON: " . json_last_error_msg());
+        }
+
+        if (!is_array($jsonData)) {
+            throw new \Exception('Risposta API non valida: atteso un oggetto JSON');
         }
 
         return $this->mapApiResponse($jsonData, $isbn);
@@ -625,6 +641,8 @@ class ApiBookScraperPlugin
             'description' => $data['description'] ?? $data['descrizione'] ?? null,
             'cover_url' => $data['cover_url'] ?? $data['copertina_url'] ?? $data['image'] ?? null,
             'series' => $data['series'] ?? $data['collana'] ?? null,
+            // The volume number says nothing without its series.
+            'numero_serie' => empty($data['series'] ?? $data['collana'] ?? null) ? null : self::text($data['series_number'] ?? $data['numero_serie'] ?? null),
             'format' => $data['format'] ?? $data['formato'] ?? null,
             'tipo_media' => $data['tipo_media'] ?? null,
             'price' => $data['price'] ?? $data['prezzo'] ?? null,
@@ -688,6 +706,8 @@ class ApiBookScraperPlugin
             foreach ($data['autori'] as $autore) {
                 if (is_string($autore)) {
                     $authors[] = ['name' => $autore];
+                } elseif (is_array($autore) && is_string($autore['nome'] ?? null) && trim($autore['nome']) !== '') {
+                    $authors[] = ['name' => trim($autore['nome'])];
                 }
             }
         } elseif (isset($data['autore']) && is_string($data['autore'])) {

@@ -92,8 +92,9 @@ Tutti i campi sono opzionali. Il plugin mapperà automaticamente i campi present
 - `pages` → Numero pagine
 - `language` → Lingua (it, en, fr...)
 - `description` → Descrizione/trama
-- `cover_url` → URL copertina
+- `cover_url` → URL copertina (JPEG o PNG, indirizzo `https://` pubblico sulla porta 443; viene scaricata e salvata nel catalogo)
 - `series` → Collana
+- `series_number` → Numero nella collana (solo insieme a `series`)
 - `format` → Formato (Brossura, Cartonato...)
 - `price` → Prezzo
 - `weight` → Peso (grammi)
@@ -196,7 +197,8 @@ La guida include:
 
 ```
 [2025-01-15 10:30:00] INFO: Dati recuperati per ISBN: 9788804668619
-[2025-01-15 10:31:15] ERROR: Errore scraping ISBN 1234567890: HTTP 404
+[2025-01-15 10:31:15] WARNING: ISBN non trovato: 1234567890
+[2025-01-15 10:32:40] ERROR: Errore scraping ISBN 9788804668619: HTTP 500
 ```
 
 ## 🔄 Aggiornamenti

@@ -16,7 +16,7 @@ class LibriController
 {
     /**
      * Centralized whitelist of allowed domains for external cover image downloads
-     * Used by both downloadExternalCover() and isUrlAllowed()
+     * Used by both downloadExternalCover() and isUrlAllowed(), through coverSourceAllowed()
      */
     private const COVER_ALLOWED_DOMAINS = [
         // Google Books
@@ -80,6 +80,36 @@ class LibriController
             }
         }
         return false;
+    }
+
+    /**
+     * Whether a cover may be fetched from this URL: a host of the lists above, or any
+     * other host over plain https. The second case is a library's own API server, or its
+     * CDN, whose name no list can hold; CoverController accepts the same hosts for the
+     * covers of the bulk enrichment and of the CSV import. What keeps the server away
+     * from internal addresses is SsrfGuard, which checks and pins the IP on every hop.
+     */
+    private static function coverSourceAllowed(string $url): bool
+    {
+        $parts = parse_url($url);
+        $host = \is_array($parts) ? strtolower((string) ($parts['host'] ?? '')) : '';
+        if ($host === '') {
+            return false;
+        }
+        if (self::coverHostAllowed($host)) {
+            return true;
+        }
+        if (strtolower((string) ($parts['scheme'] ?? '')) !== 'https'
+            || (int) ($parts['port'] ?? 443) !== 443
+            || isset($parts['user']) || isset($parts['pass'])) {
+            return false;
+        }
+        $ip = trim($host, '[]');
+        if (filter_var($ip, FILTER_VALIDATE_IP) !== false) {
+            return \App\Support\SsrfGuard::isPublicIp($ip);
+        }
+        // a name without a dot is a machine of the local network
+        return str_contains($host, '.');
     }
 
     /**
@@ -176,10 +206,9 @@ class LibriController
         $parsedUrl = parse_url($url);
         $host = strtolower($parsedUrl['host'] ?? '');
 
-        // Initial host: wide cover allow-list (exact + suffix). The real SSRF
-        // boundary is the public-IP check after each request, not this list.
-        if (!self::coverHostAllowed($host)) {
-            \App\Support\SecureLogger::warning('Cover download from non-whitelisted domain', ['url' => $url, 'host' => $host]);
+        // The real SSRF boundary is the public-IP check on each hop, not this test.
+        if (!self::coverSourceAllowed($url)) {
+            \App\Support\SecureLogger::warning('Cover download from a source that is not allowed', ['url' => $url, 'host' => $host]);
             return $url; // Return original URL if domain not allowed
         }
 
@@ -1788,7 +1817,7 @@ class LibriController
                 && $fields['copertina_url'] !== ''
                 && strpos($fields['copertina_url'], '/uploads/copertine/') !== 0) {
                 // #F006: downloadExternalCover() returned a RAW external URL — the
-                // download failed (non-whitelisted domain / SSRF block / HTTP/network
+                // download failed (source not allowed / SSRF block / HTTP/network
                 // error). Never repoint the book to a possibly-dead remote URL: keep
                 // the existing cover. A whitelisted scraped_cover_url, if present,
                 // still gets its own SSRF-guarded fetch via handleCoverUrl() below;
@@ -2532,7 +2561,7 @@ class LibriController
 
     /**
      * Security: Validate URL against whitelist for external image downloads
-     * Uses centralized COVER_ALLOWED_DOMAINS constant
+     * Uses coverSourceAllowed(), as downloadExternalCover() does
      */
     private function isUrlAllowed(string $url): bool
     {
@@ -2559,7 +2588,7 @@ class LibriController
             return false;
         }
 
-        return self::coverHostAllowed(strtolower($host));
+        return self::coverSourceAllowed($url);
     }
 
     /**
