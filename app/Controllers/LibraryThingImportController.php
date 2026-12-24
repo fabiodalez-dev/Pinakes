@@ -2634,35 +2634,7 @@ class LibraryThingImportController
         }
 
         // Map lingua to Languages for LibraryThing export (native → English)
-        $linguaMap = [
-            // Native names (new canonical format)
-            'Italiano' => 'Italian', 'English' => 'English', 'Français' => 'French',
-            'Deutsch' => 'German', 'Español' => 'Spanish', 'Português' => 'Portuguese',
-            'Русский' => 'Russian', '中文' => 'Chinese', '日本語' => 'Japanese',
-            'العربية' => 'Arabic', 'Nederlands' => 'Dutch', 'Svenska' => 'Swedish',
-            'Norsk' => 'Norwegian', 'Dansk' => 'Danish', 'Suomi' => 'Finnish',
-            'Polski' => 'Polish', 'Čeština' => 'Czech', 'Magyar' => 'Hungarian',
-            'Română' => 'Romanian', 'Ελληνικά' => 'Greek', 'Türkçe' => 'Turkish',
-            'עברית' => 'Hebrew', 'हिन्दी' => 'Hindi', '한국어' => 'Korean',
-            'ไทย' => 'Thai', 'Latina' => 'Latin',
-            // Legacy Italian names (backward compatibility for existing data)
-            'italiano' => 'Italian', 'inglese' => 'English', 'francese' => 'French',
-            'tedesco' => 'German', 'spagnolo' => 'Spanish', 'portoghese' => 'Portuguese',
-            'russo' => 'Russian', 'cinese' => 'Chinese', 'giapponese' => 'Japanese',
-            'arabo' => 'Arabic', 'olandese' => 'Dutch', 'svedese' => 'Swedish',
-            'norvegese' => 'Norwegian', 'danese' => 'Danish', 'finlandese' => 'Finnish',
-            'polacco' => 'Polish', 'ceco' => 'Czech', 'ungherese' => 'Hungarian',
-            'rumeno' => 'Romanian', 'greco' => 'Greek', 'turco' => 'Turkish',
-            'ebraico' => 'Hebrew', 'hindi' => 'Hindi', 'coreano' => 'Korean',
-            'thai' => 'Thai', 'latino' => 'Latin',
-        ];
-        $linguaValue = $libro['lingua'] ?? 'italiano';
-        $parts = array_map('trim', explode(',', $linguaValue));
-        $mappedParts = [];
-        foreach ($parts as $part) {
-            $mappedParts[] = $linguaMap[$part] ?? ucfirst($part);
-        }
-        $language = implode(', ', array_unique($mappedParts));
+        $language = \App\Support\LibraryThingLanguages::toEnglish((string) ($libro['lingua'] ?? 'italiano'));
 
         // Build ISBNs
         $isbns = [];

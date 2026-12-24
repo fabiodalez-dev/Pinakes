@@ -3763,14 +3763,7 @@ class LibriController
         }
 
         // Map lingua to Languages
-        $linguaMap = [
-            'italiano' => 'Italian',
-            'inglese' => 'English',
-            'francese' => 'French',
-            'tedesco' => 'German',
-            'spagnolo' => 'Spanish',
-        ];
-        $language = $linguaMap[$libro['lingua'] ?? 'italiano'] ?? ucfirst($libro['lingua'] ?? 'Italian');
+        $language = \App\Support\LibraryThingLanguages::toEnglish((string) ($libro['lingua'] ?? 'italiano'));
 
         // Build ISBNs (combine isbn10 and isbn13)
         $isbns = [];
