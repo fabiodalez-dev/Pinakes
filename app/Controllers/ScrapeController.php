@@ -921,6 +921,10 @@ class ScrapeController
         }
 
         try {
+            if (!self::sbnLookupEnabled()) {
+                SecureLogger::debug('[ScrapeController] SBN disabled in the Z39 settings, skipping enrichment');
+                return $data;
+            }
             require_once $sbnClientPath;
             $sbnClient = new \Plugins\Z39Server\Classes\SbnClient(timeout: 10);
 
@@ -961,6 +965,30 @@ class ScrapeController
         }
 
         return $data;
+    }
+
+    /**
+     * Whether the Z39 plugin's settings allow asking SBN: SBN itself and the search
+     * client it belongs to. Both are on until somebody turns them off, as in the
+     * plugin's defaults; they are read here because the plugin may be inactive.
+     */
+    private static function sbnLookupEnabled(): bool
+    {
+        $db = \App\Support\ConfigStore::sharedConnection();
+        if ($db === null) {
+            return true;
+        }
+        $plugins = new \App\Support\PluginManager($db, \App\Support\Hooks::getInstance() ?? new \App\Support\HookManager($db));
+        $plugin = $plugins->getPluginByName('z39-server');
+        if ($plugin === null) {
+            return true;
+        }
+        foreach (['enable_client', 'enable_sbn'] as $setting) {
+            if (!in_array($plugins->getSetting((int) $plugin['id'], $setting, '1'), ['1', 'true'], true)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
