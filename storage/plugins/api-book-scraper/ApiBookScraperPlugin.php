@@ -643,7 +643,7 @@ class ApiBookScraperPlugin
             'cover_url' => $data['cover_url'] ?? $data['copertina_url'] ?? $data['image'] ?? null,
             'series' => $data['series'] ?? $data['collana'] ?? null,
             // The volume number says nothing without its series.
-            'numero_serie' => empty($data['series'] ?? $data['collana'] ?? null) ? null : self::text($data['series_number'] ?? $data['numero_serie'] ?? null),
+            'numero_serie' => (string) self::text($data['series'] ?? $data['collana'] ?? null) === '' ? null : self::text($data['series_number'] ?? $data['numero_serie'] ?? null),
             'format' => $data['format'] ?? $data['formato'] ?? null,
             'tipo_media' => $data['tipo_media'] ?? null,
             'price' => $data['price'] ?? $data['prezzo'] ?? null,
@@ -691,14 +691,15 @@ class ApiBookScraperPlugin
      */
     private function parseAuthors(array $data): array
     {
-        // One name or a list of them; each name alone or in an object.
+        // One name or a list of them; each name alone or in an object. Names come out,
+        // as from the other sources: the merger compares them with theirs.
         foreach (['authors', 'author', 'autori', 'autore'] as $key) {
             $value = $data[$key] ?? null;
             $authors = [];
             foreach (is_array($value) && array_is_list($value) ? $value : [$value] as $author) {
                 $name = is_array($author) ? ($author['name'] ?? $author['nome'] ?? null) : $author;
                 if (is_string($name) && trim($name) !== '') {
-                    $authors[] = ['name' => trim($name)] + (is_array($author) ? $author : []);
+                    $authors[] = trim($name);
                 }
             }
             if ($authors !== []) {

@@ -60,7 +60,7 @@ $map = static fn(array $data): array => $mapper->invoke($plugin, ['data' => $dat
 $check(($map(['title' => 'T', 'series' => 'S', 'series_number' => 3])['numero_serie'] ?? null) === '3', 'series_number becomes numero_serie');
 $check(($map(['titolo' => 'T', 'collana' => 'S', 'numero_serie' => 'IV'])['numero_serie'] ?? null) === 'IV', 'the Italian name works too');
 $check(!isset($map(['title' => 'T', 'series_number' => '3'])['numero_serie']), 'a number without its series is left out');
-$check(array_column($map(['titolo' => 'T', 'autori' => [['nome' => 'Primo Levi'], 'Italo Calvino']])['authors'] ?? [], 'name') === ['Primo Levi', 'Italo Calvino'], 'authors given as objects with "nome"');
+$check(($map(['titolo' => 'T', 'autori' => [['nome' => 'Primo Levi'], 'Italo Calvino']])['authors'] ?? null) === ['Primo Levi', 'Italo Calvino'], 'authors given as objects with "nome"');
 
 // 2b. the names as the book form gets them: through the merger and the scrape controller
 $scrape = (new ReflectionClass(App\Controllers\ScrapeController::class))->newInstanceWithoutConstructor();
@@ -96,7 +96,34 @@ $check($writes('https://api.library.invalid/uploads/copertine/new.jpg') === 0, '
 $check($writes('https://library.example/uploads/copertine/new.jpg') === 1, 'an address of this site is stored as the local file');
 $check($writes('/uploads/copertine/new.jpg') === 1, 'a local path is stored as before');
 
-// 2d. IPv6 literals: the brackets belong to the URL, not to the address
+// 2d. next to another source
+$earlier = static fn(array $data): array => App\Support\BookDataMerger::merge(null, ['title' => 'T'] + $data, 'scraping-pro') ?? [];
+$merge = static fn(array $before, array $sent): array => App\Support\BookDataMerger::merge($earlier($before), $map(['title' => 'T'] + $sent), 'api-book-scraper') ?? [];
+$both = $normalize->invoke($scrape, $merge(['authors' => ['Primo Levi']], ['authors' => ['Primo Levi', ['name' => 'Italo Calvino'], 'Elsa Morante']]));
+$check(($both['authors'] ?? null) === ['Primo Levi', 'Italo Calvino', 'Elsa Morante'], 'every author of the server is kept after another source sent names');
+$check(!isset($merge(['series' => 'Series A'], ['series' => 'Series B', 'series_number' => 3])['numero_serie']), 'the number of one series is not given to another');
+$check(($merge(['series' => 'Series A'], ['series' => ' series a ', 'series_number' => 3])['numero_serie'] ?? null) === '3', 'the number of the same series is');
+$check(($merge(['publisher' => 'E'], ['series' => 'Series B', 'series_number' => 3])['numero_serie'] ?? null) === '3', 'and that of a series nobody else named');
+$check(!isset($map(['title' => 'T', 'series' => '  ', 'series_number' => 3])['numero_serie']), 'a blank series is no series');
+
+// 2e. a scan too large to decode in memory is refused by its header, before GD sees it
+$png = static fn(int $w, int $h): string => "\x89PNG\r\n\x1a\n" . pack('N', 13) . 'IHDR' . pack('NN', $w, $h) . "\x08\x02\x00\x00\x00" . pack('N', crc32('IHDR' . pack('NN', $w, $h) . "\x08\x02\x00\x00\x00"));
+$decodable = new ReflectionMethod($controller, 'coverFitsInMemory');
+$check($decodable->invoke(null, $png(1200, 1800)) === true, 'an ordinary cover is decoded');
+$check($decodable->invoke(null, $png(7000, 7000)) === false, 'a 49 megapixel scan is not');
+$check($decodable->invoke(null, 'no image') === false, 'nor is something that is not an image');
+
+// 2f. a host that did not answer is asked once per save, not twice
+$log = dirname(__DIR__) . '/storage/logs/app.log';
+$refusals = static fn(): int => substr_count((string) @file_get_contents($log), 'gone.library.invalid"');
+$before = $refusals();
+$gone = 'https://gone.library.invalid/c.jpg';
+$download->invoke($controller, $gone);
+$first = $refusals();
+$check($first > $before, 'the first attempt is made');
+$check($writes($gone) === 0 && $refusals() === $first, 'the second step of the same save does not try again');
+
+// 2g. IPv6 literals: the brackets belong to the URL, not to the address
 use App\Support\SsrfGuard;
 $pin = static fn(string $url): ?string => SsrfGuard::resolvePinnedIp(SsrfGuard::hostOf($url));
 $check($pin('https://[2606:4700:4700::1111]/c.jpg') === '2606:4700:4700::1111', 'a public IPv6 address can be fetched');

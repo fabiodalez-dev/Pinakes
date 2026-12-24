@@ -207,6 +207,23 @@ try {
     $names = array_column($db->query("SELECT a.nome FROM libri_autori la JOIN autori a ON a.id = la.autore_id WHERE la.libro_id = {$authorless}")->fetch_all(MYSQLI_ASSOC), 'nome');
     $check($names === ['Natalia Ginzburg'], 'the scraped author is saved although no book field changed', json_encode($names));
     $check($result['status'] === 'enriched', 'and the book is reported as enriched, not skipped', json_encode($result));
+
+    // (c) The number in the series arrives with the series, never without it.
+    $answer = ['title' => 'T', 'description' => 'D', 'series' => 'Oscar', 'numero_serie' => '12'];
+    $number = static fn (int $id): array => [
+        (string) ($book($id)['numero_serie'] ?? ''),
+        (string) ($db->query("SELECT numero_serie FROM libri_collane WHERE libro_id = {$id}")->fetch_row()[0] ?? ''),
+    ];
+    $service = new BulkEnrichmentService($db, null, $scraperFor($answer));
+    $seriesless = $mkBook('No series yet', ['isbn13' => '9780000000088']);
+    $service->enrichBook($seriesless);
+    $check($number($seriesless) === ['12', '12'], 'the series number is saved with the series', json_encode($number($seriesless)));
+    $numbered = $mkBook('Number typed by hand', ['isbn13' => '9780000000095', 'numero_serie' => '7']);
+    $service->enrichBook($numbered);
+    $check($number($numbered) === ['7', '7'], 'a number already there is not replaced', json_encode($number($numbered)));
+    $other = $mkBook('Another series', ['isbn13' => '9780000000101', 'collana' => 'Mine']);
+    $service->enrichBook($other);
+    $check((string) ($book($other)['numero_serie'] ?? '') === '', 'nor is one added to a series of one\'s own');
 } finally {
     $db->query('DROP TRIGGER IF EXISTS d3_enrich_boom');
     foreach ($madeFiles as $f) {

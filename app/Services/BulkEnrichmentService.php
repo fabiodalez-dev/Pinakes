@@ -359,7 +359,7 @@ class BulkEnrichmentService
             $stmt = $this->db->prepare("
                 SELECT isbn13, isbn10, ean, copertina_url, descrizione,
                        editore_id, anno_pubblicazione, lingua, numero_pagine,
-                       parole_chiave, collana
+                       parole_chiave, collana, numero_serie
                 FROM libri
                 WHERE id = ? AND deleted_at IS NULL
             ");
@@ -508,12 +508,24 @@ class BulkEnrichmentService
 
             // Series / collection
             $series = '';
+            $seriesNumber = trim((string) ($book['numero_serie'] ?? ''));
             if (empty($book['collana']) && !empty($scraped['series'] ?? $scraped['collana'] ?? '')) {
                 $series = (string) ($scraped['series'] ?? $scraped['collana'] ?? '');
                 $sets[] = 'collana = ?';
                 $types .= 's';
                 $values[] = $series;
                 $fieldsUpdated[] = 'collana';
+
+                // The number says nothing without its series: only the two together.
+                $scrapedNumber = $scraped['numero_serie'] ?? null;
+                $scrapedNumber = is_string($scrapedNumber) || is_int($scrapedNumber) ? trim((string) $scrapedNumber) : '';
+                if ($seriesNumber === '' && $scrapedNumber !== '' && mb_strlen($scrapedNumber) <= 50) {
+                    $seriesNumber = $scrapedNumber;
+                    $sets[] = 'numero_serie = ?';
+                    $types .= 's';
+                    $values[] = $seriesNumber;
+                    $fieldsUpdated[] = 'numero_serie';
+                }
             }
 
             $scrapedAuthors = (!empty($scraped['authors']) && is_array($scraped['authors'])) ? $scraped['authors'] : [];
@@ -572,7 +584,7 @@ class BulkEnrichmentService
                     (new \App\Models\SeriesRepository($this->db))->syncBookMemberships(
                         $bookId,
                         $series,
-                        null,
+                        $seriesNumber !== '' ? $seriesNumber : null,
                         null
                     );
                 }

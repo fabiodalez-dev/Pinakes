@@ -111,6 +111,11 @@ class BookDataMerger
 
             $existingValue = $merged[$key] ?? null;
 
+            // The volume number belongs to the series it came with
+            if ($key === 'numero_serie' && !self::sameSeries($merged, $new)) {
+                continue;
+            }
+
             // Handle cover image specially - select best quality
             if ($key === 'image' || $key === 'cover' || $key === 'copertina_url') {
                 // The cover may come from another source than the one that opened
@@ -332,6 +337,16 @@ class BookDataMerger
         $merged = array_filter($merged, fn($v) => !self::isEmpty($v));
 
         return array_values($merged);
+    }
+
+    /** False when both sources name a series and it is not the same one. */
+    private static function sameSeries(array $a, array $b): bool
+    {
+        $name = static function (array $data): string {
+            $series = $data['series'] ?? $data['collana'] ?? '';
+            return is_string($series) ? mb_strtolower(trim($series)) : '';
+        };
+        return $name($a) === '' || $name($b) === '' || $name($a) === $name($b);
     }
 
     /**

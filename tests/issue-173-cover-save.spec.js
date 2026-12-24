@@ -214,4 +214,42 @@ test.describe('#173 — external covers download & save as a local file', () => 
     // The book itself persisted (the bad cover didn't blow up the save).
     expect(dbQuery(`SELECT titolo FROM libri WHERE id=${id}`)).toBe(title);
   });
+
+  // Submit the edit form as the browser would, with some fields changed.
+  const postForm = (id, fields, badUpload = false) => page.goto(`${BASE}/admin/books/edit/${id}`).then(() => page.evaluate(async ({ fields, badUpload }) => {
+    const form = document.getElementById('bookForm');
+    const body = new FormData(form);
+    for (const [k, v] of Object.entries(fields)) body.set(k, v);
+    if (badUpload) body.set('copertina', new File(['not an image'], 'cover.jpg', { type: 'image/jpeg' }));
+    return (await fetch(form.action, { method: 'POST', body })).status;
+  }, { fields, badUpload }));
+  const coverFiles = () => fs.readdirSync(path.join(ROOT, 'public/uploads/copertine')).sort();
+
+  test('6. A save refused as a duplicate leaves no downloaded cover on disk', async () => {
+    test.skip(!netOk, 'no egress to the cover source');
+    const stamp = Date.now().toString(36);
+    const ean = `29${String(Date.now()).slice(-10)}`;
+    const digits = [...ean].map(Number);
+    const code = ean + ((10 - digits.reduce((s, d, i) => s + d * (i % 2 ? 3 : 1), 0) % 10) % 10);
+    const first = await createBook(`C173f_${stamp}`);
+    dbQuery(`UPDATE libri SET ean='${code}' WHERE id=${first}`);
+    const second = await createBook(`C173g_${stamp}`);
+    const before = coverFiles();
+    const status = await postForm(second, { ean: code, copertina_url: OPENLIBRARY_COVER, scraped_cover_url: OPENLIBRARY_COVER });
+    expect(status).toBe(409);
+    expect(coverFiles()).toEqual(before);
+    expect(cover(second)).toBe('');
+  });
+
+  test('7. A chosen file that is refused does not let the scraped cover replace the current one', async () => {
+    test.skip(!netOk, 'no egress to the cover source');
+    const id = await createBook(`C173h_${Date.now().toString(36)}`);
+    await saveWithExternalCover(id, OPENLIBRARY_COVER);
+    const current = cover(id);
+    expect(current).toMatch(/^\/uploads\/copertine\//);
+    stragglerFiles.push(coverFile(current));
+    await postForm(id, { copertina_url: OPENLIBRARY_COVER, scraped_cover_url: OPENLIBRARY_COVER }, true);
+    expect(cover(id)).toBe(current);
+    expect(fs.existsSync(coverFile(current))).toBe(true);
+  });
 });

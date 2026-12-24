@@ -128,6 +128,29 @@ class LibriController
      */
     private const MAX_COVER_SIZE = 5 * 1024 * 1024;
 
+    /** Largest cover decoded with GD, as in CoverController: a decoded image takes about 4 bytes a pixel. */
+    private const MAX_COVER_PIXELS = 20_000_000;
+
+    /** The file downloadExternalCover() wrote during this request. */
+    private ?string $downloadedCover = null;
+
+    /** The address downloadExternalCover() could not fetch during this request. */
+    private ?string $unreachableCover = null;
+
+    /** Running out of memory is fatal and cannot be caught: the size is read from the header first. */
+    private static function coverFitsInMemory(string $bytes): bool
+    {
+        $info = @getimagesizefromstring($bytes);
+        return $info !== false && $info[0] > 0 && $info[1] > 0 && $info[0] * $info[1] <= self::MAX_COVER_PIXELS;
+    }
+
+    /** Remove the cover written for a save that is then refused: no book points at it. */
+    private function discardDownloadedCover(): void
+    {
+        $this->deleteLocalCoverFile((string) $this->downloadedCover);
+        $this->downloadedCover = null;
+    }
+
     /**
      * Default values for LibraryThing fields (27 unique fields)
      * Used by both store() and update() to avoid duplication
@@ -234,6 +257,7 @@ class LibriController
             $fetched = \App\Support\SsrfGuard::fetchImage($url, self::MAX_COVER_SIZE);
             if ($fetched === null) {
                 \App\Support\SecureLogger::warning('Cover not saved locally: SSRF-safe fetch blocked or failed', ['url' => $logUrl]);
+                $this->unreachableCover = $url;
                 return $url; // keep the original URL when we cannot safely localise it
             }
             [$imageData, $mimeType] = $fetched;
@@ -257,6 +281,11 @@ class LibriController
             // Generate unique filename and save
             $filename = 'copertina_' . uniqid('', true) . '.' . $extension;
             $filepath = $uploadDir . '/' . $filename;
+
+            if (!self::coverFitsInMemory($imageData)) {
+                SecureLogger::warning('Cover not saved locally: too many pixels to process', ['url' => $logUrl]);
+                return $url;
+            }
 
             // Create image resource and save
             $image = imagecreatefromstring($imageData);
@@ -286,7 +315,7 @@ class LibriController
             chmod($filepath, 0644);
             \App\Support\SecureLogger::info('Cover downloaded successfully', ['url' => $logUrl, 'local' => $filename]);
 
-            return $this->getCoversUrlPath() . '/' . $filename;
+            return $this->downloadedCover = $this->getCoversUrlPath() . '/' . $filename;
 
         } catch (\Throwable $e) {
             \App\Support\SecureLogger::error('Cover download exception', ['url' => $logUrl, 'error' => $e->getMessage()]);
@@ -1161,6 +1190,7 @@ class LibriController
                 $lockKeys = $this->acquireBookIdentifierLocks($db, $codes);
             } catch (\Throwable $e) {
                 SecureLogger::error('LibriController::store identifier lock failed: ' . $e->getMessage());
+                $this->discardDownloadedCover();
                 $response->getBody()->write(json_encode([
                     'error' => 'lock_error',
                     'message' => __('Errore interno durante acquisizione lock.')
@@ -1204,6 +1234,7 @@ class LibriController
                         $location = $dup['collocazione'];
                     }
 
+                    $this->discardDownloadedCover();
                     // Return JSON with duplicate book info for frontend to handle
                     $response->getBody()->write(json_encode([
                         'error' => 'duplicate',
@@ -1811,6 +1842,11 @@ class LibriController
             $fields['copertina_url'] = null;
         } elseif ($fields['copertina_url'] === '' || $fields['copertina_url'] === null) {
             $fields['copertina_url'] = null;
+        } elseif (($_FILES['copertina']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE
+            && strpos((string) $fields['copertina_url'], '/uploads/copertine/') !== 0) {
+            // A file chosen in this submit wins over the scraped cover, also when it
+            // is then refused: the book keeps the cover it has.
+            $fields['copertina_url'] = $this->currentCoverUrl($db, $id) ?: null;
         } else {
             // Auto-download external cover URLs
             $originalCoverUrl = (string) $fields['copertina_url'];
@@ -1876,6 +1912,7 @@ class LibriController
                 $lockKeys = $this->acquireBookIdentifierLocks($db, $codes);
             } catch (\Throwable $e) {
                 SecureLogger::error('LibriController::update identifier lock failed: ' . $e->getMessage());
+                $this->discardDownloadedCover();
                 $_SESSION['error_message'] = __('Errore del server. Riprova.');
                 return $response->withHeader('Location', url('/admin/books/edit/' . $id))->withStatus(302);
             }
@@ -1917,6 +1954,7 @@ class LibriController
                         $location = $dup['collocazione'];
                     }
 
+                    $this->discardDownloadedCover();
                     // Return JSON with duplicate book info for frontend to handle
                     $response->getBody()->write(json_encode([
                         'error' => 'duplicate',
@@ -2244,6 +2282,11 @@ class LibriController
                 $stmt->bind_param('si', $path, $bookId);
                 $stmt->execute();
                 $this->logCoverDebug('handleCoverUrl.absolute.local', ['bookId' => $bookId, 'stored' => $path]);
+                return;
+            }
+
+            // Already tried by downloadExternalCover() for this same save.
+            if ($url === $this->unreachableCover) {
                 return;
             }
 
