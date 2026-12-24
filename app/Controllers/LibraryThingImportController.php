@@ -1235,9 +1235,8 @@ class LibraryThingImportController
         // Price
         if (!empty($data['List Price']) || !empty($data['Purchase Price'])) {
             $price = !empty($data['List Price']) ? $data['List Price'] : $data['Purchase Price'];
-            $price = preg_replace('/[^0-9,.]/', '', $price);
-            $price = str_replace(',', '.', $price);
-            if (is_numeric($price)) {
+            $price = self::parseAmount($price);
+            if ($price !== null) {
                 $result['prezzo'] = $price;
             }
         }
@@ -1336,9 +1335,8 @@ class LibraryThingImportController
 
         // Current Value (LibraryThing only - different from purchase price)
         if (!empty($data['Value'])) {
-            $value = preg_replace('/[^0-9,.]/', '', $data['Value']);
-            $value = str_replace(',', '.', $value);
-            if (is_numeric($value)) {
+            $value = self::parseAmount($data['Value']);
+            if ($value !== null) {
                 $result['value'] = $value;
             }
         }
@@ -1347,6 +1345,33 @@ class LibraryThingImportController
         $result['condition_lt'] = !empty($data['Condition']) ? trim($data['Condition']) : '';
 
         return $result;
+    }
+
+    /**
+     * A price as LibraryThing writes it, as a plain decimal number, or null.
+     *
+     * With both separators the last one is the decimal one ("1,234.56",
+     * "1.234,56"), as in CsvImportController::validatePrice(). Commas followed by
+     * groups of three digits are thousands ("1,234"): no price has three decimals.
+     */
+    private static function parseAmount(string $amount): ?string
+    {
+        // A currency abbreviation goes with its full stop: "Rs. 500" is not .500
+        $amount = (string) preg_replace('/\p{L}+\.?/u', '', $amount);
+        $amount = (string) preg_replace('/[^0-9,.]/', '', $amount);
+        $lastComma = strrpos($amount, ',');
+        $lastDot = strrpos($amount, '.');
+        if ($lastComma !== false && $lastDot !== false) {
+            $amount = $lastComma > $lastDot
+                ? str_replace(',', '.', str_replace('.', '', $amount))
+                : str_replace(',', '', $amount);
+        } elseif (preg_match('/^\d{1,3}(?:,\d{3})+\z/', $amount) || preg_match('/^\d{1,3}(?:\.\d{3}){2,}\z/', $amount)) {
+            $amount = str_replace([',', '.'], '', $amount);
+        } else {
+            $amount = str_replace(',', '.', $amount);
+        }
+
+        return is_numeric($amount) ? $amount : null;
     }
 
     /**
