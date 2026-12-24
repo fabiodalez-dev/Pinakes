@@ -1468,22 +1468,29 @@ class LibraryThingImportController
         return ['id' => $newId, 'created' => true];
     }
 
-    private function getGenreId(\mysqli $db, string $name): ?int
+    /**
+     * The genre with this name. Under two parents it can exist twice, and the file
+     * does not say which: the one the book already has wins, then the top-level
+     * one, then the one under the oldest parent, so the choice never changes.
+     */
+    private function getGenreId(\mysqli $db, string $name, ?int $bookId = null): ?int
     {
         if (empty($name)) return null;
 
-        $stmt = $db->prepare("SELECT id FROM generi WHERE nome = ? LIMIT 1");
-        $stmt->bind_param('s', $name);
+        $stmt = $db->prepare("
+            SELECT g.id
+            FROM generi g
+            LEFT JOIN libri l ON l.genere_id = g.id AND l.id = ? AND l.deleted_at IS NULL
+            WHERE g.nome = ?
+            ORDER BY l.id IS NULL, g.parent_id, g.id
+            LIMIT 1
+        ");
+        $stmt->bind_param('is', $bookId, $name);
         $stmt->execute();
-        $result = $stmt->get_result();
-
-        if ($row = $result->fetch_assoc()) {
-            $stmt->close();
-            return (int) $row['id'];
-        }
-
+        $row = $stmt->get_result()->fetch_assoc();
         $stmt->close();
-        return null;
+
+        return $row ? (int) $row['id'] : null;
     }
 
     /**
@@ -1625,6 +1632,9 @@ class LibraryThingImportController
 
         if ($existingBookId !== null) {
             $this->log("[upsertBook] UPDATING existing book ID: $existingBookId");
+            if ($genreId !== null) {
+                $genreId = $this->getGenreId($db, (string) ($data['genere'] ?? ''), $existingBookId) ?? $genreId;
+            }
             $this->updateBook($db, $existingBookId, $data, $editorId, $genreId);
             // REG-2 (review): keep collane / libri_collane in sync the same
             // way CsvImportController::syncImportedSeries does, so LT-imported

@@ -792,7 +792,7 @@ class CsvImportController
             // present in the export vanished on re-import — unlike the
             // authors/publishers auto-create paths.
             $genreId = (!$isExistingBook || $updateFields['genre'])
-                ? $this->getOrCreateGenre($db, $parsedData['genere'] ?? '', $importData)
+                ? $this->getOrCreateGenre($db, $parsedData['genere'] ?? '', $importData, $existingBookId)
                 : null;
 
             // Upsert book
@@ -1640,23 +1640,29 @@ class CsvImportController
     }
 
     /**
-     * Ottieni ID genere
+     * The genre with this name. Under two parents it can exist twice, and the file
+     * does not say which: the one the book already has wins, then the top-level
+     * one, then the one under the oldest parent, so the choice never changes.
      */
-    private function getGenreId(\mysqli $db, string $name): ?int
+    private function getGenreId(\mysqli $db, string $name, ?int $bookId = null): ?int
     {
         if (empty($name))
             return null;
 
-        $stmt = $db->prepare("SELECT id FROM generi WHERE nome = ? LIMIT 1");
-        $stmt->bind_param('s', $name);
+        $stmt = $db->prepare("
+            SELECT g.id
+            FROM generi g
+            LEFT JOIN libri l ON l.genere_id = g.id AND l.id = ? AND l.deleted_at IS NULL
+            WHERE g.nome = ?
+            ORDER BY l.id IS NULL, g.parent_id, g.id
+            LIMIT 1
+        ");
+        $stmt->bind_param('is', $bookId, $name);
         $stmt->execute();
-        $result = $stmt->get_result();
+        $row = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
 
-        if ($row = $result->fetch_assoc()) {
-            return (int) $row['id'];
-        }
-
-        return null;
+        return $row ? (int) $row['id'] : null;
     }
 
     /**
@@ -1668,14 +1674,14 @@ class CsvImportController
      *
      * @param array<string,mixed> $importData
      */
-    private function getOrCreateGenre(\mysqli $db, string $name, array &$importData): ?int
+    private function getOrCreateGenre(\mysqli $db, string $name, array &$importData, ?int $bookId = null): ?int
     {
         $name = trim($name);
         if ($name === '') {
             return null;
         }
 
-        $existing = $this->getGenreId($db, $name);
+        $existing = $this->getGenreId($db, $name, $bookId);
         if ($existing !== null) {
             return $existing;
         }
