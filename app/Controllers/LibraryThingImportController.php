@@ -64,7 +64,7 @@ class LibraryThingImportController
         'parole_chiave' => ['Tags'],
         'classificazione_dewey' => ['Dewey Decimal'],
         'peso' => ['Weight'],
-        'dimensioni' => ['Height', 'Thickness', 'Length'],
+        'dimensioni' => ['Height', 'Thickness', 'Length', 'Dimensions'],
         'data_acquisizione' => ['Acquired'],
         'review' => ['Review'],
         'rating' => ['Rating'],
@@ -1310,6 +1310,11 @@ class LibraryThingImportController
         if (!empty($data['Height'])) $dimensions[] = 'H: ' . $roundDim((string) $data['Height']);
         if (!empty($data['Thickness'])) $dimensions[] = 'T: ' . $roundDim((string) $data['Thickness']);
         if (!empty($data['Length'])) $dimensions[] = 'L: ' . $roundDim((string) $data['Length']);
+        // Our own exports write the whole text in Dimensions and leave the three
+        // measures empty; LibraryThing repeats there the measures it has.
+        if ($dimensions === [] && !empty($data['Dimensions'])) {
+            $dimensions[] = trim($roundDim((string) $data['Dimensions']));
+        }
         if (!empty($dimensions)) {
             $result['dimensioni'] = mb_substr(implode(' × ', $dimensions), 0, 50);
         }
