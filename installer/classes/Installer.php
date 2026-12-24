@@ -74,10 +74,6 @@ class Installer {
         $envContent .= "# Used to encrypt sensitive settings (e.g. plugin API keys). Regenerate if compromised.\n";
         $envContent .= "PLUGIN_ENCRYPTION_KEY=" . $this->generateEncryptionKey() . "\n\n";
 
-        $envContent .= "# Session Security\n";
-        $envContent .= "# Session lifetime in seconds (default: 3600 = 1 hour)\n";
-        $envContent .= "SESSION_LIFETIME=3600\n\n";
-
         $envContent .= "# Display Errors\n";
         $envContent .= "# MUST be false in production (errors logged instead of displayed)\n";
         $envContent .= "DISPLAY_ERRORS=false\n\n";
