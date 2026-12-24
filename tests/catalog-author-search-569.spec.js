@@ -30,6 +30,7 @@ test.beforeAll(async () => {
     INSERT INTO autori (nome) VALUES ${names.map((n) => `(${F.sqlStr(n)})`).join(',')};
     INSERT INTO libri (titolo, editore_id, copie_totali, copie_disponibili)
       SELECT CONCAT('Libro di ', nome), @house, 1, 1 FROM autori WHERE nome LIKE '%${mark}';
+    UPDATE libri SET anno_pubblicazione = IF(titolo LIKE '%Quirino%' OR titolo LIKE '%Aaron 00%', 1950, 2001) WHERE titolo LIKE '%${mark}';
     INSERT INTO libri_autori (libro_id, autore_id, ruolo)
       SELECT l.id, a.id, 'principale' FROM libri l JOIN autori a ON l.titolo = CONCAT('Libro di ', a.nome) WHERE a.nome LIKE '%${mark}';`);
   await flushCache();
@@ -80,4 +81,26 @@ test('when the search does not answer, the names on the page can still be filter
   await page.goto(`${F.BASE}/catalogo?editore=${encodeURIComponent(house)}`);
   await page.locator('#author-filter-search').fill('aaron 007');
   await expect(page.locator('#authors-filter .filter-option:visible')).toHaveCount(1);
+});
+
+test('a search that fails after a good one goes back to the names on the page', async ({ page }) => {
+  await page.goto(`${F.BASE}/catalogo?editore=${encodeURIComponent(house)}`);
+  const shown = page.locator('#authors-filter .filter-option:visible');
+  await page.locator('#author-filter-search').fill('quirino');
+  await expect(shown).toContainText([last]);
+  await page.route(/facet=autori/, (route) => route.abort());
+  await page.locator('#author-filter-search').fill('aaron 007');
+  await expect(shown).toHaveCount(1);
+  await expect(shown).toContainText('Aaron 007');
+});
+
+test('the same words find the same author when the filters leave a short list', async ({ page }) => {
+  await page.goto(`${F.BASE}/catalogo?editore=${encodeURIComponent(house)}`);
+  const shown = page.locator('#authors-filter .filter-option:visible');
+  await page.locator('#author-filter-search').fill('zucca quirino');
+  await expect(shown).toHaveCount(1);
+  await page.evaluate(() => window.updateFilter('anno_max', 1960)); // ten authors: no request any more
+  await expect(page.locator('#total-count')).toHaveText('10');
+  await expect(shown).toHaveCount(1);
+  await expect(shown).toContainText(last);
 });

@@ -1360,7 +1360,11 @@ function searchAuthors(delay) {
                 renderFacets();
             })
             .catch((error) => {
-                if (error.name !== 'AbortError') console.error('Error searching authors:', error);
+                if (error.name === 'AbortError' || authorSearchController !== controller) return;
+                console.error('Error searching authors:', error);
+                // The previous answer is about another name: back to the page's list.
+                autoriFound = null;
+                renderFacets();
             });
     }, delay);
 }

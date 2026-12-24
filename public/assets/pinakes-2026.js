@@ -173,11 +173,16 @@
     var list = document.getElementById(input.getAttribute('data-pk-filter-list'));
     if (!list) return;
     // A list the server already searched (accents, order of the words) is shown whole.
-    var q = input.hasAttribute('data-pk-filter-remote') ? '' : input.value.trim().toLowerCase();
+    var words = input.hasAttribute('data-pk-filter-remote') ? [] : fold(input.value).split(/[\s,]+/).filter(Boolean);
     list.querySelectorAll('.filter-option').forEach(function (opt) {
-      opt.classList.toggle('is-filtered-out', q !== '' && optionName(opt).toLowerCase().indexOf(q) === -1);
+      var name = fold(optionName(opt));
+      opt.classList.toggle('is-filtered-out', !words.every(function (word) { return name.indexOf(word) !== -1; }));
     });
     if (typeof window.updateFacetOverflowCue === 'function') window.updateFacetOverflowCue(list);
+  }
+  // Same reading as the server's search: every word, in any order, no accents.
+  function fold(text) {
+    return String(text).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   }
   // The name only: the option also holds its book count
   // (.count-badge), which must not match a typed number.
