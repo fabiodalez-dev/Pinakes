@@ -387,7 +387,8 @@ final class BulkFieldEditor
             $row = $byId[0] ?? null;
         }
         if ($row === null) {
-            $byName = self::rows($db, 'SELECT id, parent_id FROM generi WHERE nome = ? ORDER BY id LIMIT 1', 's', [$value]);
+            // Two genres can share a name: same choice as the imports
+            $byName = self::rows($db, 'SELECT id, parent_id FROM generi WHERE nome = ? ORDER BY parent_id, id LIMIT 1', 's', [$value]);
             $row = $byName[0] ?? null;
         }
         if ($row === null) {
