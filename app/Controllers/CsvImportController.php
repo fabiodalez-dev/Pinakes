@@ -748,6 +748,12 @@ class CsvImportController
             // still a catalogue mutation and leaves orphan rows behind.
             if ($resolveExisting) {
                 $existingBookId = $this->findExistingBook($db, $parsedData);
+                // Found without the id of the book, by a row that has no identifier:
+                // that is no reason to erase the ones the book has.
+                if ($existingBookId !== null && !self::hasIdentifier($parsedData)
+                    && (int) ($parsedData['id'] ?? 0) !== $existingBookId) {
+                    $updateFields['isbn'] = $updateFields['ean'] = false;
+                }
             }
             $isExistingBook = $existingBookId !== null;
 

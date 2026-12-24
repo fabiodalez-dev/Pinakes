@@ -91,5 +91,12 @@ $t->check((int) $result['id'] === $id && $count($title) === 1, 'the same row twi
 [$id, $title] = $first('Only one', ['isbn13' => $to13($isbn10(7))]);
 $result = $import(['titolo' => $title, 'autori' => $author, 'numero_pagine' => '88']);
 $t->check((int) $result['id'] === $id && (int) $book($id)['numero_pagine'] === 88, 'a row without an ISBN still finds the only book with that title and author', json_encode($result));
+$t->check($ids($id)[0] === $to13($isbn10(7)), 'and does not erase its ISBN', json_encode($ids($id)));
+[$id, $title] = $first('Only one EAN', ['ean' => $ean(8)]);
+$import(['titolo' => $title, 'autori' => $author]);
+$t->check($ids($id)[1] === $ean(8), 'nor its EAN', json_encode($ids($id)));
+[$id, $title] = $first('By id', ['isbn13' => $to13($isbn10(9))]);
+$import(['id' => (string) $id, 'titolo' => $title, 'autori' => $author, 'isbn13' => '']);
+$t->check($ids($id)[0] === null, 'an empty ISBN on a row with the id of the book still clears it', json_encode($ids($id)));
 
 $t->finish();
