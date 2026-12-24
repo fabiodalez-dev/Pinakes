@@ -35,7 +35,7 @@ Questo plugin **non modifica** il sistema di import/export CSV esistente, ma lo 
 | --- | --- | --- |
 | Book Id | id | ID univoco |
 | Title | titolo | **Obbligatorio** |
-| Sort Character | sottotitolo | Sottotitolo/carattere ordinamento |
+| — | sottotitolo, edizione | Il formato non li prevede: su un libro già in catalogo restano quelli presenti |
 | Primary Author | autori | Primo autore |
 | Secondary Author | autori | Secondo autore (unito con `\|`) |
 | Publication | editore | Estratto da "Publisher, Year" |

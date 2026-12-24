@@ -1052,9 +1052,6 @@ class LibraryThingImportController
         // Title
         $result['titolo'] = !empty($data['Title']) ? trim($data['Title']) : '';
 
-        // Subtitle (LibraryThing doesn't export subtitles, leave empty)
-        $result['sottotitolo'] = '';
-
         // Authors (combine primary and secondary, normalize names)
         $authors = [];
         if (!empty($data['Primary Author'])) {
@@ -1754,7 +1751,9 @@ class LibraryThingImportController
     private function keepWhatTheFileDoesNotCarry(\mysqli $db, int $bookId, array $data): array
     {
         $missing = array_values(array_filter(
-            ['collana', 'numero_serie'],
+            // LibraryThing files never have the first two; the others when the file
+            // has no Series column.
+            ['sottotitolo', 'edizione', 'collana', 'numero_serie'],
             static fn (string $column): bool => !array_key_exists($column, $data)
         ));
         if ($missing === []) {
