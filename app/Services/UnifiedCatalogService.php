@@ -266,13 +266,15 @@ final class UnifiedCatalogService
     }
 
     /** Confirmed article authors for the shared catalogue's remove-self facet.
-     * @param array<string,mixed> $filters @return list<array<string,mixed>>
+     * @param array<string,mixed> $filters @param list<int> $ids only these authors, when given
+     * @return list<array<string,mixed>>
      */
-    public function authorFacets(array $filters, string $name = '', int $limit = 100): array
+    public function authorFacets(array $filters, string $name = '', int $limit = 100, array $ids = []): array
     {
         $query = $this->authorQuery($filters, $name);
         if ($query === null) { return []; }
         [$from, $types, $params] = $query;
+        if ($ids !== []) { $from .= ' AND identity_author.id IN (' . implode(',', array_map('intval', $ids)) . ')'; }
         $display = \App\Support\AuthorName::displaySql('identity_author');
         $order = \App\Support\AuthorName::preferredSql('identity_author');
         return $this->rows("SELECT identity_author.id, $display nome, COUNT(DISTINCT c.id) cnt $from GROUP BY identity_author.id,identity_author.nome,identity_author.pseudonimo ORDER BY $order, identity_author.id LIMIT " . max(1, $limit), $types, $params);

@@ -80,7 +80,9 @@ $catalogPageStyles = true;
 // Faceted search: dynamic filter data with safe fallbacks (backend contract)
 $facetSuppress = $filter_options['suppress'] ?? [];
 $facetAutori = array_values($filter_options['autori'] ?? []);
-$facetAutoriTotal = max(count($facetAutori), (int) ($filter_options['autori_total'] ?? 0));
+// A chosen author the other filters exclude is in the list for its name only (cnt 0).
+$facetAutoriReached = count(array_filter($facetAutori, static fn (array $a): bool => (int) ($a['cnt'] ?? 0) > 0));
+$facetAutoriTotal = max($facetAutoriReached, (int) ($filter_options['autori_total'] ?? 0));
 $facetMediaTypes = array_values($filter_options['media_types'] ?? []);
 $facetAnnoBounds = $filter_options['anno_bounds'] ?? [];
 $yearMinBound = (int)($facetAnnoBounds['min'] ?? 1900);
@@ -273,7 +275,7 @@ ob_start();
                                 </a>
                             <?php endforeach; ?>
                         </div>
-                        <div class="pk-filter-total" data-pk-count-of="authors-filter" data-pk-count-label="<?= htmlspecialchars(__('%d autori'), ENT_QUOTES, 'UTF-8') ?>" data-pk-count-label-one="<?= htmlspecialchars(__('%d autore'), ENT_QUOTES, 'UTF-8') ?>" data-pk-count-label-part="<?= htmlspecialchars(__('%1$d autori su %2$d'), ENT_QUOTES, 'UTF-8') ?>" data-pk-count-total="<?= $facetAutoriTotal ?>" role="status"><?= htmlspecialchars($facetAutoriTotal > count($facetAutori) ? __('%1$d autori su %2$d', count($facetAutori), $facetAutoriTotal) : __n('%d autore', '%d autori', count($facetAutori)), ENT_QUOTES, 'UTF-8') ?></div>
+                        <div class="pk-filter-total" data-pk-count-of="authors-filter" data-pk-count-label="<?= htmlspecialchars(__('%d autori'), ENT_QUOTES, 'UTF-8') ?>" data-pk-count-label-one="<?= htmlspecialchars(__('%d autore'), ENT_QUOTES, 'UTF-8') ?>" data-pk-count-label-part="<?= htmlspecialchars(__('%1$d autori su %2$d'), ENT_QUOTES, 'UTF-8') ?>" data-pk-count-total="<?= $facetAutoriTotal ?>" role="status"><?= htmlspecialchars($facetAutoriTotal > $facetAutoriReached ? __('%1$d autori su %2$d', $facetAutoriReached, $facetAutoriTotal) : __n('%d autore', '%d autori', $facetAutoriReached), ENT_QUOTES, 'UTF-8') ?></div>
                     </div>
 
                     <!-- Publishers -->
@@ -590,6 +592,7 @@ $apiCatalogRouteJs = json_encode($apiCatalogRoute, JSON_UNESCAPED_SLASHES | JSON
 $currentGenreNameJs = json_encode(isset($genre_display['selectedGenre']) ? $genre_display['selectedGenre']['nome'] : '', JSON_HEX_TAG);
 $facetJsonFlags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG;
 $autoriJson = json_encode($facetAutori, $facetJsonFlags) ?: '[]';
+$autoriTotalJson = json_encode($facetAutoriTotal, JSON_HEX_TAG);
 $mediaTypesJson = json_encode($facetMediaTypes, $facetJsonFlags) ?: '[]';
 $editoriJson = json_encode(array_values($filter_options['editori'] ?? []), $facetJsonFlags) ?: '[]';
 $suppressJson = json_encode($facetSuppress, $facetJsonFlags) ?: '{}';
@@ -613,7 +616,7 @@ const CURRENT_YEAR = {$currentYear};
 let YEAR_MIN = {$yearMinBound};
 let YEAR_MAX = {$yearMaxBound};
 let autoriData = {$autoriJson};
-let autoriTotal = {$facetAutoriTotal};
+let autoriTotal = {$autoriTotalJson};
 let autoriFound = null;         // answer of the "Search author…" box: { autori, autori_total }
 let authorSearchTimeout;
 let authorSearchController = null;
@@ -1149,7 +1152,7 @@ function updateFilterOptions(filterOptions, genreDisplay) {
     }
     if (filterOptions.autori) {
         autoriData = filterOptions.autori;
-        autoriTotal = Math.max(autoriData.length, Number(filterOptions.autori_total) || 0);
+        autoriTotal = Math.max(authorsReached(), Number(filterOptions.autori_total) || 0);
         // Other filters, other authors: the box asks again for what it holds.
         searchAuthors(0);
     }
@@ -1324,6 +1327,12 @@ function buildPublisherOptions(container) {
     });
 }
 
+// How many authors of the page's list the filters reach: a chosen author they
+// exclude is in it for its name only, with no books.
+function authorsReached() {
+    return (autoriData || []).filter((au) => (au.cnt ?? 0) > 0).length;
+}
+
 // The page carries the first authors only. When there are more, the box asks
 // the server for the typed name; the quick filter of the list stays on until
 // the answer comes, and remains the fallback when it does not (#569).
@@ -1335,7 +1344,7 @@ function searchAuthors(delay) {
     authorSearchController = null;
     delete input.dataset.pkFilterRemote;
     const name = input.value.trim();
-    if (name === '' || autoriTotal <= autoriData.length) {
+    if (name === '' || autoriTotal <= authorsReached()) {
         if (autoriFound !== null) {
             autoriFound = null;
             renderFacets();
@@ -1355,6 +1364,7 @@ function searchAuthors(delay) {
             })
             .then((data) => {
                 if (authorSearchController !== controller) return;
+                if (!Array.isArray(data?.autori)) throw new Error('Author search: not a list of authors');
                 autoriFound = data;
                 input.dataset.pkFilterRemote = '1';
                 renderFacets();

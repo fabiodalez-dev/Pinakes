@@ -11,14 +11,18 @@ test.skip(!process.env.E2E_DB_USER || !process.env.E2E_DB_NAME, 'E2E database no
 
 const mark = 'zq' + Date.now().toString(36);
 const house = `Casa ${mark}`;
+const second = `Seconda ${mark}`;
 const last = `Quirino Zuccà ${mark}`;
+// The list filters itself while one types: what the failure leaves can only be
+// looked at once the page has said it dealt with it.
+const searchFailed = (page) => page.waitForEvent('console', (m) => m.text().startsWith('Error searching authors'));
 
 function cleanUp() {
   F.dbQuery(`
     DELETE la FROM libri_autori la JOIN libri l ON l.id = la.libro_id WHERE l.titolo LIKE '%${mark}';
     DELETE FROM libri WHERE titolo LIKE '%${mark}';
     DELETE FROM autori WHERE nome LIKE '%${mark}';
-    DELETE FROM editori WHERE nome = '${house}';`);
+    DELETE FROM editori WHERE nome IN ('${house}', '${second}');`);
 }
 
 test.beforeAll(async () => {
@@ -32,7 +36,13 @@ test.beforeAll(async () => {
       SELECT CONCAT('Libro di ', nome), @house, 1, 1 FROM autori WHERE nome LIKE '%${mark}';
     UPDATE libri SET anno_pubblicazione = IF(titolo LIKE '%Quirino%' OR titolo LIKE '%Aaron 00%', 1950, 2001) WHERE titolo LIKE '%${mark}';
     INSERT INTO libri_autori (libro_id, autore_id, ruolo)
-      SELECT l.id, a.id, 'principale' FROM libri l JOIN autori a ON l.titolo = CONCAT('Libro di ', a.nome) WHERE a.nome LIKE '%${mark}';`);
+      SELECT l.id, a.id, 'principale' FROM libri l JOIN autori a ON l.titolo = CONCAT('Libro di ', a.nome) WHERE a.nome LIKE '%${mark}';
+    INSERT INTO editori (nome) VALUES ('${second}');
+    SET @second = LAST_INSERT_ID();
+    INSERT INTO libri (titolo, editore_id, copie_totali, copie_disponibili)
+      SELECT CONCAT('Altro di ', nome), @second, 1, 1 FROM autori WHERE nome LIKE 'Aaron 0%${mark}' OR nome LIKE 'Aaron 100%${mark}' OR nome = ${F.sqlStr(last)};
+    INSERT INTO libri_autori (libro_id, autore_id, ruolo)
+      SELECT l.id, a.id, 'principale' FROM libri l JOIN autori a ON l.titolo = CONCAT('Altro di ', a.nome) WHERE a.nome LIKE '%${mark}';`);
   await flushCache();
 });
 test.afterAll(async () => { cleanUp(); await flushCache(); });
@@ -79,8 +89,38 @@ test('the box finds an author the sidebar does not show, and the facet says how 
 test('when the search does not answer, the names on the page can still be filtered', async ({ page }) => {
   await page.route(/facet=autori/, (route) => route.abort());
   await page.goto(`${F.BASE}/catalogo?editore=${encodeURIComponent(house)}`);
+  const failed = searchFailed(page);
   await page.locator('#author-filter-search').fill('aaron 007');
+  await failed;
   await expect(page.locator('#authors-filter .filter-option:visible')).toHaveCount(1);
+});
+
+test('an answer that is not a list of authors counts as a failure', async ({ page }) => {
+  // What a server still on the version before this one answers: the page of books.
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.route(/facet=autori/, (route) => route.fulfill({ json: { html: '', pagination: {}, filter_options: {} } }));
+  await page.goto(`${F.BASE}/catalogo?editore=${encodeURIComponent(house)}`);
+  const failed = searchFailed(page);
+  await page.locator('#author-filter-search').fill('aaron 007');
+  await failed;
+  const shown = page.locator('#authors-filter .filter-option:visible');
+  await expect(shown).toHaveCount(1);
+  await page.locator('#author-filter-search').fill('');
+  await expect(shown).toHaveCount(100);
+  expect(errors).toEqual([]);
+});
+
+test('a chosen author without books under the other filters does not hide that the list is cut', async ({ page }) => {
+  // 101 authors under the second publisher; the chosen one is not among them.
+  const chosen = F.dbQuery(`SELECT id FROM autori WHERE nome = 'Aaron 120 ${mark}'`).trim();
+  await page.goto(`${F.BASE}/catalogo?editore=${encodeURIComponent(second)}&autore_id=${chosen}`);
+  await page.locator('#authors-filter .facet-change-link').click();
+  const shown = page.locator('#authors-filter .filter-option:visible');
+  await expect(shown).toHaveCount(100);
+  await page.locator('#author-filter-search').fill('quirino');
+  await expect(shown).toHaveCount(1);
+  await expect(shown).toContainText(last);
 });
 
 test('a search that fails after a good one goes back to the names on the page', async ({ page }) => {
@@ -89,7 +129,9 @@ test('a search that fails after a good one goes back to the names on the page', 
   await page.locator('#author-filter-search').fill('quirino');
   await expect(shown).toContainText([last]);
   await page.route(/facet=autori/, (route) => route.abort());
+  const failed = searchFailed(page);
   await page.locator('#author-filter-search').fill('aaron 007');
+  await failed;
   await expect(shown).toHaveCount(1);
   await expect(shown).toContainText('Aaron 007');
 });

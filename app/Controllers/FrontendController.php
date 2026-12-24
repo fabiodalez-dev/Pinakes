@@ -2078,8 +2078,28 @@ private function authorFacet(mysqli $db, array $filters, string $name = ''): arr
         usort($authors, static fn ($a, $b) => strcasecmp((string) $a['nome'], (string) $b['nome']));
     }
 
-    // The exact number costs a second scan: only when something was left out.
     $total = count($authors);
+    $authors = array_slice($authors, 0, $limit);
+    // Each source was cut on its own: an author can have come from one of them
+    // and been left out of the other. Counted again, by id.
+    if ($cut && $articleAuthors !== []) {
+        $ids = array_map(static fn (array $row): int => (int) $row['id'], $authors);
+        $counts = array_column($rows('SELECT a.id, COUNT(DISTINCT l.id) AS cnt' . $from
+            . ' AND a.id IN (' . implode(',', $ids) . ') GROUP BY a.id'), 'cnt', 'id');
+        try {
+            foreach ($unified->authorFacets($filters, $name, $limit, $ids) as $row) {
+                $counts[(int) $row['id']] = (int) ($counts[(int) $row['id']] ?? 0) + (int) $row['cnt'];
+            }
+            foreach ($authors as &$author) {
+                $author['cnt'] = (int) ($counts[(int) $author['id']] ?? $author['cnt']);
+            }
+            unset($author);
+        } catch (\Throwable $e) {
+            \App\Support\SecureLogger::error('Article author counts unavailable: ' . $e->getMessage());
+        }
+    }
+
+    // The exact number costs a second scan: only when something was left out.
     if ($cut) {
         $ids = array_fill_keys(array_map(static fn (array $row): int => (int) $row['id'], $rows('SELECT DISTINCT a.id' . $from)), true);
         if ($articleAuthors !== []) {
@@ -2092,7 +2112,7 @@ private function authorFacet(mysqli $db, array $filters, string $name = ''): arr
         $total = max($total, count($ids));
     }
 
-    return ['autori' => array_slice($authors, 0, $limit), 'autori_total' => $total];
+    return ['autori' => $authors, 'autori_total' => $total];
 }
 
 private function computeFilterOptions(mysqli $db, array $filters = []): array

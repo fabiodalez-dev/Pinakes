@@ -149,6 +149,27 @@ try {
     $homonymArchive=(string)$controller->authorArchive($homonymRequest,new Response(),$db,$homonym)->getBody();
     $check(!str_contains($homonymArchive, 'Homonym A book '.$suffix) && str_contains($homonymArchive, 'Homonym B book '.$suffix), 'aggregated name archive still hides soft-deleted books');
 
+    // #569: the author who comes after the first hundred of the books, but among
+    // those of the articles, still counts both.
+    $values = [];
+    for ($i = 1; $i <= 100; $i++) { $values[] = sprintf("('Z%03d %s','Penna%s')", $i, $suffix, $suffix); }
+    $db->query('INSERT INTO autori(nome,pseudonimo) VALUES ' . implode(',', $values));
+    $db->query("INSERT INTO autori(nome,pseudonimo) VALUES ('A $suffix','Penna$suffix')"); $cutId=(int)$db->insert_id;
+    $db->query("INSERT INTO libri(titolo,copie_totali,copie_disponibili) SELECT CONCAT('Cut ',nome),1,1 FROM autori WHERE pseudonimo='Penna$suffix'");
+    $db->query("INSERT INTO libri_autori(libro_id,autore_id,ruolo) SELECT l.id,a.id,'principale' FROM autori a JOIN libri l ON l.titolo=CONCAT('Cut ',a.nome) WHERE a.pseudonimo='Penna$suffix'");
+    $db->query("INSERT INTO emeroteca_contributi(reference_key,titolo,autori,pubblico) VALUES ('cut$suffix','Cut article $suffix','Penna$suffix',1)"); $cutArticle=(int)$db->insert_id;
+    $db->query("INSERT INTO emeroteca_contributi_autori(contributo_id,ordine_credito,autore_id,nome_credito,ruolo) VALUES ($cutArticle,0,$cutId,'Penna$suffix','principale')");
+    $facet=$call(['facet'=>'autori','facet_q'=>"Penna$suffix"]);
+    $cut=array_values(array_filter($facet['autori'],static fn($a)=>(int)$a['id']===$cutId));
+    $check(count($facet['autori'])===100 && $facet['autori_total']===101,'the search of the author box is cut at one hundred of 101');
+    $check(count($cut)===1 && (int)$cut[0]['cnt']===2,'an author beyond the hundred of the books keeps the books in the count');
+
+    // Sixty authors of books and sixty of articles: neither list is cut, their sum is.
+    $db->query("DELETE la FROM libri_autori la JOIN autori a ON a.id=la.autore_id WHERE a.pseudonimo='Penna$suffix' AND a.nome>='Z060'");
+    $db->query("INSERT INTO emeroteca_contributi_autori(contributo_id,ordine_credito,autore_id,nome_credito,ruolo) SELECT $cutArticle,a.id,a.id,a.nome,'principale' FROM autori a WHERE a.pseudonimo='Penna$suffix' AND a.nome>='Z060'");
+    $facet=$call(['facet'=>'autori','facet_q'=>"Penna$suffix"]);
+    $check(count($facet['autori'])===100 && $facet['autori_total']===101,'two short lists that add up to more than one hundred still say how many');
+
     $db->query("UPDATE plugins SET is_active=0 WHERE name='emeroteca'");
     $data=$call(['autore'=>$credit]);
     $check($data['pagination']['total_books']===1,'deactivating plugin removes article from controller results');
