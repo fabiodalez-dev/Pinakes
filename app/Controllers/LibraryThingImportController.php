@@ -1352,25 +1352,50 @@ class LibraryThingImportController
     /**
      * Parse date from LibraryThing format to MySQL DATE format
      *
+     * Only a complete day is a date. A year, a year and a month, or a day and a
+     * month that can be read in two orders ("03/04/2021") give null: strtotime()
+     * would complete or choose, and store a day nobody wrote ("2019" is 20:19 of
+     * today to it). LibraryThing exports ISO days, in brackets for Entry Date.
+     *
      * @param string|int|float|null $dateString Date string in various formats
      * @return string|null MySQL DATE format (YYYY-MM-DD) or null
      */
     private function parseDate(string|int|float|null $dateString): ?string
     {
-        $dateString = trim((string) ($dateString ?? ''));
-        if (empty($dateString)) {
-            return null;
+        $dateString = trim((string) ($dateString ?? ''), " \t\n\r\0\x0B[]");
+        $day = static fn (int $year, int $month, int $day): ?string => checkdate($month, $day, $year)
+            ? sprintf('%04d-%02d-%02d', $year, $month, $day)
+            : null;
+
+        // Year first: 2019-05-12, 2019/5/12 (a time may follow), 20190512
+        if (preg_match('~(?<!\d)(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)~', $dateString, $m)
+            || preg_match('/^(\d{4})(\d{2})(\d{2})\z/', $dateString, $m)) {
+            return $day((int) $m[1], (int) $m[2], (int) $m[3]);
         }
 
-        // Try to parse with strtotime
-        $timestamp = strtotime($dateString);
-        if ($timestamp !== false) {
-            return date('Y-m-d', $timestamp);
+        // Year last: only when day and month cannot be exchanged. With dots the
+        // day comes first everywhere.
+        if (preg_match('~^(\d{1,2})([-/.])(\d{1,2})\2(\d{4}|\d{2})(?!\d)~', $dateString, $m)) {
+            $year = (int) $m[4];
+            if (strlen($m[4]) === 2) {
+                $year += $year < 70 ? 2000 : 1900;
+            }
+            $dayFirst = $day($year, (int) $m[3], (int) $m[1]);
+            $monthFirst = $m[2] === '.' ? null : $day($year, (int) $m[1], (int) $m[3]);
+            if ($dayFirst !== null && $monthFirst !== null && $dayFirst !== $monthFirst) {
+                return null;
+            }
+            return $dayFirst ?? $monthFirst;
         }
 
-        // Try to extract year-month-day pattern
-        if (preg_match('/(\d{4})-(\d{1,2})-(\d{1,2})/', $dateString, $matches)) {
-            return sprintf('%04d-%02d-%02d', $matches[1], $matches[2], $matches[3]);
+        // Month by name, with its day and its year: "May 12, 2019", "12 May 2019"
+        if (preg_match('/\p{L}{3}/u', $dateString)
+            && preg_match('/(?<!\d)\d{4}(?!\d)/', $dateString)
+            && preg_match('/(?<![\d:])\d{1,2}(?![\d:])/', $dateString)) {
+            $parts = date_parse($dateString);
+            if ($parts['error_count'] === 0 && is_int($parts['year']) && is_int($parts['month']) && is_int($parts['day'])) {
+                return $day($parts['year'], $parts['month'], $parts['day']);
+            }
         }
 
         return null;
