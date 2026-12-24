@@ -127,6 +127,7 @@ trait ImportBookIdentity
             JOIN libri_autori al ON l.id = al.libro_id
             JOIN autori a ON al.autore_id = a.id
             WHERE l.titolo = ?
+            AND al.ruolo = 'principale'
             AND {$authorMatch['sql']}
             AND l.deleted_at IS NULL
             ORDER BY l.id
@@ -141,24 +142,26 @@ trait ImportBookIdentity
     /**
      * The book a row refers to by title and first author, when nothing else found it.
      * Never another edition; a row without identifiers goes to the book without them
-     * when there is one.
+     * when there is one, and to one that has them only when it is the only one: between
+     * two editions nothing says which.
      *
      * @param array<string, mixed> $data
      * @param array<int, true> $exclude books that cannot be the one of this row
      */
     private function bookIdByTitleAndAuthor(\mysqli $db, array $data, string $firstAuthor, array $exclude = []): ?int
     {
-        $match = null;
+        $withIdentifier = [];
         foreach ($this->booksByTitleAndAuthor($db, (string) ($data['titolo'] ?? ''), $firstAuthor) as $book) {
-            if (isset($exclude[(int) $book['id']]) || self::conflictingIdentifiers($book, $data)) {
+            if (self::conflictingIdentifiers($book, $data)) {
                 continue;
             }
-            if (self::hasIdentifier($data) || !self::hasIdentifier($book)) {
+            if (!self::hasIdentifier($data) && self::hasIdentifier($book)) {
+                $withIdentifier[] = (int) $book['id'];
+            } elseif (!isset($exclude[(int) $book['id']])) {
                 return (int) $book['id'];
             }
-            $match ??= (int) $book['id'];
         }
-        return $match;
+        return count($withIdentifier) === 1 && !isset($exclude[$withIdentifier[0]]) ? $withIdentifier[0] : null;
     }
 
     /** @param array<string, mixed> $record a row of the file or a book */

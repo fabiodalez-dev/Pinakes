@@ -1483,15 +1483,18 @@ class LibraryThingImportController
             ? sprintf('%04d-%02d-%02d', $year, $month, $day)
             : null;
 
+        // The whole cell: the first day of "2021/03/04 - 2021/05/06" is not its date.
+        $time = '(?:[T\s]+\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:Z|[AP]M|[+-]\d{2}:?\d{2})?)?\z~i';
+
         // Year first: 2019-05-12, 2019/5/12 (a time may follow), 20190512
-        if (preg_match('~(?<!\d)(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)~', $dateString, $m)
+        if (preg_match('~^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})' . $time, $dateString, $m)
             || preg_match('/^(\d{4})(\d{2})(\d{2})\z/', $dateString, $m)) {
             return $day((int) $m[1], (int) $m[2], (int) $m[3]);
         }
 
         // Year last: only when day and month cannot be exchanged. With dots the
         // day comes first everywhere.
-        if (preg_match('~^(\d{1,2})([-/.])(\d{1,2})\2(\d{4}|\d{2})(?!\d)~', $dateString, $m)) {
+        if (preg_match('~^(\d{1,2})([-/.])(\d{1,2})\2(\d{4}|\d{2})' . $time, $dateString, $m)) {
             $year = (int) $m[4];
             if (strlen($m[4]) === 2) {
                 $year += $year < 70 ? 2000 : 1900;

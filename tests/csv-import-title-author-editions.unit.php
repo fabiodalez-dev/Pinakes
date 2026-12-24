@@ -81,6 +81,12 @@ $result = $import(['titolo' => $title, 'autori' => $author, 'numero_pagine' => '
 $t->check($result['action'] === 'updated' && (int) $result['id'] === $bare, 'goes to the book that has none either', json_encode([$result, $withIsbn, $bare]));
 $t->check($ids($withIsbn)[0] === $to13($isbn10(5)), 'the other book keeps its ISBN', json_encode($ids($withIsbn)));
 
+$third = (int) $import(['titolo' => $title, 'autori' => $author, 'isbn13' => $to13($isbn10(10))])['id'];
+$db->query("DELETE FROM libri WHERE id = {$bare}");
+$other = (int) $import(['titolo' => $title, 'autori' => $author, 'isbn13' => $to13($isbn10(11))])['id'];
+$result = $import(['titolo' => $title, 'autori' => $author, 'numero_pagine' => '99']);
+$t->check($result['action'] === 'created' && !in_array((int) $result['id'], [$withIsbn, $third, $other], true), 'is a new book when more than one edition has them: nothing says which', json_encode($result));
+
 $t->section('what must stay as it was');
 [$id, $title] = $first('Without');
 $result = $import(['titolo' => $title, 'autori' => $author, 'isbn13' => $to13($isbn10(6))]);

@@ -430,23 +430,7 @@ class CsvImportController
                     ));
                 }
 
-                // Map data. Several source headers can legitimately map to the
-                // same canonical field (e.g. LibraryThing exports both 'ISBN' and
-                // 'ISBNs' → isbn13, and 'Tags' + 'Subjects' → parole_chiave, and
-                // multiple call-number columns → classificazione_dewey). A plain
-                // array_combine() lets the LAST duplicate silently overwrite the
-                // first — often with a messier value ('[978…, 88…]') or an empty
-                // cell — destroying data on import (#13). Keep the FIRST non-empty
-                // value per canonical instead.
-                $row = [];
-                foreach ($mappedHeaders as $index => $canonical) {
-                    $value = $rawData[$index] ?? '';
-                    if (array_key_exists($canonical, $row) && trim((string) $row[$canonical]) !== '') {
-                        continue; // already have a non-empty value for this field
-                    }
-                    $row[$canonical] = $value;
-                }
-                $parsedData = $this->parseCsvRow($row);
+                $parsedData = $this->parseCsvRow($this->mapRow($headers, $mappedHeaders, $rawData));
 
                 $upsertResult = $this->importParsedRow($db, $parsedData, $updateFields, $importData);
                 $bookId = $upsertResult['id'];
@@ -948,6 +932,45 @@ class CsvImportController
     }
 
     /**
+     * One record of the file under the canonical field names.
+     *
+     * Several source headers can legitimately map to the same canonical field
+     * (e.g. LibraryThing exports both 'ISBN' and 'ISBNs' → isbn13, and 'Tags' +
+     * 'Subjects' → parole_chiave, and multiple call-number columns →
+     * classificazione_dewey). A plain array_combine() lets the LAST duplicate
+     * silently overwrite the first — often with a messier value ('[978…, 88…]')
+     * or an empty cell — destroying data on import (#13). The FIRST non-empty
+     * value per canonical is kept instead.
+     *
+     * @param array<int, string> $headers       as they are in the file
+     * @param array<int, string> $mappedHeaders from mapColumnHeaders()
+     * @param array<int, string> $rawData
+     * @return array<string, string>
+     */
+    private function mapRow(array $headers, array $mappedHeaders, array $rawData): array
+    {
+        $names = array_map(static fn (string $h): string => strtolower(trim($h)), $headers);
+        // The LibraryThing layout: there "Series" is the name with the number.
+        $isLibraryThing = in_array('collections', $names, true);
+        $row = [];
+        foreach ($mappedHeaders as $index => $canonical) {
+            $value = $rawData[$index] ?? '';
+            if ($isLibraryThing && $names[$index] === 'series') {
+                $series = \App\Support\LibraryThingSeries::parse($value);
+                $value = $series['name'];
+                if ($series['number'] !== null && trim($row['numero_serie'] ?? '') === '') {
+                    $row['numero_serie'] = $series['number'];
+                }
+            }
+            if (array_key_exists($canonical, $row) && trim((string) $row[$canonical]) !== '') {
+                continue; // already have a non-empty value for this field
+            }
+            $row[$canonical] = $value;
+        }
+        return $row;
+    }
+
+    /**
      * Normalise a canonical import row (the keys mapColumnHeaders() produces)
      * into the book data importParsedRow() writes: ISBN/EAN validation, the
      * language, the author list, the contributor columns.
@@ -1238,7 +1261,7 @@ class CsvImportController
             'prezzo' => $this->validatePrice($row['prezzo'] ?? ''),
             'copie_totali' => !empty($row['copie_totali']) ? (int)$row['copie_totali'] : 1,
             'collana' => !empty($row['collana']) ? trim($row['collana']) : null,
-            'numero_serie' => !empty($row['numero_serie']) ? trim($row['numero_serie']) : null,
+            'numero_serie' => trim((string) ($row['numero_serie'] ?? '')) !== '' ? trim($row['numero_serie']) : null,
             'co_autori' => !empty($row['co_autori']) ? trim($row['co_autori']) : null,
             'co_autori_provided' => array_key_exists('co_autori', $row),
             'traduttore' => !empty($row['traduttore']) ? trim($row['traduttore']) : null,
@@ -2020,7 +2043,7 @@ class CsvImportController
         $formato = !empty($data['formato']) ? $data['formato'] : (empty($tipoMedia) || $tipoMedia === 'libro' ? 'cartaceo' : null);
         $prezzo = $data['prezzo'] ?? null;
         $collana = !empty($data['collana']) ? $data['collana'] : null;
-        $numeroSerie = !empty($data['numero_serie']) ? $data['numero_serie'] : null;
+        $numeroSerie = trim((string) ($data['numero_serie'] ?? '')) !== '' ? $data['numero_serie'] : null;
         // #7: normalize the free-text contributor columns like every other writer
         // (BookRepository), so "Rossi, Mario" from a CSV matches "Mario Rossi".
         $traduttore = !empty($data['traduttore']) ? \App\Support\AuthorNormalizer::normalizeStored((string) $data['traduttore']) : null;
@@ -2345,7 +2368,7 @@ class CsvImportController
             $copie = 2000;
         }
         $collana = !empty($data['collana']) ? $data['collana'] : null;
-        $numeroSerie = !empty($data['numero_serie']) ? $data['numero_serie'] : null;
+        $numeroSerie = trim((string) ($data['numero_serie'] ?? '')) !== '' ? $data['numero_serie'] : null;
         // #7: normalize free-text contributor columns like every other writer.
         $traduttore = !empty($data['traduttore']) ? \App\Support\AuthorNormalizer::normalizeStored((string) $data['traduttore']) : null;
         $illustratore = !empty($data['illustratore']) ? \App\Support\AuthorNormalizer::normalizeStored((string) $data['illustratore']) : null;

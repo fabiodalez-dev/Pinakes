@@ -72,7 +72,13 @@ $t->check($found === $exact, 'the ISBN as written in the file comes first', json
 [$gone] = $mkBook('Deleted', ['isbn13' => $to13($isbn10(4)), 'deleted_at' => '2026-01-01 00:00:00']);
 $result = $import(['titolo' => "{$prefix} Again", 'isbn10' => $isbn10(4)]);
 $t->check($result['action'] === 'created', 'a deleted book is not matched', json_encode($result));
-$result = $import(['titolo' => "{$prefix} 979", 'isbn13' => '979' . substr($to13($isbn10(5)), 3)]);
-$t->check($result['action'] === 'created', 'an ISBN-13 without another form creates a book', json_encode($result));
+$twelve = '979' . substr($to13($isbn10(5)), 3, 9);
+$sum = 0;
+for ($i = 0; $i < 12; $i++) {
+    $sum += (int) $twelve[$i] * ($i % 2 === 0 ? 1 : 3);
+}
+$isbn979 = $twelve . (10 - $sum % 10) % 10;
+$result = $import(['titolo' => "{$prefix} 979", 'isbn13' => $isbn979]);
+$t->check($result['action'] === 'created' && $book((int) $result['id'])['isbn13'] === $isbn979, 'an ISBN-13 without another form creates a book', json_encode($result));
 
 $t->finish();

@@ -151,7 +151,7 @@ $t->section('the same file twice');
 $file = [
     $row(['Title' => $title('Coded A'), 'ISBNs' => $isbn13(1), 'Primary Author' => $author]),
     $row(['Title' => $title('Coded B'), 'ISBNs' => $isbn13(2), 'Primary Author' => $author]),
-    $row(['Title' => $title('Bare'), 'Primary Author' => "Mario {$author}"]),
+    $row(['Title' => $title('Bare'), 'Primary Author' => "{$author} Mario"]),
     $row(['Title' => $title('Foreign id'), 'Primary Author' => $author, 'Book Id' => '987654321']),
 ];
 $first = $import($file);
@@ -160,7 +160,7 @@ $second = $import($file);
 $t->check($countMine() === 4, 'the second creates none', $countMine() . ' books');
 $t->check($second['imported'] === 0 && $second['updated'] === 4, 'every row updates its own book', json_encode($second));
 [$strangerId] = $mkBook('Stranger');
-$import([$row(['Title' => $title('Bare'), 'Primary Author' => "Mario {$author}", 'Book Id' => (string) $strangerId, 'Page Count' => '77'])]);
+$import([$row(['Title' => $title('Bare'), 'Primary Author' => "{$author} Mario", 'Book Id' => (string) $strangerId, 'Page Count' => '77'])]);
 $t->check(count($one('Bare')) === 1 && (int) $one('Bare')[0]['numero_pagine'] === 77 && $book($strangerId)['numero_pagine'] === null, 'a Book Id that belongs to an unrelated book changes nothing of that');
 
 $t->section('two editions in one file, one without an ISBN');
@@ -189,9 +189,9 @@ $t->check(count($one('Inverted')) === 1, '"Surname, Name" is the same author as 
 $t->section('another edition');
 $import([$row(['Title' => $title('Coded A'), 'ISBNs' => $isbn13(3), 'Primary Author' => $author])]);
 $t->check(array_column($one('Coded A'), 'isbn13') === [$isbn13(1), $isbn13(3)], 'a row with another ISBN is a new book, and the first keeps its own', json_encode(array_column($one('Coded A'), 'isbn13')));
-$import([$row(['Title' => $title('Bare'), 'ISBNs' => $isbn13(4), 'Primary Author' => "Mario {$author}"])]);
+$import([$row(['Title' => $title('Bare'), 'ISBNs' => $isbn13(4), 'Primary Author' => "{$author} Mario"])]);
 $t->check(array_column($one('Bare'), 'isbn13') === [$isbn13(4)], 'a book without an ISBN takes the one of the file', json_encode(array_column($one('Bare'), 'isbn13')));
-$import([$row(['Title' => $title('Bare'), 'Primary Author' => "Mario {$author}"])]);
+$import([$row(['Title' => $title('Bare'), 'Primary Author' => "{$author} Mario"])]);
 $t->check(array_column($one('Bare'), 'isbn13') === [$isbn13(4)], 'a row without an ISBN finds that book and does not erase its ISBN', json_encode(array_column($one('Bare'), 'isbn13')));
 $db->query("INSERT INTO libri SET titolo = '" . $db->real_escape_string($title('Coded B')) . "', copie_totali = 1, copie_disponibili = 1");
 $plainId = (int) $db->insert_id;
@@ -200,6 +200,15 @@ $import([$row(['Title' => $title('Coded B'), 'Primary Author' => $author, 'Page 
 $t->check((int) $book($plainId)['numero_pagine'] === 55 && count($one('Coded B')) === 2, 'between two editions, a row without an ISBN goes to the one without');
 
 $t->section('what stays a new book');
+[$translated, $translatedTitle] = $mkBook('Translated', ['numero_pagine' => '10']);
+foreach (['Alice' => 'principale', 'Bob' => 'traduttore'] as $name => $role) {
+    $db->query("INSERT INTO autori (nome) VALUES ('" . $db->real_escape_string("{$prefix} {$name}") . "')");
+    $db->query("INSERT INTO libri_autori (libro_id, autore_id, ruolo) VALUES ({$translated}, {$db->insert_id}, '{$role}')");
+}
+$got = $import([$row(['Title' => $translatedTitle, 'Primary Author' => "{$prefix} Bob", 'Page Count' => '20'])]);
+$t->check($got['imported'] === 1 && (int) $book($translated)['numero_pagine'] === 10, 'the same title by the translator of the other', json_encode($got));
+$got = $import([$row(['Title' => $title('Coded A'), 'Primary Author' => $author, 'Page Count' => '999'])]);
+$t->check($got['imported'] === 1 && count($one('Coded A')) === 3, 'a row without an ISBN when two editions have one: nothing says which', json_encode($got));
 $import([$row(['Title' => $title('No author')])]);
 $import([$row(['Title' => $title('No author')])]);
 $t->check(count($one('No author')) === 2, 'a title without an author', (string) count($one('No author')));

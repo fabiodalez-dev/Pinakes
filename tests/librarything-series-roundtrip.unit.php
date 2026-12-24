@@ -97,9 +97,20 @@ $t->check($book((int) $result['id'])['collana'] === "{$prefix} One (3); Two", 't
 
 $t->section('the same export through the generic CSV import');
 $csv = new \App\Controllers\CsvImportController();
-$headers = array_keys($exportRow('list', ['titolo' => 'x']));
-$mapped = (new ReflectionMethod($csv, 'mapColumnHeaders'))->invoke($csv, $headers);
-$row = array_combine($mapped, array_map('strval', array_values($exportRow('list', ['titolo' => 'x', 'collana' => 'Saga', 'numero_serie' => '14']))));
-$t->check($csv->normalizeImportRow($row)['collana'] === 'Saga', 'the series is still the plain name', (string) $csv->normalizeImportRow($row)['collana']);
+$mapHeaders = new ReflectionMethod($csv, 'mapColumnHeaders');
+$mapRow = new ReflectionMethod($csv, 'mapRow');
+/** The row as processChunk() of the CSV import reads it. */
+$csvRow = static function (array $row) use ($csv, $mapHeaders, $mapRow): array {
+    $headers = array_keys($row);
+    $parsed = $csv->normalizeImportRow($mapRow->invoke($csv, $headers, $mapHeaders->invoke($csv, $headers), array_map('strval', array_values($row))));
+    return [$parsed['collana'], $parsed['numero_serie']];
+};
+foreach (['list' => 'books list export', 'dedicated' => 'LibraryThing export'] as $which => $label) {
+    foreach ($cases as $case => [$name, $number]) {
+        $got = $csvRow($exportRow($which, ['titolo' => 'x', 'collana' => $name, 'numero_serie' => $number]));
+        $t->check($got === [$name, $number], "{$label}, {$case}: the name and the number", json_encode($got));
+    }
+}
+$t->check($csvRow(['titolo' => 'x', 'Series' => 'Saga ; 14']) === ['Saga ; 14', null], 'in any other file the cell is the name, as before', json_encode($csvRow(['titolo' => 'x', 'Series' => 'Saga ; 14'])));
 
 $t->finish();
