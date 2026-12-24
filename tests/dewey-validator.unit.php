@@ -99,5 +99,19 @@ foreach (['it', 'en'] as $lang) {
     $check($notationErrors === [], "dewey_completo_$lang.json has no format/level/hierarchy errors (" . count($notationErrors) . ($notationErrors ? ': ' . $notationErrors[0] : '') . ')');
 }
 
+echo "6. A line break is not part of a code:\n";
+// PCRE's bare "$" also matches before a final newline, so "823\n" passed as a
+// second, different 823 and could be saved in the classification file.
+foreach (["823\n", "800\n", "820\n", "823.9\n"] as $code) {
+    $shown = json_encode($code);
+    $check(!$v->isValidCode($code), "$shown rejected");
+    $check(!$v->isIntegerCode($code) && !$v->isDecimalCode($code), "$shown is neither an integer nor a decimal code");
+    $check($v->levelForCode($code) === null && $v->getParentCode($code) === null, "$shown has no level and no parent");
+}
+$newline = $deep;
+$newline['children'][0]['children'][] = ['code' => "823\n", 'name' => 'Narrativa', 'level' => 3, 'children' => []];
+$errors = $v->validate(array_merge($main, [$newline]));
+$check($errors !== [], 'a tree with "823" and "823\\n" is refused');
+
 echo "\nPassed: $passed, Failed: $failed\n";
 exit($failed === 0 ? 0 : 1);
