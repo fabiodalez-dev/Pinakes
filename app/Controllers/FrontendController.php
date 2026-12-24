@@ -2084,9 +2084,9 @@ private function authorFacet(mysqli $db, array $filters, string $name = ''): arr
     // and been left out of the other. Counted again, by id.
     if ($cut && $articleAuthors !== []) {
         $ids = array_map(static fn (array $row): int => (int) $row['id'], $authors);
-        $counts = array_column($rows('SELECT a.id, COUNT(DISTINCT l.id) AS cnt' . $from
-            . ' AND a.id IN (' . implode(',', $ids) . ') GROUP BY a.id'), 'cnt', 'id');
         try {
+            $counts = array_column($rows('SELECT a.id, COUNT(DISTINCT l.id) AS cnt' . $from
+                . ' AND a.id IN (' . implode(',', $ids) . ') GROUP BY a.id'), 'cnt', 'id');
             foreach ($unified->authorFacets($filters, $name, $limit, $ids) as $row) {
                 $counts[(int) $row['id']] = (int) ($counts[(int) $row['id']] ?? 0) + (int) $row['cnt'];
             }
@@ -2095,19 +2095,20 @@ private function authorFacet(mysqli $db, array $filters, string $name = ''): arr
             }
             unset($author);
         } catch (\Throwable $e) {
-            \App\Support\SecureLogger::error('Article author counts unavailable: ' . $e->getMessage());
+            \App\Support\SecureLogger::error('Author facet counts unavailable: ' . $e->getMessage());
         }
     }
 
     // The exact number costs a second scan: only when something was left out.
     if ($cut) {
-        $ids = array_fill_keys(array_map(static fn (array $row): int => (int) $row['id'], $rows('SELECT DISTINCT a.id' . $from)), true);
-        if ($articleAuthors !== []) {
-            try {
+        $ids = [];
+        try {
+            $ids = array_fill_keys(array_map(static fn (array $row): int => (int) $row['id'], $rows('SELECT DISTINCT a.id' . $from)), true);
+            if ($articleAuthors !== []) {
                 $ids += array_fill_keys($unified->authorFacetIds($filters, $name), true);
-            } catch (\Throwable $e) {
-                \App\Support\SecureLogger::error('Article author count unavailable: ' . $e->getMessage());
             }
+        } catch (\Throwable $e) {
+            \App\Support\SecureLogger::error('Author facet total unavailable: ' . $e->getMessage());
         }
         $total = max($total, count($ids));
     }

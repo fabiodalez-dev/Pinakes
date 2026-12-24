@@ -11,6 +11,8 @@ final class ArticleControllerDb extends mysqli
     public string $prefix;
     public int $failArticleCountAt = 0;
     public bool $throwOnFailure = false;
+    /** The text of a query that has to fail. */
+    public string $failOn = '';
     private function mapped(string $sql): string
     {
         return str_replace('fk_contributo_autori_record', $this->prefix.'fk_contributo_autori_record', (string)preg_replace('/\b(emeroteca_contributi_autori|emeroteca_contributi|emeroteca_testate)\b/', $this->prefix . '$1', $sql));
@@ -19,6 +21,7 @@ final class ArticleControllerDb extends mysqli
     { return parent::query($this->mapped($query), $result_mode); }
     public function prepare(string $query): mysqli_stmt|false
     {
+        if ($this->failOn !== '' && str_contains($query, $this->failOn)) { throw new mysqli_sql_exception('Injected failure'); }
         if (str_starts_with($query, 'SELECT COUNT(*) n FROM emeroteca_contributi') && $this->failArticleCountAt > 0 && --$this->failArticleCountAt === 0) {
             if ($this->throwOnFailure) { throw new mysqli_sql_exception('Injected article failure'); }
             return false;
@@ -163,6 +166,13 @@ try {
     $cut=array_values(array_filter($facet['autori'],static fn($a)=>(int)$a['id']===$cutId));
     $check(count($facet['autori'])===100 && $facet['autori_total']===101,'the search of the author box is cut at one hundred of 101');
     $check(count($cut)===1 && (int)$cut[0]['cnt']===2,'an author beyond the hundred of the books keeps the books in the count');
+
+    foreach (['SELECT a.id, COUNT(DISTINCT l.id) AS cnt' => 'counts again', 'SELECT DISTINCT a.id' => 'counts them all'] as $second => $does) {
+        $db->failOn = $second;
+        $facet=$call(['facet'=>'autori','facet_q'=>"Penna$suffix"]);
+        $check(count($facet['autori'])===100,"the list stands when the query that $does fails");
+    }
+    $db->failOn = '';
 
     // Sixty authors of books and sixty of articles: neither list is cut, their sum is.
     $db->query("DELETE la FROM libri_autori la JOIN autori a ON a.id=la.autore_id WHERE a.pseudonimo='Penna$suffix' AND a.nome>='Z060'");

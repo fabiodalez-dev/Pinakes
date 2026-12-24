@@ -617,7 +617,7 @@ let YEAR_MIN = {$yearMinBound};
 let YEAR_MAX = {$yearMaxBound};
 let autoriData = {$autoriJson};
 let autoriTotal = {$autoriTotalJson};
-let autoriFound = null;         // answer of the "Search author…" box: { autori, autori_total }
+let autoriFound = null;         // answer of the "Search author…" box: { autori, autori_total, scope }
 let authorSearchTimeout;
 let authorSearchController = null;
 let mediaTypesData = {$mediaTypesJson};
@@ -698,7 +698,8 @@ document.addEventListener('DOMContentLoaded', () => {
             if (searchInput) {
                 searchInput.value = value;
             }
-        } else {
+        } else if (key !== 'facet' && key !== 'facet_q') {
+            // Those two ask for the authors alone: they are no filter of the page.
             currentFilters[key] = value;
         }
     });
@@ -905,6 +906,8 @@ function updateActiveFiltersDisplay() {
 }
 
 function loadBooks() {
+    // Every change of filter comes through here, also those that do not draw the lists again.
+    if (autoriFound && autoriFound.scope !== authorScope()) renderFacets();
     const container = document.getElementById('books-grid');
     const loading = document.getElementById('loading-state');
     const empty = document.getElementById('empty-state');
@@ -1333,6 +1336,13 @@ function authorsReached() {
     return (autoriData || []).filter((au) => (au.cnt ?? 0) > 0).length;
 }
 
+// The filters a list of authors depends on: the author itself, the page and the
+// order do not change it.
+function authorScope() {
+    const { autore_id, page, sort, ...filters } = currentFilters;
+    return JSON.stringify(Object.entries(filters).map(([key, value]) => [key, String(value)]).sort());
+}
+
 // The page carries the first authors only. When there are more, the box asks
 // the server for the typed name; the quick filter of the list stays on until
 // the answer comes, and remains the fallback when it does not (#569).
@@ -1354,6 +1364,7 @@ function searchAuthors(delay) {
     authorSearchTimeout = setTimeout(() => {
         const controller = new AbortController();
         authorSearchController = controller;
+        const scope = authorScope();
         const params = new URLSearchParams(currentFilters);
         params.set('facet', 'autori');
         params.set('facet_q', name);
@@ -1363,9 +1374,9 @@ function searchAuthors(delay) {
                 return response.json();
             })
             .then((data) => {
-                if (authorSearchController !== controller) return;
+                if (authorSearchController !== controller || scope !== authorScope()) return;
                 if (!Array.isArray(data?.autori)) throw new Error('Author search: not a list of authors');
-                autoriFound = data;
+                autoriFound = { ...data, scope };
                 input.dataset.pkFilterRemote = '1';
                 renderFacets();
             })
@@ -1380,7 +1391,10 @@ function searchAuthors(delay) {
 }
 
 function buildAuthorOptions(container) {
-    const shown = autoriFound || { autori: autoriData || [], autori_total: autoriTotal };
+    // An answer given under other filters keeps only the name of the chosen author.
+    const found = autoriFound?.scope === authorScope() ? autoriFound : null;
+    if (!found) delete document.getElementById('author-filter-search')?.dataset.pkFilterRemote;
+    const shown = found || { autori: autoriData || [], autori_total: autoriTotal };
     const counter = document.querySelector('[data-pk-count-of="authors-filter"]');
     if (counter) counter.dataset.pkCountTotal = String(shown.autori_total);
     shown.autori.forEach((au) => {

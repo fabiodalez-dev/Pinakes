@@ -93,6 +93,48 @@ test('when the search does not answer, the names on the page can still be filter
   await page.locator('#author-filter-search').fill('aaron 007');
   await failed;
   await expect(page.locator('#authors-filter .filter-option:visible')).toHaveCount(1);
+  await expect(page.locator('#authors-filter .filter-option:visible')).toContainText('Aaron 007');
+});
+
+// The books do not answer, so nothing comes after the change of filter to put a wrong list right.
+const noBooks = (page) => page.route((url) => /catalog/.test(url.pathname) && !url.searchParams.has('facet'),
+  (route) => (route.request().resourceType() === 'fetch' ? route.abort() : route.continue()));
+
+test('authors found under other filters do not stay after a filter changes', async ({ page }) => {
+  await page.goto(`${F.BASE}/catalogo?editore=${encodeURIComponent(house)}`);
+  const shown = page.locator('#authors-filter .filter-option:visible');
+  await page.locator('#author-filter-search').fill('quirino');
+  await expect(shown).toContainText([last]);
+  await noBooks(page);
+  const failed = page.waitForEvent('console', (m) => m.text().startsWith('Error loading books'));
+  // The slider of the years: the one filter that does not draw the lists again by itself.
+  await page.locator('#year-min').evaluate((el) => { el.value = '2000'; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); });
+  await failed;
+  await expect(shown).toHaveCount(0); // Quirino's book is of 1950, and is not among the names on the page
+});
+
+test('an answer that arrives after a filter changed is thrown away', async ({ page }) => {
+  await page.goto(`${F.BASE}/catalogo?editore=${encodeURIComponent(house)}`);
+  await noBooks(page);
+  let release;
+  const held = new Promise((r) => { release = r; });
+  await page.route(/facet=autori/, async (route) => { await held; await route.continue(); });
+  const asked = page.waitForRequest(/facet=autori/);
+  await page.locator('#author-filter-search').fill('quirino');
+  await asked;
+  await page.evaluate(() => window.updateFilter('anno_min', 2000));
+  const answered = page.waitForResponse(/facet=autori/);
+  release();
+  await (await answered).finished();
+  await page.evaluate(() => new Promise((r) => setTimeout(r, 0)));
+  await expect(page.locator('#authors-filter .filter-option:visible')).toHaveCount(0);
+});
+
+test('an address that carries the search of the box still brings the books', async ({ page }) => {
+  await page.goto(`${F.BASE}/catalogo?editore=${encodeURIComponent(house)}&facet=autori&facet_q=quirino`);
+  await page.evaluate(() => window.updateFilter('anno_max', 1960));
+  await expect(page.locator('#total-count')).toHaveText('10');
+  await expect(page.locator('#books-grid')).toContainText(last);
 });
 
 test('an answer that is not a list of authors counts as a failure', async ({ page }) => {
