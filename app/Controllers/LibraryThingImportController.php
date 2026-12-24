@@ -1647,7 +1647,9 @@ class LibraryThingImportController
         // Title and first author, as in the CSV import: without them a book that has
         // no identifier is inserted again every time its file is imported.
         // Not one that this same import has just written: two rows are two books.
-        $byTitle = $this->bookIdByTitleAndAuthor($db, $data, explode('|', (string) ($data['autori'] ?? ''))[0], $this->writtenBookIds);
+        // Nor, for a row without identifiers, one that has them: it can be another
+        // edition, and the update would write over it.
+        $byTitle = $this->bookIdByTitleAndAuthor($db, $data, explode('|', (string) ($data['autori'] ?? ''))[0], false, $this->writtenBookIds);
         if ($byTitle !== null) {
             $this->log("[findExistingBook] Found by title + author: {$byTitle}");
         }
@@ -1748,11 +1750,6 @@ class LibraryThingImportController
                 $data['_keep_columns'][] = 'genere_id';
             }
             $data = $this->withStoredSeriesNumber($db, $existingBookId, $data);
-            // Found by title and author, by a row that has no identifier: that is
-            // no reason to erase the ones the book has.
-            if (!self::hasIdentifier($data) && (int) ($data['id'] ?? 0) !== $existingBookId) {
-                $data['_keep_columns'] = array_merge($data['_keep_columns'] ?? [], ['isbn13', 'isbn10', 'ean']);
-            }
             $this->updateBook($db, $existingBookId, $data, $editorId, $genreId);
             // REG-2 (review): keep collane / libri_collane in sync the same
             // way CsvImportController::syncImportedSeries does, so LT-imported
@@ -1840,6 +1837,9 @@ class LibraryThingImportController
                 'collana' => $collana,
                 'error' => $e->getMessage(),
             ]);
+            // As in the CSV import: the row is undone and reported, not left with
+            // the book and its series in disagreement.
+            throw $e;
         }
     }
 

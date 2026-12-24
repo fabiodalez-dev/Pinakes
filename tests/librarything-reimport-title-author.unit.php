@@ -191,8 +191,17 @@ $import([$row(['Title' => $title('Coded A'), 'ISBNs' => $isbn13(3), 'Primary Aut
 $t->check(array_column($one('Coded A'), 'isbn13') === [$isbn13(1), $isbn13(3)], 'a row with another ISBN is a new book, and the first keeps its own', json_encode(array_column($one('Coded A'), 'isbn13')));
 $import([$row(['Title' => $title('Bare'), 'ISBNs' => $isbn13(4), 'Primary Author' => "{$author} Mario"])]);
 $t->check(array_column($one('Bare'), 'isbn13') === [$isbn13(4)], 'a book without an ISBN takes the one of the file', json_encode(array_column($one('Bare'), 'isbn13')));
-$import([$row(['Title' => $title('Bare'), 'Primary Author' => "{$author} Mario"])]);
-$t->check(array_column($one('Bare'), 'isbn13') === [$isbn13(4)], 'a row without an ISBN finds that book and does not erase its ISBN', json_encode(array_column($one('Bare'), 'isbn13')));
+$import([$row(['Title' => $title('Bare'), 'Primary Author' => "{$author} Mario", 'Page Count' => '321'])]);
+$t->check(array_column($one('Bare'), 'isbn13') === [$isbn13(4), null] && (int) $one('Bare')[0]['numero_pagine'] !== 321, 'a row without an ISBN never writes on a book that has one', json_encode($one('Bare')));
+$mixed = [
+    $row(['Title' => $title('Known'), 'Primary Author' => $author, 'Page Count' => '200']),
+    $row(['Title' => $title('Known'), 'ISBNs' => $isbn13(7), 'Primary Author' => $author, 'Page Count' => '100']),
+];
+$import([$row(['Title' => $title('Known'), 'ISBNs' => $isbn13(7), 'Primary Author' => $author, 'Page Count' => '50'])]);
+foreach (['once', 'started again'] as $when) {
+    $import($mixed);
+    $t->check(array_map(static fn (array $b): array => [$b['isbn13'], (int) $b['numero_pagine']], $one('Known')) === [[$isbn13(7), 100], [null, 200]], "each row keeps to its own book, {$when}", json_encode($one('Known')));
+}
 $db->query("INSERT INTO libri SET titolo = '" . $db->real_escape_string($title('Coded B')) . "', copie_totali = 1, copie_disponibili = 1");
 $plainId = (int) $db->insert_id;
 $db->query("INSERT INTO libri_autori (libro_id, autore_id, ruolo) SELECT {$plainId}, autore_id, 'principale' FROM libri_autori WHERE libro_id = " . (int) $one('Coded B')[0]['id']);

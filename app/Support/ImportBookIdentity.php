@@ -142,13 +142,13 @@ trait ImportBookIdentity
     /**
      * The book a row refers to by title and first author, when nothing else found it.
      * Never another edition; a row without identifiers goes to the book without them
-     * when there is one, and to one that has them only when it is the only one: between
-     * two editions nothing says which.
+     * when there is one. A book that has them is taken only when $identifiedToo allows
+     * it and it is the only one: between two editions nothing says which.
      *
      * @param array<string, mixed> $data
      * @param array<int, true> $exclude books that cannot be the one of this row
      */
-    private function bookIdByTitleAndAuthor(\mysqli $db, array $data, string $firstAuthor, array $exclude = []): ?int
+    private function bookIdByTitleAndAuthor(\mysqli $db, array $data, string $firstAuthor, bool $identifiedToo, array $exclude = []): ?int
     {
         $withIdentifier = [];
         foreach ($this->booksByTitleAndAuthor($db, (string) ($data['titolo'] ?? ''), $firstAuthor) as $book) {
@@ -161,7 +161,7 @@ trait ImportBookIdentity
                 return (int) $book['id'];
             }
         }
-        return count($withIdentifier) === 1 && !isset($exclude[$withIdentifier[0]]) ? $withIdentifier[0] : null;
+        return $identifiedToo && count($withIdentifier) === 1 && !isset($exclude[$withIdentifier[0]]) ? $withIdentifier[0] : null;
     }
 
     /** @param array<string, mixed> $record a row of the file or a book */

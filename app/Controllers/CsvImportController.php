@@ -950,22 +950,24 @@ class CsvImportController
     private function mapRow(array $headers, array $mappedHeaders, array $rawData): array
     {
         $names = array_map(static fn (string $h): string => strtolower(trim($h)), $headers);
-        // The LibraryThing layout: there "Series" is the name with the number.
-        $isLibraryThing = in_array('collections', $names, true);
+        // In the LibraryThing layout, that our exports write too, "Series" is the
+        // name with the number. The columns are the ones its own import requires.
+        $isLibraryThing = array_diff(['book id', 'title', 'isbns', 'primary author'], $names) === [];
+        $seriesNumber = null;
         $row = [];
         foreach ($mappedHeaders as $index => $canonical) {
             $value = $rawData[$index] ?? '';
-            if ($isLibraryThing && $names[$index] === 'series') {
-                $series = \App\Support\LibraryThingSeries::parse($value);
-                $value = $series['name'];
-                if ($series['number'] !== null && trim($row['numero_serie'] ?? '') === '') {
-                    $row['numero_serie'] = $series['number'];
-                }
-            }
             if (array_key_exists($canonical, $row) && trim((string) $row[$canonical]) !== '') {
                 continue; // already have a non-empty value for this field
             }
+            if ($isLibraryThing && $names[$index] === 'series') {
+                ['name' => $value, 'number' => $seriesNumber] = \App\Support\LibraryThingSeries::parse($value);
+            }
             $row[$canonical] = $value;
+        }
+        // A column of its own for the number comes first, wherever it is.
+        if ($seriesNumber !== null && trim($row['numero_serie'] ?? '') === '') {
+            $row['numero_serie'] = $seriesNumber;
         }
         return $row;
     }
@@ -1865,7 +1867,7 @@ class CsvImportController
         }
 
         // Titolo + primo autore (per libri senza ISBN): il primo della stringa separata da ";"
-        return $this->bookIdByTitleAndAuthor($db, $data, trim(explode(';', (string) ($data['autori'] ?? ''))[0]));
+        return $this->bookIdByTitleAndAuthor($db, $data, trim(explode(';', (string) ($data['autori'] ?? ''))[0]), true);
     }
 
     /**

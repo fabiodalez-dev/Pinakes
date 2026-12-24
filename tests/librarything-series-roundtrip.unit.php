@@ -113,4 +113,22 @@ foreach (['list' => 'books list export', 'dedicated' => 'LibraryThing export'] a
 }
 $t->check($csvRow(['titolo' => 'x', 'Series' => 'Saga ; 14']) === ['Saga ; 14', null], 'in any other file the cell is the name, as before', json_encode($csvRow(['titolo' => 'x', 'Series' => 'Saga ; 14'])));
 
+$mixed = ['collana' => 'Serie A', 'Series' => 'Serie B ; 14', 'Collections' => 'Fondo'];
+$t->check($csvRow(['titolo' => 'x'] + $mixed) === ['Serie A', null], 'a generic file that also has Collections is not ours: the cell is not split', json_encode($csvRow(['titolo' => 'x'] + $mixed)));
+$t->check($csvRow(['titolo' => 'x', 'Series' => 'Saga ; 14', 'Collections' => 'Fondo']) === ['Saga ; 14', null], 'nor when Series is the one that counts', json_encode($csvRow(['titolo' => 'x', 'Series' => 'Saga ; 14', 'Collections' => 'Fondo'])));
+$ours = ['Book Id' => '', 'Title' => 'x', 'ISBNs' => '', 'Primary Author' => ''];
+$t->check($csvRow($ours + $mixed) === ['Serie A', null], 'the number of a Series that does not count is not taken', json_encode($csvRow($ours + $mixed)));
+$t->check($csvRow($ours + ['Series' => 'Saga ; 14', 'numero_serie' => '15', 'Collections' => 'Saga']) === ['Saga', '15'], 'a column of its own for the number comes first', json_encode($csvRow($ours + ['Series' => 'Saga ; 14', 'numero_serie' => '15', 'Collections' => 'Saga'])));
+
+$t->section('a series that cannot be written');
+[$id, $title] = $mkBook('Failure', ['collana' => "{$prefix} Main", 'numero_serie' => '1']);
+$tooLong = str_repeat('9', 60);
+$error = null;
+try {
+    (new ReflectionMethod($importer, 'syncSeriesAfterImport'))->invoke($importer, $db, $id, ['collana' => "{$prefix} Main", 'numero_serie' => $tooLong]);
+} catch (\Throwable $e) {
+    $error = $e->getMessage();
+}
+$t->check($error !== null, 'the error reaches the import, that undoes and reports the row');
+
 $t->finish();
