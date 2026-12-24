@@ -79,6 +79,25 @@ trait ImportBookIdentity
         return is_array($row) ? (int) $row['id'] : null;
     }
 
+    /**
+     * The row carries one form of the ISBN and the book has that same number in the
+     * other form too: it is not a different ISBN, so it stays.
+     *
+     * @param array<string, mixed> $book
+     * @return array{0: string|null, 1: string|null} ISBN-10 and ISBN-13 to store
+     */
+    private static function withStoredIsbnForm(?string $isbn10, ?string $isbn13, array $book): array
+    {
+        if ($isbn13 === null && $isbn10 !== null && !empty($book['isbn13'])
+            && IsbnFormatter::isbn10ToIsbn13($isbn10) === $book['isbn13']) {
+            $isbn13 = $book['isbn13'];
+        } elseif ($isbn10 === null && $isbn13 !== null && !empty($book['isbn10'])
+            && IsbnFormatter::isbn10ToIsbn13((string) $book['isbn10']) === $isbn13) {
+            $isbn10 = $book['isbn10'];
+        }
+        return [$isbn10, $isbn13];
+    }
+
     /** Titles compared the way a reader would: entities, case and spacing aside. */
     private static function sameTitle(string $a, string $b): bool
     {

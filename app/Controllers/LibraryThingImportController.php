@@ -1496,8 +1496,8 @@ class LibraryThingImportController
     /**
      * The catalogue book a row of the file refers to, or null for a new one.
      *
-     * Identifiers first — ISBN-13, ISBN-10, EAN — because they say which book
-     * it is. The file's "Book Id" comes last and only counts together with the
+     * Identifiers first — ISBN-13, ISBN-10, EAN, then the ISBN in its other
+     * form — because they say which book it is. The file's "Book Id" comes last and only counts together with the
      * title: it is Pinakes' own libri.id when the file is one of our exports
      * (the round trip, the only way to match a book without identifiers), but
      * in a real LibraryThing export it is LibraryThing's number, and one that
@@ -1527,6 +1527,12 @@ class LibraryThingImportController
                 $this->log("[findExistingBook] Found by {$column}: {$row['id']}");
                 return (int) $row['id'];
             }
+        }
+
+        $byOtherForm = $this->bookIdByOtherIsbnForm($db, $data);
+        if ($byOtherForm !== null) {
+            $this->log("[findExistingBook] Found by the other form of the ISBN: {$byOtherForm}");
+            return $byOtherForm;
         }
 
         if (!empty($data['id']) && is_numeric($data['id'])) {
@@ -1782,6 +1788,16 @@ class LibraryThingImportController
     {
         $data = $this->keepWhatTheFileDoesNotCarry($db, $bookId, $data);
         $activityBefore = \App\Support\ActivityLog::loadBookSnapshot($db, $bookId);
+        $stmt = $db->prepare('SELECT isbn10, isbn13 FROM libri WHERE id = ? AND deleted_at IS NULL LIMIT 1');
+        $stmt->bind_param('i', $bookId);
+        $stmt->execute();
+        $stored = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
+        [$data['isbn10'], $data['isbn13']] = self::withStoredIsbnForm(
+            !empty($data['isbn10']) ? (string) $data['isbn10'] : null,
+            !empty($data['isbn13']) ? (string) $data['isbn13'] : null,
+            is_array($stored) ? $stored : []
+        );
         // Check if LibraryThing plugin is installed
         $hasLTFields = \App\Support\LibraryThingInstaller::isInstalled($db);
 

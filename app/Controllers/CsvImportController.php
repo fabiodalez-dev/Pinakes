@@ -2025,16 +2025,8 @@ class CsvImportController
             // the surrounding transaction roll back instead.
             throw new \RuntimeException('Unable to read the existing book while preserving CSV field families');
         }
-        // The row carries one form of the ISBN and the book has that same number
-        // in the other form too: it is not a different ISBN, so it stays.
         if ($oneIsbnForm && $existingDesc !== null) {
-            if ($isbn13 === null && !empty($existingDesc['isbn13'])
-                && \App\Support\IsbnFormatter::isbn10ToIsbn13((string) $isbn10) === $existingDesc['isbn13']) {
-                $isbn13 = $existingDesc['isbn13'];
-            } elseif ($isbn10 === null && !empty($existingDesc['isbn10'])
-                && \App\Support\IsbnFormatter::isbn10ToIsbn13((string) $existingDesc['isbn10']) === $isbn13) {
-                $isbn10 = $existingDesc['isbn10'];
-            }
+            [$isbn10, $isbn13] = self::withStoredIsbnForm($isbn10, $isbn13, $existingDesc);
         }
         if ($csvDescrizione === null) {
             $descrizione = null;
