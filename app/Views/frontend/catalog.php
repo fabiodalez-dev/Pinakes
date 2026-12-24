@@ -80,6 +80,7 @@ $catalogPageStyles = true;
 // Faceted search: dynamic filter data with safe fallbacks (backend contract)
 $facetSuppress = $filter_options['suppress'] ?? [];
 $facetAutori = array_values($filter_options['autori'] ?? []);
+$facetAutoriTotal = max(count($facetAutori), (int) ($filter_options['autori_total'] ?? 0));
 $facetMediaTypes = array_values($filter_options['media_types'] ?? []);
 $facetAnnoBounds = $filter_options['anno_bounds'] ?? [];
 $yearMinBound = (int)($facetAnnoBounds['min'] ?? 1900);
@@ -259,7 +260,7 @@ ob_start();
                         </div>
                         <div class="pk-filter-search">
                             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
-                            <input type="search" data-pk-filter-list="authors-filter" placeholder="<?= htmlspecialchars(__("Cerca autore…"), ENT_QUOTES, 'UTF-8') ?>" aria-label="<?= htmlspecialchars(__("Cerca autore…"), ENT_QUOTES, 'UTF-8') ?>">
+                            <input type="search" data-pk-filter-list="authors-filter" id="author-filter-search" placeholder="<?= htmlspecialchars(__("Cerca autore…"), ENT_QUOTES, 'UTF-8') ?>" aria-label="<?= htmlspecialchars(__("Cerca autore…"), ENT_QUOTES, 'UTF-8') ?>">
                         </div>
                         <div class="filter-options" id="authors-filter">
                             <?php foreach($facetAutori as $autore): ?>
@@ -272,7 +273,7 @@ ob_start();
                                 </a>
                             <?php endforeach; ?>
                         </div>
-                        <div class="pk-filter-total" data-pk-count-of="authors-filter" data-pk-count-label="<?= htmlspecialchars(__('%d autori'), ENT_QUOTES, 'UTF-8') ?>" data-pk-count-label-one="<?= htmlspecialchars(__('%d autore'), ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars(__n('%d autore', '%d autori', count($facetAutori)), ENT_QUOTES, 'UTF-8') ?></div>
+                        <div class="pk-filter-total" data-pk-count-of="authors-filter" data-pk-count-label="<?= htmlspecialchars(__('%d autori'), ENT_QUOTES, 'UTF-8') ?>" data-pk-count-label-one="<?= htmlspecialchars(__('%d autore'), ENT_QUOTES, 'UTF-8') ?>" data-pk-count-label-part="<?= htmlspecialchars(__('%1$d autori su %2$d'), ENT_QUOTES, 'UTF-8') ?>" data-pk-count-total="<?= $facetAutoriTotal ?>" role="status"><?= htmlspecialchars($facetAutoriTotal > count($facetAutori) ? __('%1$d autori su %2$d', count($facetAutori), $facetAutoriTotal) : __n('%d autore', '%d autori', count($facetAutori)), ENT_QUOTES, 'UTF-8') ?></div>
                     </div>
 
                     <!-- Publishers -->
@@ -612,6 +613,10 @@ const CURRENT_YEAR = {$currentYear};
 let YEAR_MIN = {$yearMinBound};
 let YEAR_MAX = {$yearMaxBound};
 let autoriData = {$autoriJson};
+let autoriTotal = {$facetAutoriTotal};
+let autoriFound = null;         // answer of the "Search author…" box: { autori, autori_total }
+let authorSearchTimeout;
+let authorSearchController = null;
 let mediaTypesData = {$mediaTypesJson};
 let editoriData = {$editoriJson};
 let suppressData = {$suppressJson};
@@ -675,6 +680,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         syncMobileFilters();
     }
+
+    document.getElementById('author-filter-search')?.addEventListener('input', () => searchAuthors(250));
 
     const urlParams = new URLSearchParams(window.location.search);
     urlParams.forEach((value, key) => {
@@ -1142,6 +1149,9 @@ function updateFilterOptions(filterOptions, genreDisplay) {
     }
     if (filterOptions.autori) {
         autoriData = filterOptions.autori;
+        autoriTotal = Math.max(autoriData.length, Number(filterOptions.autori_total) || 0);
+        // Other filters, other authors: the box asks again for what it holds.
+        searchAuthors(0);
     }
     if (filterOptions.media_types) {
         mediaTypesData = filterOptions.media_types;
@@ -1193,7 +1203,7 @@ function autoreSelectedLabel() {
     if (Number.isNaN(id)) {
         return '';
     }
-    const found = (autoriData || []).find((au) => parseInt(au.id, 10) === id);
+    const found = (autoriFound?.autori || []).concat(autoriData || []).find((au) => parseInt(au.id, 10) === id);
     return found ? String(found.nome) : i18n.autore;
 }
 
@@ -1314,8 +1324,52 @@ function buildPublisherOptions(container) {
     });
 }
 
+// The page carries the first authors only. When there are more, the box asks
+// the server for the typed name; the quick filter of the list stays on until
+// the answer comes, and remains the fallback when it does not (#569).
+function searchAuthors(delay) {
+    const input = document.getElementById('author-filter-search');
+    if (!input) return;
+    clearTimeout(authorSearchTimeout);
+    if (authorSearchController) authorSearchController.abort();
+    authorSearchController = null;
+    delete input.dataset.pkFilterRemote;
+    const name = input.value.trim();
+    if (name === '' || autoriTotal <= autoriData.length) {
+        if (autoriFound !== null) {
+            autoriFound = null;
+            renderFacets();
+        }
+        return;
+    }
+    authorSearchTimeout = setTimeout(() => {
+        const controller = new AbortController();
+        authorSearchController = controller;
+        const params = new URLSearchParams(currentFilters);
+        params.set('facet', 'autori');
+        params.set('facet_q', name);
+        fetch(API_CATALOG_ROUTE + '?' + params.toString(), { signal: controller.signal })
+            .then((response) => {
+                if (!response.ok) throw new Error('Author search failed with status ' + response.status);
+                return response.json();
+            })
+            .then((data) => {
+                if (authorSearchController !== controller) return;
+                autoriFound = data;
+                input.dataset.pkFilterRemote = '1';
+                renderFacets();
+            })
+            .catch((error) => {
+                if (error.name !== 'AbortError') console.error('Error searching authors:', error);
+            });
+    }, delay);
+}
+
 function buildAuthorOptions(container) {
-    (autoriData || []).forEach((au) => {
+    const shown = autoriFound || { autori: autoriData || [], autori_total: autoriTotal };
+    const counter = document.querySelector('[data-pk-count-of="authors-filter"]');
+    if (counter) counter.dataset.pkCountTotal = String(shown.autori_total);
+    shown.autori.forEach((au) => {
         if ((au.cnt ?? 0) <= 0) {
             return;
         }

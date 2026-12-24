@@ -172,7 +172,8 @@
   function applyFilter(input) {
     var list = document.getElementById(input.getAttribute('data-pk-filter-list'));
     if (!list) return;
-    var q = input.value.trim().toLowerCase();
+    // A list the server already searched (accents, order of the words) is shown whole.
+    var q = input.hasAttribute('data-pk-filter-remote') ? '' : input.value.trim().toLowerCase();
     list.querySelectorAll('.filter-option').forEach(function (opt) {
       opt.classList.toggle('is-filtered-out', q !== '' && optionName(opt).toLowerCase().indexOf(q) === -1);
     });
@@ -249,7 +250,9 @@
       if (!list) return;
       var n = list.querySelectorAll('.filter-option').length;
       var label = (n === 1 && el.getAttribute('data-pk-count-label-one')) || el.getAttribute('data-pk-count-label') || '%d';
-      el.textContent = label.replace('%d', String(n));
+      var total = Number(el.getAttribute('data-pk-count-total')) || 0;
+      var part = el.getAttribute('data-pk-count-label-part');
+      el.textContent = part && total > n ? part.replace('%1$d', String(n)).replace('%2$d', String(total)) : label.replace('%d', String(n));
       el.hidden = n === 0;
     });
   }

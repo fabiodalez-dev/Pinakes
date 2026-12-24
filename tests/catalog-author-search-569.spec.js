@@ -1,0 +1,83 @@
+// @ts-check
+// Issue #569: a visitor types in "Search author…" and finds an author who
+// comes after the hundred the sidebar shows. Seeds 121 authors under their own
+// publisher, so the counts do not depend on what the catalogue already holds.
+const { test, expect } = require('@playwright/test');
+const F = require('./helpers/circulation-fixtures');
+const { flushCache } = require('./helpers/flush-cache');
+
+test.describe.configure({ mode: 'serial' });
+test.skip(!process.env.E2E_DB_USER || !process.env.E2E_DB_NAME, 'E2E database not configured');
+
+const mark = 'zq' + Date.now().toString(36);
+const house = `Casa ${mark}`;
+const last = `Quirino Zuccà ${mark}`;
+
+function cleanUp() {
+  F.dbQuery(`
+    DELETE la FROM libri_autori la JOIN libri l ON l.id = la.libro_id WHERE l.titolo LIKE '%${mark}';
+    DELETE FROM libri WHERE titolo LIKE '%${mark}';
+    DELETE FROM autori WHERE nome LIKE '%${mark}';
+    DELETE FROM editori WHERE nome = '${house}';`);
+}
+
+test.beforeAll(async () => {
+  cleanUp();
+  const names = Array.from({ length: 120 }, (_, i) => `Aaron ${String(i + 1).padStart(3, '0')} ${mark}`).concat(last);
+  F.dbQuery(`
+    INSERT INTO editori (nome) VALUES ('${house}');
+    SET @house = LAST_INSERT_ID();
+    INSERT INTO autori (nome) VALUES ${names.map((n) => `(${F.sqlStr(n)})`).join(',')};
+    INSERT INTO libri (titolo, editore_id, copie_totali, copie_disponibili)
+      SELECT CONCAT('Libro di ', nome), @house, 1, 1 FROM autori WHERE nome LIKE '%${mark}';
+    INSERT INTO libri_autori (libro_id, autore_id, ruolo)
+      SELECT l.id, a.id, 'principale' FROM libri l JOIN autori a ON l.titolo = CONCAT('Libro di ', a.nome) WHERE a.nome LIKE '%${mark}';`);
+  await flushCache();
+});
+test.afterAll(async () => { cleanUp(); await flushCache(); });
+
+test('the box finds an author the sidebar does not show, and the facet says how many there are', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(`${F.BASE}/catalogo?editore=${encodeURIComponent(house)}`);
+  const list = page.locator('#authors-filter');
+  const box = page.locator('#author-filter-search');
+  const total = page.locator('[data-pk-count-of="authors-filter"]');
+  const shown = list.locator('.filter-option:visible');
+
+  await expect(shown).toHaveCount(100);
+  await expect(total).toContainText('100');
+  await expect(total).toContainText('121');
+  await expect(list).not.toContainText(last);
+
+  // Without the accent and in the other order: the server's answer is shown whole.
+  await box.pressSequentially('zucca quirino');
+  await expect(shown).toHaveCount(1);
+  await expect(shown).toContainText(last);
+  await expect(total).not.toContainText('121');
+
+  // Emptied, the box gives the first hundred back.
+  await box.fill('');
+  await expect(shown).toHaveCount(100);
+  await expect(total).toContainText('121');
+
+  // A name nobody has leaves an empty list, not the previous one.
+  await box.fill('nessuno-si-chiama-cosi');
+  await expect(shown).toHaveCount(0);
+
+  await box.fill('quirino');
+  await expect(shown).toHaveCount(1);
+  await shown.click();
+  await expect(page.locator('#total-count')).toHaveText('1');
+  await expect(page.locator('#books-grid')).toContainText(`Libro di ${last}`);
+  await expect(list.locator('.facet-collapsed-label')).toContainText(last);
+  await expect(page).toHaveURL(/autore_id=\d+/);
+  expect(errors).toEqual([]);
+});
+
+test('when the search does not answer, the names on the page can still be filtered', async ({ page }) => {
+  await page.route(/facet=autori/, (route) => route.abort());
+  await page.goto(`${F.BASE}/catalogo?editore=${encodeURIComponent(house)}`);
+  await page.locator('#author-filter-search').fill('aaron 007');
+  await expect(page.locator('#authors-filter .filter-option:visible')).toHaveCount(1);
+});
