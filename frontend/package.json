@@ -63,6 +63,6 @@
     "zxing-wasm": "^2.2.4"
   },
   "overrides": {
-    "postcss-selector-parser": "^7.1.6"
+    "postcss-selector-parser": "^7.2.1"
   }
 }
