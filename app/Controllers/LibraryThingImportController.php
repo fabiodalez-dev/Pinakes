@@ -1365,7 +1365,7 @@ class LibraryThingImportController
             $amount = $lastComma > $lastDot
                 ? str_replace(',', '.', str_replace('.', '', $amount))
                 : str_replace(',', '', $amount);
-        } elseif (preg_match('/^\d{1,3}(?:,\d{3})+\z/', $amount) || preg_match('/^\d{1,3}(?:\.\d{3}){2,}\z/', $amount)) {
+        } elseif (preg_match('/^[1-9]\d{0,2}(?:,\d{3})+\z/', $amount) || preg_match('/^[1-9]\d{0,2}(?:\.\d{3}){2,}\z/', $amount)) {
             $amount = str_replace([',', '.'], '', $amount);
         } else {
             $amount = str_replace(',', '.', $amount);
