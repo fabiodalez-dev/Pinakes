@@ -82,5 +82,16 @@ namespace {
     [$asked] = $run(['enable_client' => '0', 'enable_sbn' => '1'], ['sbn' => ['name' => 'SBN']]);
     $t->check($asked === [], 'search client off, the switch of the settings page: SBN is not asked', json_encode($asked));
 
+    // The settings cannot be read: ConfigStore has no connection to give.
+    $store = new ReflectionClass(\App\Support\ConfigStore::class);
+    $saved = [$store->getStaticPropertyValue('sharedConnection'), $store->getStaticPropertyValue('connectionFailed')];
+    $store->setStaticPropertyValue('sharedConnection', null);
+    $store->setStaticPropertyValue('connectionFailed', true);
+    SbnStub::$asked = [];
+    $enrich->invoke($controller, ['title' => 'T'], '9788804562627', []);
+    $store->setStaticPropertyValue('sharedConnection', $saved[0]);
+    $store->setStaticPropertyValue('connectionFailed', $saved[1]);
+    $t->check(SbnStub::$asked === [], 'settings that cannot be read: SBN is not asked', json_encode(SbnStub::$asked));
+
     $t->finish();
 }

@@ -976,7 +976,7 @@ class ScrapeController
     {
         $db = \App\Support\ConfigStore::sharedConnection();
         if ($db === null) {
-            return true;
+            return false; // the settings cannot be read: nothing says SBN may be asked
         }
         $plugins = new \App\Support\PluginManager($db, \App\Support\Hooks::getInstance() ?? new \App\Support\HookManager($db));
         $plugin = $plugins->getPluginByName('z39-server');

@@ -39,8 +39,6 @@ namespace Plugins\Z39Server\Classes {
 }
 
 namespace {
-    require_once dirname(__DIR__) . '/vendor/autoload.php';
-
     final class SbnStub
     {
         /** @var list<string> */
@@ -49,19 +47,22 @@ namespace {
         public static array $known = [];
     }
 
-    $passed = 0;
-    $failed = 0;
-    $check = static function (bool $ok, string $label, mixed $got = null) use (&$passed, &$failed): void {
-        echo ($ok ? '  OK   ' : '  FAIL ') . $label . ($ok ? '' : '  [got ' . json_encode($got) . ']') . PHP_EOL;
-        $ok ? $passed++ : $failed++;
-    };
+    $t = require __DIR__ . '/helpers/flows-review-d3.php';
+    $db = $t->db;
+    // SBN is on whatever this database says. The transaction undoes it.
+    $db->begin_transaction();
+    $t->onCleanup(static function () use ($db): void {
+        $db->rollback();
+    });
+    $db->query("DELETE s FROM plugin_settings s JOIN plugins p ON p.id = s.plugin_id WHERE p.name = 'z39-server' AND s.setting_key IN ('enable_sbn', 'enable_client')");
+    $check = static fn (bool $ok, string $label, mixed $got = null) => $t->check($ok, $label, (string) json_encode($got));
     $controller = (new ReflectionClass(\App\Controllers\ScrapeController::class))->newInstanceWithoutConstructor();
     $enrich = new ReflectionMethod($controller, 'enrichWithSbnData');
     /** @param list<string> $known the ISBNs SBN has; $sources as the plugins declared them */
-    $run = static function (string $isbn, array $known, array $sources) use ($controller, $enrich): array {
+    $run = static function (string $isbn, array $known, array $sources) use ($db, $controller, $enrich): array {
         SbnStub::$asked = [];
         SbnStub::$known = $known;
-        return $enrich->invoke($controller, ['title' => 'T'], $isbn, $sources);
+        return \App\Support\ConfigStore::usingConnection($db, static fn (): array => $enrich->invoke($controller, ['title' => 'T'], $isbn, $sources));
     };
     $sbn = ['sbn' => ['name' => 'SBN']];
 
@@ -78,6 +79,5 @@ namespace {
     $data = $run('9788804562627', ['8804562625'], $sbn);
     $check(SbnStub::$asked === ['8804562625'] && ($data['classificazione_dewey'] ?? null) === '853.92', 'after the plugin, only the other form is asked, as before', SbnStub::$asked);
 
-    echo PHP_EOL . "{$passed} passed, {$failed} failed" . PHP_EOL;
-    exit($failed === 0 ? 0 : 1);
+    $t->finish();
 }
