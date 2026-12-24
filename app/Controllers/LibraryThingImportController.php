@@ -1086,16 +1086,7 @@ class LibraryThingImportController
 
         // Publisher (parse from Publication field)
         if (!empty($data['Publication'])) {
-            $publication = $data['Publication'];
-            // Try to extract publisher from "City, Publisher, Year" or "Publisher (Year)" format
-            if (preg_match('/,\s*([^,]+),\s*\d{4}/', $publication, $matches)) {
-                $result['editore'] = trim($matches[1]);
-            } elseif (preg_match('/([^(]+)\s*\(\d{4}\)/', $publication, $matches)) {
-                $result['editore'] = trim($matches[1]);
-            } else {
-                // Just use the whole publication field
-                $result['editore'] = trim($publication);
-            }
+            $result['editore'] = self::publisherFromPublication((string) $data['Publication']);
         }
 
         // Year - extract year (supports negative/BCE dates like "-500" and ISO dates like "2020-05-01")
@@ -1336,6 +1327,27 @@ class LibraryThingImportController
         $result['condition_lt'] = !empty($data['Condition']) ? trim($data['Condition']) : '';
 
         return $result;
+    }
+
+    /**
+     * The publisher in a Publication cell: "Publisher (Year), ...",
+     * "City, Publisher, Year" or "Publisher, Year", the year also as "[2000]".
+     * Anything else is taken whole.
+     */
+    private static function publisherFromPublication(string $publication): string
+    {
+        $publication = trim($publication);
+        $year = '\[?\d{4}\]?(?!\d)';
+        if (preg_match('/^(.+?)\s*\(' . $year . '\)/u', $publication, $m) && !preg_match('/,\s*' . $year . '\z/', $m[1])) {
+            return trim($m[1]);
+        }
+        // The part before the first year, without the city when there is one
+        if (preg_match('/,\s*(?!' . $year . '\s*,)([^,]+),\s*' . $year . '/u', $publication, $m)
+            || preg_match('/^([^,]+),\s*' . $year . '/u', $publication, $m)) {
+            return trim($m[1], " \t[]");
+        }
+
+        return $publication;
     }
 
     /**

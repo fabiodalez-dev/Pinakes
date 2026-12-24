@@ -3751,12 +3751,14 @@ class LibriController
         ];
         $media = $formatoMap[$libro['formato'] ?? 'cartaceo'] ?? 'Libro cartaceo';
 
-        // Build publication string (City, Publisher, Year)
+        // Build publication string: "Publisher (Year)", as in the LibraryThing
+        // export. With a comma, a publisher whose name has one ("Little, Brown and
+        // Company") would read as "City, Publisher, Year".
         $publication = '';
         if (!empty($libro['editore_nome'])) {
             $publication = $libro['editore_nome'];
             if (!empty($anno)) {
-                $publication .= ', ' . $anno;
+                $publication .= ' (' . $anno . ')';
             }
         }
 
