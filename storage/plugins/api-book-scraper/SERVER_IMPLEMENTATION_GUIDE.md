@@ -184,7 +184,7 @@ Il plugin supporta diversi pattern:
 | `description`      | `descrizione`         | string  | ❌           | Trama/descrizione                 |
 | `cover_url`        | `copertina_url`       | string  | ❌           | URL immagine copertina            |
 | `series`           | `collana`             | string  | ❌           | Nome collana/serie                |
-| `series_number`    | `numero_serie`        | string  | ❌           | Numero nella collana              |
+| `series_number`    | `numero_serie`        | string  | ❌           | Numero nella collana (solo insieme a `series`) |
 | `format`           | `formato`             | string  | ❌           | Brossura, Cartonato, eBook...     |
 | `price`            | `prezzo`              | string  | ❌           | Prezzo di copertina               |
 | `weight`           | `peso`                | integer | ❌           | Peso in grammi                    |

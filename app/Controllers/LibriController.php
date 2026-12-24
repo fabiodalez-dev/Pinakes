@@ -206,9 +206,12 @@ class LibriController
         $parsedUrl = parse_url($url);
         $host = strtolower($parsedUrl['host'] ?? '');
 
+        // The query of a signed address may hold a token: it stays out of the log.
+        $logUrl = explode('?', $url, 2)[0];
+
         // The real SSRF boundary is the public-IP check on each hop, not this test.
         if (!self::coverSourceAllowed($url)) {
-            \App\Support\SecureLogger::warning('Cover download from a source that is not allowed', ['url' => $url, 'host' => $host]);
+            \App\Support\SecureLogger::warning('Cover download from a source that is not allowed', ['url' => $logUrl, 'host' => $host]);
             return $url; // Return original URL if domain not allowed
         }
 
@@ -220,7 +223,7 @@ class LibriController
             // can still never make the server reach an internal/reserved IP, on any hop.
             $fetched = \App\Support\SsrfGuard::fetchImage($url, self::MAX_COVER_SIZE);
             if ($fetched === null) {
-                \App\Support\SecureLogger::warning('Cover not saved locally: SSRF-safe fetch blocked or failed', ['url' => $url]);
+                \App\Support\SecureLogger::warning('Cover not saved locally: SSRF-safe fetch blocked or failed', ['url' => $logUrl]);
                 return $url; // keep the original URL when we cannot safely localise it
             }
             [$imageData, $mimeType] = $fetched;
@@ -249,7 +252,7 @@ class LibriController
             $image = imagecreatefromstring($imageData);
             if ($image === false) {
                 SecureLogger::warning('Cover image processing failed: imagecreatefromstring returned false', [
-                    'url' => $url,
+                    'url' => $logUrl,
                     'data_length' => strlen($imageData),
                 ]);
                 return $url;
@@ -263,7 +266,7 @@ class LibriController
 
             if (!$saveResult) {
                 SecureLogger::warning('Cover image save failed', [
-                    'url' => $url,
+                    'url' => $logUrl,
                     'filepath' => $filepath,
                     'extension' => $extension,
                 ]);
@@ -271,12 +274,12 @@ class LibriController
             }
 
             chmod($filepath, 0644);
-            \App\Support\SecureLogger::info('Cover downloaded successfully', ['url' => $url, 'local' => $filename]);
+            \App\Support\SecureLogger::info('Cover downloaded successfully', ['url' => $logUrl, 'local' => $filename]);
 
             return $this->getCoversUrlPath() . '/' . $filename;
 
         } catch (\Throwable $e) {
-            \App\Support\SecureLogger::error('Cover download exception', ['url' => $url, 'error' => $e->getMessage()]);
+            \App\Support\SecureLogger::error('Cover download exception', ['url' => $logUrl, 'error' => $e->getMessage()]);
             return $url; // Return original URL on any error
         }
     }
@@ -1822,9 +1825,9 @@ class LibriController
                 // the existing cover. A whitelisted scraped_cover_url, if present,
                 // still gets its own SSRF-guarded fetch via handleCoverUrl() below;
                 // if that can't fetch either, the current working cover stays.
-                $fields['copertina_url'] = ($currentBook['copertina_url'] ?? '') !== ''
-                    ? (string) $currentBook['copertina_url']
-                    : null;
+                // Read again: the download may have taken seconds, and somebody else may
+                // have replaced the cover, and deleted the old file, in the meantime.
+                $fields['copertina_url'] = $this->currentCoverUrl($db, $id) ?: null;
             }
         }
 
@@ -2218,9 +2221,12 @@ class LibriController
 
         // Case 2: absolute URL
         if (strpos($url, 'http') === 0) {
-            // If it points to our own uploads path, just persist the relative path
+            // If it points to our own uploads path, just persist the relative path.
+            // Only on this site: another server may have a folder of the same name,
+            // and its picture has to be downloaded like any other.
             $path = parse_url($url, PHP_URL_PATH) ?: '';
-            if ($path && (strpos($path, '/uploads/copertine/') === 0 || strpos($path, 'uploads/copertine/') === 0)) {
+            $ownHost = \App\Support\SsrfGuard::hostOf(\App\Support\HtmlHelper::getBaseUrl());
+            if ($path && $ownHost !== '' && \App\Support\SsrfGuard::hostOf($url) === $ownHost && (strpos($path, '/uploads/copertine/') === 0 || strpos($path, 'uploads/copertine/') === 0)) {
                 if (strpos($path, '/') !== 0) {
                     $path = '/' . $path;
                 }

@@ -55,7 +55,49 @@ $map = static fn(array $data): array => $mapper->invoke($plugin, ['data' => $dat
 $check(($map(['title' => 'T', 'series' => 'S', 'series_number' => 3])['numero_serie'] ?? null) === '3', 'series_number becomes numero_serie');
 $check(($map(['titolo' => 'T', 'collana' => 'S', 'numero_serie' => 'IV'])['numero_serie'] ?? null) === 'IV', 'the Italian name works too');
 $check(!isset($map(['title' => 'T', 'series_number' => '3'])['numero_serie']), 'a number without its series is left out');
-$check(($map(['titolo' => 'T', 'autori' => [['nome' => 'Primo Levi'], 'Italo Calvino']])['authors'] ?? null) === [['name' => 'Primo Levi'], ['name' => 'Italo Calvino']], 'authors given as objects with "nome"');
+$check(array_column($map(['titolo' => 'T', 'autori' => [['nome' => 'Primo Levi'], 'Italo Calvino']])['authors'] ?? [], 'name') === ['Primo Levi', 'Italo Calvino'], 'authors given as objects with "nome"');
+
+// 2b. the names as the book form gets them: through the merger and the scrape controller
+$scrape = (new ReflectionClass(App\Controllers\ScrapeController::class))->newInstanceWithoutConstructor();
+$normalize = new ReflectionMethod($scrape, 'normalizeScrapedData');
+foreach ([
+    'authors, list of names' => ['authors' => ['Primo Levi', 'Italo Calvino']],
+    'authors, objects with "name"' => ['authors' => [['name' => 'Primo Levi', 'role' => 'author'], ['name' => 'Italo Calvino']]],
+    'autori, objects with "nome"' => ['autori' => [['nome' => 'Primo Levi'], ['nome' => 'Italo Calvino']]],
+    'authors, unusable entries skipped' => ['authors' => ['Primo Levi', ['name' => ['x']], ['name' => ' '], 7, 'Italo Calvino']],
+] as $label => $sent) {
+    $form = $normalize->invoke($scrape, App\Support\BookDataMerger::merge(null, $map(['title' => 'T'] + $sent), 'api-book-scraper'));
+    $check(($form['authors'] ?? null) === ['Primo Levi', 'Italo Calvino'], "names reach the form: $label");
+}
+foreach (['authors', 'author', 'autori', 'autore'] as $key) {
+    $form = $normalize->invoke($scrape, $map(['title' => 'T', $key => 'Primo Levi']));
+    $check(($form['authors'] ?? null) === ['Primo Levi'], "names reach the form: \"$key\" as one string");
+}
+
+// 2c. a remote address that looks like our own upload folder is not a file of ours
+$db = new class extends mysqli {
+    public int $writes = 0;
+    public function __construct() {}
+    public function prepare(string $query): mysqli_stmt|false { $this->writes++; throw new RuntimeException('write'); }
+};
+$_ENV['APP_CANONICAL_URL'] = 'https://library.example';
+$handle = new ReflectionMethod($controller, 'handleCoverUrl');
+$writes = static function (string $url) use ($handle, $controller, $db): int {
+    $db->writes = 0;
+    try { $handle->invoke($controller, $db, 1, $url); } catch (RuntimeException) {}
+    return $db->writes;
+};
+$check($writes('https://api.library.invalid/uploads/copertine/new.jpg') === 0, 'a failed download from another host does not touch the book');
+$check($writes('https://library.example/uploads/copertine/new.jpg') === 1, 'an address of this site is stored as the local file');
+$check($writes('/uploads/copertine/new.jpg') === 1, 'a local path is stored as before');
+
+// 2d. IPv6 literals: the brackets belong to the URL, not to the address
+use App\Support\SsrfGuard;
+$pin = static fn(string $url): ?string => SsrfGuard::resolvePinnedIp(SsrfGuard::hostOf($url));
+$check($pin('https://[2606:4700:4700::1111]/c.jpg') === '2606:4700:4700::1111', 'a public IPv6 address can be fetched');
+foreach (['https://[::1]/c.jpg', 'https://[::ffff:127.0.0.1]/c.jpg', 'https://[fd00::1]/c.jpg'] as $url) {
+    $check($pin($url) === null, "refused: $url");
+}
 
 // 3. the statuses
 $answer = new ReflectionMethod($plugin, 'readApiResponse');
@@ -73,7 +115,10 @@ foreach ([401, 429, 500] as $status) {
 }
 $check(($read(200, '{"success":true,"data":{"title":"T"}}')['title'] ?? null) === 'T', '200 is read as before');
 $check($read(200, '<html>') === 'Exception', 'a web page is no answer');
-$check($read(200, '"text"') === 'Exception', 'JSON that is not an object is no answer');
+foreach (['"text"', '[]', '[{"titolo":"T"}]', 'null', '12'] as $body) {
+    $check($read(200, $body) === 'Exception', "not an object, no answer: $body");
+}
+$check(is_array($read(200, '{}')), 'an empty object is still an object');
 
 echo "$checks checks, $failures failures\n";
 exit($failures > 0 ? 1 : 0);

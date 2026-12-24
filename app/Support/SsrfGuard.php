@@ -113,6 +113,12 @@ final class SsrfGuard
         return (ord($packed[$fullBytes]) & $mask) === (ord($net[$fullBytes]) & $mask);
     }
 
+    /** The host of a URL, lower case; an IPv6 address without the brackets the URL needs. */
+    public static function hostOf(string $url): string
+    {
+        return trim(strtolower((string) (parse_url($url, PHP_URL_HOST) ?: '')), '[]');
+    }
+
     /**
      * Resolve a host to a single validated public IP for pinning. Returns null if
      * the host does not resolve, or if ANY resolved address is non-public (strict:
@@ -196,7 +202,7 @@ final class SsrfGuard
         for ($hop = 0; $hop <= $maxHops; $hop++) {
             $parts = parse_url($current);
             $scheme = strtolower((string) ($parts['scheme'] ?? ''));
-            $host   = strtolower((string) ($parts['host'] ?? ''));
+            $host   = self::hostOf($current);
             if (!in_array($scheme, ['http', 'https'], true) || $host === '') {
                 return null;
             }
@@ -226,8 +232,9 @@ final class SsrfGuard
                 CURLOPT_SSL_VERIFYHOST  => 2,
                 CURLOPT_USERAGENT       => 'PinakesCoverBot/1.0',
                 // Pin the hop's port (always 80 or 443, enforced above) to the
-                // validated IP so cURL never re-resolves the host.
-                CURLOPT_RESOLVE         => ["$host:$port:$pin"],
+                // validated IP so cURL never re-resolves the host. An IPv6 address in
+                // the URL has nothing to resolve, and its colons do not fit the entry.
+                CURLOPT_RESOLVE         => str_contains($host, ':') ? [] : ["$host:$port:$pin"],
                 // The cap holds while streaming, not only after the body is
                 // buffered: an announced or streamed excess aborts the transfer.
                 CURLOPT_MAXFILESIZE     => $maxBytes,

@@ -92,7 +92,7 @@ Tutti i campi sono opzionali. Il plugin mapperà automaticamente i campi present
 - `pages` → Numero pagine
 - `language` → Lingua (it, en, fr...)
 - `description` → Descrizione/trama
-- `cover_url` → URL copertina (JPEG o PNG, indirizzo `https://` pubblico sulla porta 443; viene scaricata e salvata nel catalogo)
+- `cover_url` → URL copertina (JPEG o PNG, indirizzo `https://` pubblico sulla porta 443; viene scaricata e salvata nel catalogo. Se il download non riesce, un libro nuovo conserva il link remoto e un libro già presente la copertina che aveva)
 - `series` → Collana
 - `series_number` → Numero nella collana (solo insieme a `series`)
 - `format` → Formato (Brossura, Cartonato...)

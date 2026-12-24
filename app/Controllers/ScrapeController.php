@@ -168,7 +168,12 @@ class ScrapeController
 
         // Normalize authors array
         if (isset($data['authors']) && is_array($data['authors'])) {
-            $data['authors'] = array_map(fn($a) => $this->normalizeText((string)$a), $data['authors']);
+            // A source may send names or objects with a "name" (API Book Scraper does):
+            // cast to string, an object would become the author "Array".
+            $data['authors'] = array_values(array_filter(array_map(function ($a): string {
+                $name = is_array($a) ? ($a['name'] ?? null) : $a;
+                return is_string($name) ? $this->normalizeText($name) : '';
+            }, $data['authors']), static fn(string $a): bool => $a !== ''));
         }
         // Editors: one name or a list (SBN, SRU and Open Library send a list)
         // Only names are kept: a number, a nested list or an object is not one.

@@ -598,7 +598,8 @@ class ApiBookScraperPlugin
             throw new \Exception("Errore parsing JSON: " . json_last_error_msg());
         }
 
-        if (!is_array($jsonData)) {
+        // Decoded, a list is an array too: only the text tells [] from {}.
+        if (!is_array($jsonData) || !str_starts_with(ltrim($response), '{')) {
             throw new \Exception('Risposta API non valida: atteso un oggetto JSON');
         }
 
@@ -690,31 +691,22 @@ class ApiBookScraperPlugin
      */
     private function parseAuthors(array $data): array
     {
-        $authors = [];
-
-        if (isset($data['authors']) && is_array($data['authors'])) {
-            foreach ($data['authors'] as $author) {
-                if (is_string($author)) {
-                    $authors[] = ['name' => $author];
-                } elseif (is_array($author) && isset($author['name'])) {
-                    $authors[] = $author;
+        // One name or a list of them; each name alone or in an object.
+        foreach (['authors', 'author', 'autori', 'autore'] as $key) {
+            $value = $data[$key] ?? null;
+            $authors = [];
+            foreach (is_array($value) && array_is_list($value) ? $value : [$value] as $author) {
+                $name = is_array($author) ? ($author['name'] ?? $author['nome'] ?? null) : $author;
+                if (is_string($name) && trim($name) !== '') {
+                    $authors[] = ['name' => trim($name)] + (is_array($author) ? $author : []);
                 }
             }
-        } elseif (isset($data['author']) && is_string($data['author'])) {
-            $authors[] = ['name' => $data['author']];
-        } elseif (isset($data['autori']) && is_array($data['autori'])) {
-            foreach ($data['autori'] as $autore) {
-                if (is_string($autore)) {
-                    $authors[] = ['name' => $autore];
-                } elseif (is_array($autore) && is_string($autore['nome'] ?? null) && trim($autore['nome']) !== '') {
-                    $authors[] = ['name' => trim($autore['nome'])];
-                }
+            if ($authors !== []) {
+                return $authors;
             }
-        } elseif (isset($data['autore']) && is_string($data['autore'])) {
-            $authors[] = ['name' => $data['autore']];
         }
 
-        return $authors;
+        return [];
     }
 
     /**
