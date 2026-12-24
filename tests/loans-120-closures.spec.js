@@ -121,7 +121,7 @@ test.describe('Loans 120 · closures, opening days and holidays', () => {
     const year = Number(lab.today.slice(0, 4));
     let eve = `${year}-12-31`;
     if (eve <= addDays(lab.today, 1)) eve = `${year + 1}-12-31`;
-    test.skip(eve > addDays(lab.today, lab.maxLoanDays - 3), 'New Year\'s Eve is further than a loan can last');
+    await lab.setSetting('max_loan_duration_days', '400'); // the date is within reach on any day of the year
     const book = lab.book('newyear');
     const loan = await lab.deskLoan(page, patron, book, { due: eve });
     expect(loan.ok, loan.error).toBe(true);
@@ -140,7 +140,7 @@ test.describe('Loans 120 · closures, opening days and holidays', () => {
     const year = Number(lab.today.slice(0, 4));
     let eve = `${year}-12-24`;
     if (eve <= addDays(lab.today, 1)) eve = `${year + 1}-12-24`;
-    test.skip(eve > addDays(lab.today, lab.maxLoanDays - 5), 'Christmas is further than a loan can last');
+    await lab.setSetting('max_loan_duration_days', '400'); // the date is within reach on any day of the year
     const book = lab.book('xmas');
     const loan = await lab.deskLoan(page, patron, book, { due: eve });
     expect(loan.ok, loan.error).toBe(true);
@@ -162,9 +162,18 @@ test.describe('Loans 120 · closures, opening days and holidays', () => {
     const isLeap = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
     let target = year;
     while (isLeap(target) || `${target}-02-28` <= lab.today) target++;
-    test.skip(`${target}-03-01` > addDays(lab.today, 140), 'the end of February is past what the request calendar shows');
     await lab.addClosure(page, '2024-02-29', '', { yearly: true });
     const book = lab.book('leap');
+    // Past what the request calendar shows: the desk, with a longer loan, tells the same.
+    if (`${target}-03-01` > addDays(lab.today, 140)) {
+      await lab.setSetting('max_loan_duration_days', '800');
+      for (const day of [`${target}-02-28`, `${target}-03-01`]) {
+        const loan = await lab.deskLoan(page, patron, lab.book(`leap${day.slice(5)}`), { due: day });
+        expect(loan.ok, loan.error).toBe(true);
+        expect(lab.loan(loan.id).due).toBe(day);
+      }
+      return;
+    }
     const reader = await ctx.browser().newContext();
     try {
       const rp = await reader.newPage();
