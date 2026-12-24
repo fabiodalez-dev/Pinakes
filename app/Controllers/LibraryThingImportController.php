@@ -42,6 +42,56 @@ class LibraryThingImportController
     /** @var bool|null Cached result of tipo_media column existence check */
     private ?bool $cachedHasTipoMedia = null;
 
+    /** Column of `libri` => the columns of a LibraryThing file it is read from. */
+    private const FILE_COLUMNS = [
+        // The format has no column for these two
+        'sottotitolo' => [],
+        'edizione' => [],
+        'ean' => ['Barcode'],
+        'anno_pubblicazione' => ['Date'],
+        'lingua' => ['Languages'],
+        'numero_pagine' => ['Page Count'],
+        'genere_id' => ['Subjects'],
+        'descrizione' => ['Summary'],
+        'descrizione_plain' => ['Summary'],
+        'formato' => ['Media'],
+        'tipo_media' => ['Media'],
+        'prezzo' => ['List Price', 'Purchase Price'],
+        'editore_id' => ['Publication'],
+        'collana' => ['Series'],
+        'numero_serie' => ['Series'],
+        'traduttore' => ['Secondary Author'],
+        'parole_chiave' => ['Tags'],
+        'classificazione_dewey' => ['Dewey Decimal'],
+        'peso' => ['Weight'],
+        'dimensioni' => ['Height', 'Thickness', 'Length'],
+        'data_acquisizione' => ['Acquired'],
+        'review' => ['Review'],
+        'rating' => ['Rating'],
+        'comment' => ['Comment'],
+        'private_comment' => ['Private Comment'],
+        'physical_description' => ['Physical Description'],
+        'lccn' => ['LCCN'],
+        'lc_classification' => ['LC Classification'],
+        'other_call_number' => ['Other Call Number'],
+        'date_started' => ['Date Started'],
+        'date_read' => ['Date Read'],
+        'bcid' => ['BCID'],
+        'oclc' => ['OCLC'],
+        'work_id' => ['Work id'],
+        'issn' => ['ISSN'],
+        'original_languages' => ['Original Languages'],
+        'source' => ['Source'],
+        'from_where' => ['From Where'],
+        'lending_patron' => ['Lending Patron'],
+        'lending_status' => ['Lending Status'],
+        'lending_start' => ['Lending Start'],
+        'lending_end' => ['Lending End'],
+        'value' => ['Value'],
+        'condition_lt' => ['Condition'],
+        'entry_date' => ['Entry Date'],
+    ];
+
     /**
      * Check if tipo_media column exists (cached per controller instance).
      */
@@ -1192,8 +1242,8 @@ class LibraryThingImportController
         // Tags/Keywords
         $result['parole_chiave'] = !empty($data['Tags']) ? trim($data['Tags']) : '';
 
-        // Series → collana + numero_serie. The keys exist only when the file has the
-        // column: see keepWhatTheFileDoesNotCarry().
+        // Series → collana + numero_serie. Read only when the file has
+        // the column.
         if (array_key_exists('Series', $data)) {
             $series = \App\Support\LibraryThingSeries::parse((string) $data['Series']);
             $result['collana'] = $series['name'];
@@ -1322,6 +1372,14 @@ class LibraryThingImportController
 
         // Physical Condition
         $result['condition_lt'] = !empty($data['Condition']) ? trim($data['Condition']) : '';
+
+        // What the file says nothing about: see keepingStoredColumns()
+        $result['_keep_columns'] = [];
+        foreach (self::FILE_COLUMNS as $column => $headers) {
+            if (array_intersect_key(array_flip($headers), $data) === []) {
+                $result['_keep_columns'][] = $column;
+            }
+        }
 
         return $result;
     }
@@ -1758,35 +1816,22 @@ class LibraryThingImportController
     }
 
     /**
-     * The row, completed with the book's own values for what its file has no
-     * column for: an update must not erase what the file cannot say.
+     * The UPDATE with the columns the file does not carry assigned to themselves:
+     * an update must not erase what the file cannot say. The placeholders stay
+     * where they are, so the list of parameters does not change.
      *
      * @param array<string, mixed> $data
-     * @return array<string, mixed>
      */
-    private function keepWhatTheFileDoesNotCarry(\mysqli $db, int $bookId, array $data): array
+    private static function keepingStoredColumns(string $sql, array $data): string
     {
-        $missing = array_values(array_filter(
-            // LibraryThing files never have the first two; the others when the file
-            // has no Series column.
-            ['sottotitolo', 'edizione', 'collana', 'numero_serie'],
-            static fn (string $column): bool => !array_key_exists($column, $data)
-        ));
-        if ($missing === []) {
-            return $data;
+        foreach ($data['_keep_columns'] ?? [] as $column) {
+            $sql = (string) preg_replace('/\b' . $column . ' = (COALESCE\([^)]*\)|\?)/', "{$column} = IF(TRUE, {$column}, $1)", $sql);
         }
-        $stmt = $db->prepare('SELECT ' . implode(', ', $missing) . ' FROM libri WHERE id = ? AND deleted_at IS NULL LIMIT 1');
-        $stmt->bind_param('i', $bookId);
-        $stmt->execute();
-        $stored = $stmt->get_result()->fetch_assoc();
-        $stmt->close();
-
-        return $data + (is_array($stored) ? $stored : []);
+        return $sql;
     }
 
     private function updateBook(\mysqli $db, int $bookId, array $data, ?int $editorId, ?int $genreId): void
     {
-        $data = $this->keepWhatTheFileDoesNotCarry($db, $bookId, $data);
         $activityBefore = \App\Support\ActivityLog::loadBookSnapshot($db, $bookId);
         $stmt = $db->prepare('SELECT isbn10, isbn13 FROM libri WHERE id = ? AND deleted_at IS NULL LIMIT 1');
         $stmt->bind_param('i', $bookId);
@@ -1811,7 +1856,7 @@ class LibraryThingImportController
 
         if ($hasLTFields) {
             // Full update with all LibraryThing fields
-            $stmt = $db->prepare("
+            $stmt = $db->prepare(self::keepingStoredColumns("
                 UPDATE libri SET
                     isbn10 = ?, isbn13 = ?, ean = ?, titolo = ?, sottotitolo = ?,
                     anno_pubblicazione = ?, lingua = ?, edizione = ?, numero_pagine = ?,
@@ -1828,7 +1873,7 @@ class LibraryThingImportController
                     value = ?, condition_lt = ?, entry_date = ?,
                     updated_at = NOW()
                 WHERE id = ? AND deleted_at IS NULL
-            ");
+            ", $data));
 
             $traduttore = $this->normalizeContributorField($data['traduttore'] ?? null);
 
@@ -1896,7 +1941,7 @@ class LibraryThingImportController
             $stmt->bind_param($this->inferBindTypes($params), ...$params);
         } else {
             // Basic update without LibraryThing fields (plugin not installed)
-            $stmt = $db->prepare("
+            $stmt = $db->prepare(self::keepingStoredColumns("
                 UPDATE libri SET
                     isbn10 = ?, isbn13 = ?, ean = ?, titolo = ?, sottotitolo = ?,
                     anno_pubblicazione = ?, lingua = ?, edizione = ?, numero_pagine = ?,
@@ -1904,7 +1949,7 @@ class LibraryThingImportController
                     collana = ?, numero_serie = ?, traduttore = ?, parole_chiave = ?,
                     classificazione_dewey = ?, updated_at = NOW()
                 WHERE id = ? AND deleted_at IS NULL
-            ");
+            ", $data));
 
             $traduttore = $this->normalizeContributorField($data['traduttore'] ?? null);
 
@@ -1946,7 +1991,9 @@ class LibraryThingImportController
         $stmt->execute();
         $affectedRows = $stmt->affected_rows;
         $stmt->close();
-        $this->syncPrimaryPublisherJunction($db, $bookId, $editorId);
+        if (!in_array('editore_id', $data['_keep_columns'] ?? [], true)) {
+            $this->syncPrimaryPublisherJunction($db, $bookId, $editorId);
+        }
 
         // affected_rows=0 can mean unchanged data OR soft-deleted row — check explicitly
         if ($affectedRows === 0) {
@@ -2276,14 +2323,15 @@ class LibraryThingImportController
         $params = [];
         $types = '';
 
-        // Scraping only fills what is missing. The file never carries a cover, so
-        // the stored one is what says whether it is missing: a book the import
-        // updated may already have one, uploaded by hand.
-        $coverStmt = $db->prepare("SELECT 1 FROM libri WHERE id = ? AND deleted_at IS NULL AND copertina_url IS NOT NULL AND copertina_url <> '' LIMIT 1");
-        $coverStmt->bind_param('i', $bookId);
-        $coverStmt->execute();
-        $hasCover = $coverStmt->get_result()->fetch_row() !== null;
-        $coverStmt->close();
+        // Scraping only fills what is missing. The file never carries a cover and
+        // may have no Summary column, so the stored values are what says whether
+        // they are missing: a book the import updated may already have them.
+        $storedStmt = $db->prepare("SELECT copertina_url, descrizione FROM libri WHERE id = ? AND deleted_at IS NULL LIMIT 1");
+        $storedStmt->bind_param('i', $bookId);
+        $storedStmt->execute();
+        $stored = $storedStmt->get_result()->fetch_assoc() ?: [];
+        $storedStmt->close();
+        $hasCover = (string) ($stored['copertina_url'] ?? '') !== '';
 
         // Download and save cover image if available
         if (!$hasCover && !empty($scrapedData['image'])) {
@@ -2300,7 +2348,7 @@ class LibraryThingImportController
             }
         }
 
-        if (empty($csvData['descrizione']) && !empty($scrapedData['description'])) {
+        if (empty($csvData['descrizione']) && empty($stored['descrizione']) && !empty($scrapedData['description'])) {
             $description = $scrapedData['description'];
             $updates[] = 'descrizione = ?';
             $params[] = $description;
