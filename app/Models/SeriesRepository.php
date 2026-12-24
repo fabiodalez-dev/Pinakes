@@ -199,14 +199,15 @@ class SeriesRepository
     }
 
     /**
-     * @param array<int, string> $otherNames
+     * @param array<int, string>|null $otherNames null when the caller knows the main
+     *        series only (an import, a lookup): the others of the book stay
      * @param array<string, mixed> $primaryMetadata
      */
     public function syncBookMemberships(
         int $bookId,
         string $primaryName,
         ?string $numeroSerie,
-        array $otherNames = [],
+        ?array $otherNames = [],
         array $primaryMetadata = []
     ): void {
         if ($bookId <= 0 || !$this->hasCollaneTable()) {
@@ -228,7 +229,7 @@ class SeriesRepository
             ];
         }
 
-        foreach ($otherNames as $name) {
+        foreach ($otherNames ?? [] as $name) {
             $name = $this->cleanName($name);
             if ($name === '' || $name === $primaryName) {
                 continue;
@@ -248,8 +249,9 @@ class SeriesRepository
             return;
         }
 
+        $replaced = $otherNames === null ? ' AND is_principale = 1' : '';
         if ($memberships === []) {
-            $stmt = $this->db->prepare('DELETE FROM libri_collane WHERE libro_id = ?');
+            $stmt = $this->db->prepare("DELETE FROM libri_collane WHERE libro_id = ?{$replaced}");
             if ($stmt) {
                 $stmt->bind_param('i', $bookId);
                 $stmt->execute();
@@ -262,7 +264,7 @@ class SeriesRepository
         $placeholders = implode(',', array_fill(0, count($ids), '?'));
         $types = 'i' . str_repeat('i', count($ids));
         $params = array_merge([$bookId], $ids);
-        $stmt = $this->db->prepare("DELETE FROM libri_collane WHERE libro_id = ? AND collana_id NOT IN ($placeholders)");
+        $stmt = $this->db->prepare("DELETE FROM libri_collane WHERE libro_id = ? AND collana_id NOT IN ($placeholders){$replaced}");
         if ($stmt) {
             $stmt->bind_param($types, ...$params);
             $stmt->execute();

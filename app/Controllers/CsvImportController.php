@@ -430,23 +430,7 @@ class CsvImportController
                     ));
                 }
 
-                // Map data. Several source headers can legitimately map to the
-                // same canonical field (e.g. LibraryThing exports both 'ISBN' and
-                // 'ISBNs' → isbn13, and 'Tags' + 'Subjects' → parole_chiave, and
-                // multiple call-number columns → classificazione_dewey). A plain
-                // array_combine() lets the LAST duplicate silently overwrite the
-                // first — often with a messier value ('[978…, 88…]') or an empty
-                // cell — destroying data on import (#13). Keep the FIRST non-empty
-                // value per canonical instead.
-                $row = [];
-                foreach ($mappedHeaders as $index => $canonical) {
-                    $value = $rawData[$index] ?? '';
-                    if (array_key_exists($canonical, $row) && trim((string) $row[$canonical]) !== '') {
-                        continue; // already have a non-empty value for this field
-                    }
-                    $row[$canonical] = $value;
-                }
-                $parsedData = $this->parseCsvRow($row);
+                $parsedData = $this->parseCsvRow($this->mapRow($headers, $mappedHeaders, $rawData));
 
                 $upsertResult = $this->importParsedRow($db, $parsedData, $updateFields, $importData);
                 $bookId = $upsertResult['id'];
@@ -748,6 +732,12 @@ class CsvImportController
             // still a catalogue mutation and leaves orphan rows behind.
             if ($resolveExisting) {
                 $existingBookId = $this->findExistingBook($db, $parsedData);
+                // Found without the id of the book, by a row that has no identifier:
+                // that is no reason to erase the ones the book has.
+                if ($existingBookId !== null && !self::hasIdentifier($parsedData)
+                    && (int) ($parsedData['id'] ?? 0) !== $existingBookId) {
+                    $updateFields['isbn'] = $updateFields['ean'] = false;
+                }
             }
             $isExistingBook = $existingBookId !== null;
 
@@ -792,7 +782,7 @@ class CsvImportController
             // present in the export vanished on re-import — unlike the
             // authors/publishers auto-create paths.
             $genreId = (!$isExistingBook || $updateFields['genre'])
-                ? $this->getOrCreateGenre($db, $parsedData['genere'] ?? '', $importData)
+                ? $this->getOrCreateGenre($db, $parsedData['genere'] ?? '', $importData, $existingBookId)
                 : null;
 
             // Upsert book
@@ -939,6 +929,47 @@ class CsvImportController
         }
 
         return ['id' => (int) $bookId, 'action' => (string) $action, 'supplier_missing' => $supplierMissing];
+    }
+
+    /**
+     * One record of the file under the canonical field names.
+     *
+     * Several source headers can legitimately map to the same canonical field
+     * (e.g. LibraryThing exports both 'ISBN' and 'ISBNs' → isbn13, and 'Tags' +
+     * 'Subjects' → parole_chiave, and multiple call-number columns →
+     * classificazione_dewey). A plain array_combine() lets the LAST duplicate
+     * silently overwrite the first — often with a messier value ('[978…, 88…]')
+     * or an empty cell — destroying data on import (#13). The FIRST non-empty
+     * value per canonical is kept instead.
+     *
+     * @param array<int, string> $headers       as they are in the file
+     * @param array<int, string> $mappedHeaders from mapColumnHeaders()
+     * @param array<int, string> $rawData
+     * @return array<string, string>
+     */
+    private function mapRow(array $headers, array $mappedHeaders, array $rawData): array
+    {
+        $names = array_map(static fn (string $h): string => strtolower(trim($h)), $headers);
+        // In the LibraryThing layout, that our exports write too, "Series" is the
+        // name with the number. The columns are the ones its own import requires.
+        $isLibraryThing = array_diff(['book id', 'title', 'isbns', 'primary author'], $names) === [];
+        $seriesNumber = null;
+        $row = [];
+        foreach ($mappedHeaders as $index => $canonical) {
+            $value = $rawData[$index] ?? '';
+            if (array_key_exists($canonical, $row) && trim((string) $row[$canonical]) !== '') {
+                continue; // already have a non-empty value for this field
+            }
+            if ($isLibraryThing && $names[$index] === 'series') {
+                ['name' => $value, 'number' => $seriesNumber] = \App\Support\LibraryThingSeries::parse($value);
+            }
+            $row[$canonical] = $value;
+        }
+        // A column of its own for the number comes first, wherever it is.
+        if ($seriesNumber !== null && trim($row['numero_serie'] ?? '') === '') {
+            $row['numero_serie'] = $seriesNumber;
+        }
+        return $row;
     }
 
     /**
@@ -1232,7 +1263,7 @@ class CsvImportController
             'prezzo' => $this->validatePrice($row['prezzo'] ?? ''),
             'copie_totali' => !empty($row['copie_totali']) ? (int)$row['copie_totali'] : 1,
             'collana' => !empty($row['collana']) ? trim($row['collana']) : null,
-            'numero_serie' => !empty($row['numero_serie']) ? trim($row['numero_serie']) : null,
+            'numero_serie' => trim((string) ($row['numero_serie'] ?? '')) !== '' ? trim($row['numero_serie']) : null,
             'co_autori' => !empty($row['co_autori']) ? trim($row['co_autori']) : null,
             'co_autori_provided' => array_key_exists('co_autori', $row),
             'traduttore' => !empty($row['traduttore']) ? trim($row['traduttore']) : null,
@@ -1298,6 +1329,11 @@ class CsvImportController
                 // US format: comma is thousands, dot is decimal (1,234.56)
                 $normalized = str_replace(',', '', $normalized);
             }
+        } elseif (preg_match('/^-?[1-9]\d{0,2}(?:,\d{3})+\z/', $normalized) || preg_match('/^-?[1-9]\d{0,2}(?:\.\d{3}){2,}\z/', $normalized)) {
+            // "1,234" or "1.234.567": groups of three digits are thousands, no
+            // price has a third decimal. A single dot stays a decimal point,
+            // which is how a program writes "12.500".
+            $normalized = str_replace([',', '.'], '', $normalized);
         } else {
             // Only one separator type: replace comma with dot
             $normalized = str_replace(',', '.', $normalized);
@@ -1640,23 +1676,29 @@ class CsvImportController
     }
 
     /**
-     * Ottieni ID genere
+     * The genre with this name. Under two parents it can exist twice, and the file
+     * does not say which: the one the book already has wins, then the top-level
+     * one, then the one under the oldest parent, so the choice never changes.
      */
-    private function getGenreId(\mysqli $db, string $name): ?int
+    private function getGenreId(\mysqli $db, string $name, ?int $bookId = null): ?int
     {
         if (empty($name))
             return null;
 
-        $stmt = $db->prepare("SELECT id FROM generi WHERE nome = ? LIMIT 1");
-        $stmt->bind_param('s', $name);
+        $stmt = $db->prepare("
+            SELECT g.id
+            FROM generi g
+            LEFT JOIN libri l ON l.genere_id = g.id AND l.id = ? AND l.deleted_at IS NULL
+            WHERE g.nome = ?
+            ORDER BY l.id IS NULL, g.parent_id, g.id
+            LIMIT 1
+        ");
+        $stmt->bind_param('is', $bookId, $name);
         $stmt->execute();
-        $result = $stmt->get_result();
+        $row = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
 
-        if ($row = $result->fetch_assoc()) {
-            return (int) $row['id'];
-        }
-
-        return null;
+        return $row ? (int) $row['id'] : null;
     }
 
     /**
@@ -1668,14 +1710,14 @@ class CsvImportController
      *
      * @param array<string,mixed> $importData
      */
-    private function getOrCreateGenre(\mysqli $db, string $name, array &$importData): ?int
+    private function getOrCreateGenre(\mysqli $db, string $name, array &$importData, ?int $bookId = null): ?int
     {
         $name = trim($name);
         if ($name === '') {
             return null;
         }
 
-        $existing = $this->getGenreId($db, $name);
+        $existing = $this->getGenreId($db, $name, $bookId);
         if ($existing !== null) {
             return $existing;
         }
@@ -1745,14 +1787,15 @@ class CsvImportController
     /**
      * The catalogue book a row refers to, or null for a new one:
      * 1. the "id" column, when the title is the book's own
-     * 2. ISBN-13
-     * 3. EAN
+     * 2. ISBN-13, then ISBN-10
+     * 3. EAN, then the ISBN in its other form (ISBN-10 for ISBN-13 and back)
      * 4. the "id" column with another title or none (a title corrected in our own
      *    export, a file with only the columns to update), unless the identifiers
      *    or the authors say, like the title, that it is another book
      * 5. another program's number ("Book Id", "codice"), only with the same title
      *    and no conflicting identifier
-     * 6. title and first author
+     * 6. title and first author, unless the identifiers say it is another edition;
+     *    for a row without identifiers, the book that has none comes first
      *
      * A number alone never decides: a file from another program or another
      * installation has numbers that happen to equal ours, and the import would
@@ -1781,6 +1824,20 @@ class CsvImportController
             $stmt->close();
         }
 
+        // ISBN10: UNIQUE like the other two, so a row that carries only this one
+        // cannot be inserted while a book of the catalogue has it.
+        if (!empty($data['isbn10'])) {
+            $stmt = $db->prepare("SELECT id FROM libri WHERE isbn10 = ? AND deleted_at IS NULL LIMIT 1");
+            $stmt->bind_param('s', $data['isbn10']);
+            $stmt->execute();
+            $result = $stmt->get_result();
+            if ($row = $result->fetch_assoc()) {
+                $stmt->close();
+                return (int) $row['id'];
+            }
+            $stmt->close();
+        }
+
         // EAN
         if (!empty($data['ean'])) {
             $stmt = $db->prepare("SELECT id FROM libri WHERE ean = ? AND deleted_at IS NULL LIMIT 1");
@@ -1794,6 +1851,11 @@ class CsvImportController
             $stmt->close();
         }
 
+        $byOtherForm = $this->bookIdByOtherIsbnForm($db, $data);
+        if ($byOtherForm !== null) {
+            return $byOtherForm;
+        }
+
         if ($byId !== null && ($title === ''
             || (!self::conflictingIdentifiers($byId, $data) && !$this->conflictingAuthors($db, (int) $byId['id'], (string) ($data['autori'] ?? ''))))) {
             return (int) $byId['id'];
@@ -1804,47 +1866,8 @@ class CsvImportController
             return (int) $byExternalId['id'];
         }
 
-        // Titolo + primo autore (per libri senza ISBN)
-        if (!empty($data['titolo']) && !empty($data['autori'])) {
-            // Estrai il primo autore dalla stringa separata da ";"
-            $authorsArray = array_map('trim', explode(';', $data['autori']));
-            $firstAuthor = $authorsArray[0];
-
-            if ($firstAuthor !== '') {
-                // Normalize author name to match DB format (e.g. "Levi, Primo" → "Primo Levi").
-                // A name in quotes keeps them through normalize() (#501): the
-                // quotes are never part of a stored name, and they mean this
-                // exact spelling, so a quoted author matches only an author
-                // written the same way (accents distinct, case ignored), like
-                // AuthorRepository::findByCanonicalName(). An unquoted author
-                // keeps the accent-tolerant `a.nome = ?` comparison.
-                $normalizedAuthor = \App\Support\AuthorNormalizer::normalize($firstAuthor);
-                $quotedAuthor = \App\Support\ExactSearch::quotedValue($normalizedAuthor);
-                $authorMatch = $quotedAuthor !== null
-                    ? \App\Support\ExactSearch::equalsCondition('a.nome', $quotedAuthor)
-                    : ['sql' => 'a.nome = ?', 'params' => [$normalizedAuthor], 'types' => 's'];
-                $stmt = $db->prepare("
-                    SELECT DISTINCT l.id
-                    FROM libri l
-                    JOIN libri_autori al ON l.id = al.libro_id
-                    JOIN autori a ON al.autore_id = a.id
-                    WHERE l.titolo = ?
-                    AND {$authorMatch['sql']}
-                    AND l.deleted_at IS NULL
-                    LIMIT 1
-                ");
-                $stmt->bind_param('s' . $authorMatch['types'], $data['titolo'], ...$authorMatch['params']);
-                $stmt->execute();
-                $result = $stmt->get_result();
-                if ($row = $result->fetch_assoc()) {
-                    $stmt->close();
-                    return (int) $row['id'];
-                }
-                $stmt->close();
-            }
-        }
-
-        return null;
+        // Titolo + primo autore (per libri senza ISBN): il primo della stringa separata da ";"
+        return $this->bookIdByTitleAndAuthor($db, $data, trim(explode(';', (string) ($data['autori'] ?? ''))[0]), true);
     }
 
     /**
@@ -1971,7 +1994,8 @@ class CsvImportController
         // alongside so the search_index never indexes a stale projection.
         $csvDescrizione = !empty($data['descrizione']) ? (string) $data['descrizione'] : null;
         $existingDesc = null;
-        if ($csvDescrizione !== null || $anyPreserved) {
+        $oneIsbnForm = ($isbn10 === null) !== ($isbn13 === null);
+        if ($csvDescrizione !== null || $anyPreserved || $oneIsbnForm) {
             // Select descrizione_plain only when the column exists, so the lookup
             // doesn't throw on a pre-migration schema (same guard as the UPDATE).
             // #380: with any family unchecked the current row is always needed —
@@ -1993,6 +2017,9 @@ class CsvImportController
             // values if the current row cannot be read: abort this row and let
             // the surrounding transaction roll back instead.
             throw new \RuntimeException('Unable to read the existing book while preserving CSV field families');
+        }
+        if ($oneIsbnForm && $existingDesc !== null) {
+            [$isbn10, $isbn13] = self::withStoredIsbnForm($isbn10, $isbn13, $existingDesc);
         }
         if ($csvDescrizione === null) {
             $descrizione = null;
@@ -2018,7 +2045,7 @@ class CsvImportController
         $formato = !empty($data['formato']) ? $data['formato'] : (empty($tipoMedia) || $tipoMedia === 'libro' ? 'cartaceo' : null);
         $prezzo = $data['prezzo'] ?? null;
         $collana = !empty($data['collana']) ? $data['collana'] : null;
-        $numeroSerie = !empty($data['numero_serie']) ? $data['numero_serie'] : null;
+        $numeroSerie = trim((string) ($data['numero_serie'] ?? '')) !== '' ? $data['numero_serie'] : null;
         // #7: normalize the free-text contributor columns like every other writer
         // (BookRepository), so "Rossi, Mario" from a CSV matches "Mario Rossi".
         $traduttore = !empty($data['traduttore']) ? \App\Support\AuthorNormalizer::normalizeStored((string) $data['traduttore']) : null;
@@ -2216,9 +2243,10 @@ class CsvImportController
 
         try {
             // An empty selected series is meaningful: SeriesRepository clears
-            // libri_collane when the membership set is empty. Returning early
-            // here left stale series links beside libri.collana = NULL.
-            (new \App\Models\SeriesRepository($db))->syncBookMemberships($bookId, $collana, $numeroSerie);
+            // the main series of the book. Returning early here left stale
+            // series links beside libri.collana = NULL. The other series of the
+            // book are not in the file, so they stay (null).
+            (new \App\Models\SeriesRepository($db))->syncBookMemberships($bookId, $collana, $numeroSerie, null);
         } catch (\Throwable $e) {
             \App\Support\SecureLogger::warning('CsvImportController::syncImportedSeries failed', [
                 'error' => $e->getMessage(),
@@ -2342,7 +2370,7 @@ class CsvImportController
             $copie = 2000;
         }
         $collana = !empty($data['collana']) ? $data['collana'] : null;
-        $numeroSerie = !empty($data['numero_serie']) ? $data['numero_serie'] : null;
+        $numeroSerie = trim((string) ($data['numero_serie'] ?? '')) !== '' ? $data['numero_serie'] : null;
         // #7: normalize free-text contributor columns like every other writer.
         $traduttore = !empty($data['traduttore']) ? \App\Support\AuthorNormalizer::normalizeStored((string) $data['traduttore']) : null;
         $illustratore = !empty($data['illustratore']) ? \App\Support\AuthorNormalizer::normalizeStored((string) $data['illustratore']) : null;

@@ -3671,6 +3671,10 @@ class LibriController
             'Barcode',
             'BCID',
             'Tags',
+            'Subtitle',
+            // Before Collections: the generic CSV import reads both headers as the
+            // series and keeps the last, which has the plain name.
+            'Series',
             'Collections',
             'Languages',
             'Original Languages',
@@ -3748,24 +3752,19 @@ class LibriController
         ];
         $media = $formatoMap[$libro['formato'] ?? 'cartaceo'] ?? 'Libro cartaceo';
 
-        // Build publication string (City, Publisher, Year)
+        // Build publication string: "Publisher (Year)", as in the LibraryThing
+        // export. With a comma, a publisher whose name has one ("Little, Brown and
+        // Company") would read as "City, Publisher, Year".
         $publication = '';
         if (!empty($libro['editore_nome'])) {
             $publication = $libro['editore_nome'];
             if (!empty($anno)) {
-                $publication .= ', ' . $anno;
+                $publication .= ' (' . $anno . ')';
             }
         }
 
         // Map lingua to Languages
-        $linguaMap = [
-            'italiano' => 'Italian',
-            'inglese' => 'English',
-            'francese' => 'French',
-            'tedesco' => 'German',
-            'spagnolo' => 'Spanish',
-        ];
-        $language = $linguaMap[$libro['lingua'] ?? 'italiano'] ?? ucfirst($libro['lingua'] ?? 'Italian');
+        $language = \App\Support\LibraryThingLanguages::toEnglish((string) ($libro['lingua'] ?? 'italiano'));
 
         // Build ISBNs (combine isbn10 and isbn13)
         $isbns = [];
@@ -3777,19 +3776,10 @@ class LibriController
         }
         $isbnString = !empty($isbns) ? '[' . implode(', ', $isbns) . ']' : '';
 
-        // Calculate Sort Character from first significant character of title
-        $sortChar = '';
-        if (!empty($libro['titolo'])) {
-            $title = trim($libro['titolo']);
-            if ($title !== '') {
-                $sortChar = mb_strtoupper(mb_substr($title, 0, 1, 'UTF-8'), 'UTF-8');
-            }
-        }
-
         return [
             $libro['id'] ?? '',                                    // Book Id
             $libro['titolo'] ?? '',                                // Title
-            $sortChar,                                             // Sort Character
+            \App\Support\LibraryThingSortCharacter::of((string) ($libro['titolo'] ?? ''), (string) ($libro['lingua'] ?? 'italiano')), // Sort Character
             $primaryAuthor,                                        // Primary Author
             '',                                                    // Primary Author Role
             $secondaryAuthor,                                      // Secondary Author
@@ -3816,6 +3806,8 @@ class LibriController
             $libro['barcode'] ?? $libro['ean'] ?? '',              // Barcode
             $libro['bcid'] ?? '',                                  // BCID
             $libro['parole_chiave'] ?? '',                         // Tags
+            $libro['sottotitolo'] ?? '',                           // Subtitle
+            \App\Support\LibraryThingSeries::format((string) ($libro['collana'] ?? ''), (string) ($libro['numero_serie'] ?? '')), // Series
             $libro['collana'] ?? '',                               // Collections
             $language,                                             // Languages
             $libro['original_languages'] ?? '',                    // Original Languages

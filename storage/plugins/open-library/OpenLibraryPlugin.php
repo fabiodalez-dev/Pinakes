@@ -792,11 +792,12 @@ class OpenLibraryPlugin
     {
         $format = $editionData['physical_format'] ?? '';
 
-        // Map common formats
+        // Map common formats. The first one contained in the text wins, so the
+        // longer name comes before the "Paperback" it contains.
         $formatMap = [
+            'Mass Market Paperback' => 'Tascabile',
             'Paperback' => 'Brossura',
             'Hardcover' => 'Rilegato',
-            'Mass Market Paperback' => 'Tascabile',
             'eBook' => 'eBook',
         ];
 

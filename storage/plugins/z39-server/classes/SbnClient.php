@@ -884,13 +884,16 @@ class SbnClient
      */
     private function extractPages(string $desc): int
     {
-        // Match patterns like "62 p." or "123 pages"
-        if (preg_match('/(\d+)\s*p\.?/i', $desc, $match)) {
+        // "62 p.", "320 pp.", "123 pages", "208 pagine". The word has to end there:
+        // the "3 pt." of "3 pt. (1200 p.)" are parts, not pages.
+        $unit = '\s*p(?:p|ag|agg|agine|age|ages)?(?!\p{L})';
+        if (preg_match('/(\d+)' . $unit . '/iu', $desc, $match)) {
             return (int)$match[1];
         }
 
-        // Match Roman numerals + pages
-        if (preg_match('/[IVXLCDM]+,?\s*(\d+)\s*p/i', $desc, $match)) {
+        // Unnumbered pages are in brackets: "345, [3] p." is 345, "[24] p." is 24
+        if (preg_match('/(\d+)(?:,\s*\[\d+\])+' . $unit . '/iu', $desc, $match)
+            || preg_match('/\[(\d+)\]' . $unit . '/iu', $desc, $match)) {
             return (int)$match[1];
         }
 

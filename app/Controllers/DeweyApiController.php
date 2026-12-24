@@ -471,7 +471,8 @@ class DeweyApiController
      */
     private function getCodePath(string $code): array
     {
-        if (!preg_match('/^\d{3}(\.\d{1,4})?$/', $code)) {
+        // Up to 12 decimals, like DeweyValidator::MAX_DECIMAL_DIGITS.
+        if (!preg_match('/^\d{3}(\.\d{1,12})?\z/', $code)) {
             return [$code];
         }
 

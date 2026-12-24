@@ -51,6 +51,125 @@ trait ImportBookIdentity
         return $mine !== [] && $theirs !== [] && array_intersect_key($mine, $theirs) === [];
     }
 
+    /**
+     * The live book that has the row's ISBN only in its other form: an ISBN-10 and
+     * its ISBN-13 are one number. For a row with one of the two; with both, the
+     * lookup by column has already asked for each.
+     *
+     * @param array<string, mixed> $data
+     */
+    private function bookIdByOtherIsbnForm(\mysqli $db, array $data): ?int
+    {
+        $isbn10 = trim((string) ($data['isbn10'] ?? ''));
+        $isbn13 = trim((string) ($data['isbn13'] ?? ''));
+        if (($isbn10 === '') === ($isbn13 === '')) {
+            return null;
+        }
+        [$column, $value] = $isbn13 === ''
+            ? ['isbn13', IsbnFormatter::isbn10ToIsbn13($isbn10)]
+            : ['isbn10', IsbnFormatter::isbn13ToIsbn10($isbn13)];
+        if ($value === null) {
+            return null;
+        }
+        $stmt = $db->prepare("SELECT id FROM libri WHERE {$column} = ? AND deleted_at IS NULL LIMIT 1");
+        $stmt->bind_param('s', $value);
+        $stmt->execute();
+        $row = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
+        return is_array($row) ? (int) $row['id'] : null;
+    }
+
+    /**
+     * The row carries one form of the ISBN and the book has that same number in the
+     * other form too: it is not a different ISBN, so it stays.
+     *
+     * @param array<string, mixed> $book
+     * @return array{0: string|null, 1: string|null} ISBN-10 and ISBN-13 to store
+     */
+    private static function withStoredIsbnForm(?string $isbn10, ?string $isbn13, array $book): array
+    {
+        if ($isbn13 === null && $isbn10 !== null && !empty($book['isbn13'])
+            && IsbnFormatter::isbn10ToIsbn13($isbn10) === $book['isbn13']) {
+            $isbn13 = $book['isbn13'];
+        } elseif ($isbn10 === null && $isbn13 !== null && !empty($book['isbn10'])
+            && IsbnFormatter::isbn10ToIsbn13((string) $book['isbn10']) === $isbn13) {
+            $isbn10 = $book['isbn10'];
+        }
+        return [$isbn10, $isbn13];
+    }
+
+    /**
+     * The live books with this title and this author, oldest first: the last resort
+     * for a row without an identifier that finds its book.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function booksByTitleAndAuthor(\mysqli $db, string $title, string $author): array
+    {
+        if ($title === '' || trim($author) === '') {
+            return [];
+        }
+        // Normalize author name to match DB format (e.g. "Levi, Primo" → "Primo Levi").
+        // A name in quotes keeps them through normalize() (#501): the
+        // quotes are never part of a stored name, and they mean this
+        // exact spelling, so a quoted author matches only an author
+        // written the same way (accents distinct, case ignored), like
+        // AuthorRepository::findByCanonicalName(). An unquoted author
+        // keeps the accent-tolerant `a.nome = ?` comparison.
+        $normalizedAuthor = AuthorNormalizer::normalize($author);
+        $quotedAuthor = ExactSearch::quotedValue($normalizedAuthor);
+        $authorMatch = $quotedAuthor !== null
+            ? ExactSearch::equalsCondition('a.nome', $quotedAuthor)
+            : ['sql' => 'a.nome = ?', 'params' => [$normalizedAuthor], 'types' => 's'];
+        $stmt = $db->prepare("
+            SELECT DISTINCT l.id, l.titolo, l.isbn13, l.isbn10, l.ean
+            FROM libri l
+            JOIN libri_autori al ON l.id = al.libro_id
+            JOIN autori a ON al.autore_id = a.id
+            WHERE l.titolo = ?
+            AND al.ruolo = 'principale'
+            AND {$authorMatch['sql']}
+            AND l.deleted_at IS NULL
+            ORDER BY l.id
+        ");
+        $stmt->bind_param('s' . $authorMatch['types'], $title, ...$authorMatch['params']);
+        $stmt->execute();
+        $books = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+        $stmt->close();
+        return $books;
+    }
+
+    /**
+     * The book a row refers to by title and first author, when nothing else found it.
+     * Never another edition; a row without identifiers goes to the book without them
+     * when there is one. A book that has them is taken only when $identifiedToo allows
+     * it and it is the only one: between two editions nothing says which.
+     *
+     * @param array<string, mixed> $data
+     * @param array<int, true> $exclude books that cannot be the one of this row
+     */
+    private function bookIdByTitleAndAuthor(\mysqli $db, array $data, string $firstAuthor, bool $identifiedToo, array $exclude = []): ?int
+    {
+        $withIdentifier = [];
+        foreach ($this->booksByTitleAndAuthor($db, (string) ($data['titolo'] ?? ''), $firstAuthor) as $book) {
+            if (self::conflictingIdentifiers($book, $data)) {
+                continue;
+            }
+            if (!self::hasIdentifier($data) && self::hasIdentifier($book)) {
+                $withIdentifier[] = (int) $book['id'];
+            } elseif (!isset($exclude[(int) $book['id']])) {
+                return (int) $book['id'];
+            }
+        }
+        return $identifiedToo && count($withIdentifier) === 1 && !isset($exclude[$withIdentifier[0]]) ? $withIdentifier[0] : null;
+    }
+
+    /** @param array<string, mixed> $record a row of the file or a book */
+    private static function hasIdentifier(array $record): bool
+    {
+        return trim(($record['isbn13'] ?? '') . ($record['isbn10'] ?? '') . ($record['ean'] ?? '')) !== '';
+    }
+
     /** Titles compared the way a reader would: entities, case and spacing aside. */
     private static function sameTitle(string $a, string $b): bool
     {

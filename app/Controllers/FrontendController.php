@@ -2643,8 +2643,11 @@ private function computeFilterOptions(mysqli $db, array $filters = []): array
         // URL decode genre name
         $genreName = urldecode($genreName);
 
-        // Query per trovare il genere
-        $genreQuery = "SELECT id, nome FROM generi WHERE nome = ? LIMIT 1";
+        // The address has only the name, and genres under different parents can
+        // share it: the page is the page of all of them, or the books of the
+        // others could not be reached. The first one, in the order of the
+        // imports, stands for them in the title.
+        $genreQuery = "SELECT id, nome FROM generi WHERE nome = ? ORDER BY parent_id, id";
         $stmt = $db->prepare($genreQuery);
         $stmt->bind_param('s', $genreName);
         $stmt->execute();
@@ -2654,12 +2657,12 @@ private function computeFilterOptions(mysqli $db, array $filters = []): array
             return $this->render404($response);
         }
 
-        $genre = $genreResult->fetch_assoc();
-        $genreId = (int) $genre['id'];
+        $sameName = $genreResult->fetch_all(MYSQLI_ASSOC);
+        $genre = $sameName[0];
 
-        // Collect this genre + all descendants (any depth via BFS)
-        $visited = [$genreId => true];
-        $queue = [$genreId];
+        // Collect these genres + all descendants (any depth via BFS)
+        $queue = array_map(static fn (array $row): int => (int) $row['id'], $sameName);
+        $visited = array_fill_keys($queue, true);
         while (!empty($queue)) {
             $placeholders = implode(',', array_fill(0, count($queue), '?'));
             $descStmt = $db->prepare("SELECT id FROM generi WHERE parent_id IN ($placeholders)");

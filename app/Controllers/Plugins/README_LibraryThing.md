@@ -35,7 +35,9 @@ Questo plugin **non modifica** il sistema di import/export CSV esistente, ma lo 
 | --- | --- | --- |
 | Book Id | id | ID univoco |
 | Title | titolo | **Obbligatorio** |
-| Sort Character | sottotitolo | Sottotitolo/carattere ordinamento |
+| Subtitle | sottotitolo | Colonna dei soli export di Pinakes: se manca, il sottotitolo del libro già in catalogo resta |
+| Sort Character | — | Numero del carattere da cui ordinare il titolo ("The Hobbit" = 5): scritto in export, ignorato in import |
+| — | edizione | Il formato non la prevede: su un libro già in catalogo resta quella presente |
 | Primary Author | autori | Primo autore |
 | Secondary Author | autori | Secondo autore (unito con `\|`) |
 | Publication | editore | Estratto da "Publisher, Year" |
@@ -48,7 +50,7 @@ Questo plugin **non modifica** il sistema di import/export CSV esistente, ma lo 
 | Media | formato | Convertito (Libro cartaceo → cartaceo) |
 | Subjects | genere | Prima categoria/soggetto |
 | Tags | parole_chiave | Keywords/tags |
-| Collections | collana | Collezioni/collane |
+| Series | collana, numero_serie | "Nome ; numero" o "Nome (numero)". Collections ("Your library", "Wishlist") non è una collana e non viene letta |
 | Dewey Decimal | classificazione_dewey | Classificazione Dewey |
 | List Price / Purchase Price | prezzo | Prezzo |
 | Copies | copie_totali | Numero di copie |

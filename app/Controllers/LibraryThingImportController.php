@@ -42,6 +42,61 @@ class LibraryThingImportController
     /** @var bool|null Cached result of tipo_media column existence check */
     private ?bool $cachedHasTipoMedia = null;
 
+    /** @var array<int, true> Books written by the import in progress, all its chunks included */
+    private array $writtenBookIds = [];
+
+    /** Column of `libri` => the columns of a LibraryThing file it is read from. */
+    private const FILE_COLUMNS = [
+        // Only in our own exports
+        'sottotitolo' => ['Subtitle'],
+        // The format has no column for it
+        'edizione' => [],
+        'ean' => ['Barcode'],
+        'anno_pubblicazione' => ['Date'],
+        'lingua' => ['Languages'],
+        'numero_pagine' => ['Page Count'],
+        'genere_id' => ['Subjects'],
+        'descrizione' => ['Summary'],
+        'descrizione_plain' => ['Summary'],
+        'formato' => ['Media'],
+        'tipo_media' => ['Media'],
+        'prezzo' => ['List Price', 'Purchase Price'],
+        'editore_id' => ['Publication'],
+        'collana' => ['Series'],
+        'numero_serie' => ['Series'],
+        'traduttore' => ['Secondary Author'],
+        'parole_chiave' => ['Tags'],
+        'classificazione_dewey' => ['Dewey Decimal'],
+        'dewey_wording' => ['Dewey Wording'],
+        'peso' => ['Weight'],
+        'dimensioni' => ['Height', 'Thickness', 'Length', 'Dimensions'],
+        'data_acquisizione' => ['Acquired'],
+        'review' => ['Review'],
+        'rating' => ['Rating'],
+        'comment' => ['Comment'],
+        'private_comment' => ['Private Comment'],
+        'physical_description' => ['Physical Description'],
+        'lccn' => ['LCCN'],
+        'lc_classification' => ['LC Classification'],
+        'other_call_number' => ['Other Call Number'],
+        'date_started' => ['Date Started'],
+        'date_read' => ['Date Read'],
+        'bcid' => ['BCID'],
+        'oclc' => ['OCLC'],
+        'work_id' => ['Work id'],
+        'issn' => ['ISSN'],
+        'original_languages' => ['Original Languages'],
+        'source' => ['Source'],
+        'from_where' => ['From Where'],
+        'lending_patron' => ['Lending Patron'],
+        'lending_status' => ['Lending Status'],
+        'lending_start' => ['Lending Start'],
+        'lending_end' => ['Lending End'],
+        'value' => ['Value'],
+        'condition_lt' => ['Condition'],
+        'entry_date' => ['Entry Date'],
+    ];
+
     /**
      * Check if tipo_media column exists (cached per controller instance).
      */
@@ -440,6 +495,7 @@ class LibraryThingImportController
         $importData = &$_SESSION['librarything_import'];
         $filePath = (string) ($importData['file_path'] ?? '');
         $enableScraping = $importData['enable_scraping'];
+        $this->writtenBookIds = $importData['written_ids'] ?? [];
 
         // The staged file must be the one uploaded in prepareImport(): same
         // place, not a symlink, same SHA-256. Anything else is refused before a
@@ -596,6 +652,9 @@ class LibraryThingImportController
 
                     $importData['publishers_created'] += $rowPublishersCreated;
                     $importData['authors_created'] += $rowAuthorsCreated;
+
+                    $this->writtenBookIds[(int) $bookId] = true;
+                    $importData['written_ids'] = $this->writtenBookIds;
 
                     if ($action === 'created') {
                         $importData['imported']++;
@@ -1052,9 +1111,6 @@ class LibraryThingImportController
         // Title
         $result['titolo'] = !empty($data['Title']) ? trim($data['Title']) : '';
 
-        // Subtitle (LibraryThing doesn't export subtitles, leave empty)
-        $result['sottotitolo'] = '';
-
         // Authors (combine primary and secondary, normalize names)
         $authors = [];
         if (!empty($data['Primary Author'])) {
@@ -1086,16 +1142,7 @@ class LibraryThingImportController
 
         // Publisher (parse from Publication field)
         if (!empty($data['Publication'])) {
-            $publication = $data['Publication'];
-            // Try to extract publisher from "City, Publisher, Year" or "Publisher (Year)" format
-            if (preg_match('/,\s*([^,]+),\s*\d{4}/', $publication, $matches)) {
-                $result['editore'] = trim($matches[1]);
-            } elseif (preg_match('/([^(]+)\s*\(\d{4}\)/', $publication, $matches)) {
-                $result['editore'] = trim($matches[1]);
-            } else {
-                // Just use the whole publication field
-                $result['editore'] = trim($publication);
-            }
+            $result['editore'] = self::publisherFromPublication((string) $data['Publication']);
         }
 
         // Year - extract year (supports negative/BCE dates like "-500" and ISO dates like "2020-05-01")
@@ -1204,21 +1251,16 @@ class LibraryThingImportController
         // Tags/Keywords
         $result['parole_chiave'] = !empty($data['Tags']) ? trim($data['Tags']) : '';
 
-        // Series → collana + numero_serie
-        // LibraryThing format: "Series Name ; Number" or "Series Name (Number)" or just "Series Name"
-        if (!empty($data['Series'])) {
-            $series = trim($data['Series']);
-            if (preg_match('/^(.+?)\s*;\s*(\d+)\s*$/', $series, $m)) {
-                // "BookBlock : strumenti di autodifesa culturale ; 14"
-                $result['collana'] = trim($m[1]);
-                $result['numero_serie'] = $m[2];
-            } elseif (preg_match('/^(.+?)\s*\((\d+)\)\s*$/', $series, $m)) {
-                // "Harry Potter (3)"
-                $result['collana'] = trim($m[1]);
-                $result['numero_serie'] = $m[2];
-            } else {
-                $result['collana'] = $series;
-            }
+        // Subtitle: a column of our own exports. Sort Character is a position in the
+        // title, never text to import.
+        $result['sottotitolo'] = trim((string) ($data['Subtitle'] ?? ''));
+
+        // Series → collana + numero_serie. Read only when the file has
+        // the column.
+        if (array_key_exists('Series', $data)) {
+            $series = \App\Support\LibraryThingSeries::parse((string) $data['Series']);
+            $result['collana'] = $series['name'];
+            $result['numero_serie'] = $series['number'];
         }
 
         // Collections (LibraryThing categories, not actual book series - ignore or append to keywords)
@@ -1235,9 +1277,8 @@ class LibraryThingImportController
         // Price
         if (!empty($data['List Price']) || !empty($data['Purchase Price'])) {
             $price = !empty($data['List Price']) ? $data['List Price'] : $data['Purchase Price'];
-            $price = preg_replace('/[^0-9,.]/', '', $price);
-            $price = str_replace(',', '.', $price);
-            if (is_numeric($price)) {
+            $price = self::parseAmount($price);
+            if ($price !== null) {
                 $result['prezzo'] = $price;
             }
         }
@@ -1282,6 +1323,11 @@ class LibraryThingImportController
         if (!empty($data['Height'])) $dimensions[] = 'H: ' . $roundDim((string) $data['Height']);
         if (!empty($data['Thickness'])) $dimensions[] = 'T: ' . $roundDim((string) $data['Thickness']);
         if (!empty($data['Length'])) $dimensions[] = 'L: ' . $roundDim((string) $data['Length']);
+        // Our own exports write the whole text in Dimensions and leave the three
+        // measures empty; LibraryThing repeats there the measures it has.
+        if ($dimensions === [] && !empty($data['Dimensions'])) {
+            $dimensions[] = trim($roundDim((string) $data['Dimensions']));
+        }
         if (!empty($dimensions)) {
             $result['dimensioni'] = mb_substr(implode(' × ', $dimensions), 0, 50);
         }
@@ -1336,9 +1382,8 @@ class LibraryThingImportController
 
         // Current Value (LibraryThing only - different from purchase price)
         if (!empty($data['Value'])) {
-            $value = preg_replace('/[^0-9,.]/', '', $data['Value']);
-            $value = str_replace(',', '.', $value);
-            if (is_numeric($value)) {
+            $value = self::parseAmount($data['Value']);
+            if ($value !== null) {
                 $result['value'] = $value;
             }
         }
@@ -1346,31 +1391,130 @@ class LibraryThingImportController
         // Physical Condition
         $result['condition_lt'] = !empty($data['Condition']) ? trim($data['Condition']) : '';
 
+        // What the file says nothing about: see keepingStoredColumns()
+        $result['_keep_columns'] = [];
+        foreach (self::FILE_COLUMNS as $column => $headers) {
+            if (array_intersect_key(array_flip($headers), $data) === []) {
+                $result['_keep_columns'][] = $column;
+            }
+        }
+        // Nor does a date that is not one day ("2019", "03/04/2021"): the complete
+        // date a book already has is better than none.
+        foreach (['data_acquisizione', 'entry_date', 'date_started', 'date_read', 'lending_start', 'lending_end'] as $column) {
+            if (array_key_exists($column, $result) && $result[$column] === null) {
+                $result['_keep_columns'][] = $column;
+            }
+        }
+
+        // Nor does an amount that is not a number ("gift")
+        if (!isset($result['prezzo']) && (!empty($data['List Price']) || !empty($data['Purchase Price']))) {
+            $result['_keep_columns'][] = 'prezzo';
+        }
+        if (!isset($result['value']) && !empty($data['Value'])) {
+            $result['_keep_columns'][] = 'value';
+        }
+
         return $result;
     }
 
     /**
+     * The publisher in a Publication cell: "Publisher (Year), ...",
+     * "City, Publisher, Year" or "Publisher, Year", the year also as "[2000]".
+     * Anything else is taken whole.
+     */
+    private static function publisherFromPublication(string $publication): string
+    {
+        $publication = trim($publication);
+        $year = '\[?\d{4}\]?(?!\d)';
+        if (preg_match('/^(.+?)\s*\(' . $year . '\)/u', $publication, $m) && !preg_match('/,\s*' . $year . '\z/', $m[1])) {
+            return trim($m[1]);
+        }
+        // The part before the first year, without the city when there is one
+        if (preg_match('/,\s*(?!' . $year . '\s*,)([^,]+),\s*' . $year . '/u', $publication, $m)
+            || preg_match('/^([^,]+),\s*' . $year . '/u', $publication, $m)) {
+            return trim($m[1], " \t[]");
+        }
+
+        return $publication;
+    }
+
+    /**
+     * A price as LibraryThing writes it, as a plain decimal number, or null.
+     *
+     * With both separators the last one is the decimal one ("1,234.56",
+     * "1.234,56"), as in CsvImportController::validatePrice(). Commas followed by
+     * groups of three digits are thousands ("1,234"): no price has three decimals.
+     */
+    private static function parseAmount(string $amount): ?string
+    {
+        // A currency abbreviation goes with its full stop: "Rs. 500" is not .500
+        $amount = (string) preg_replace('/\p{L}+\.?/u', '', $amount);
+        $amount = (string) preg_replace('/[^0-9,.]/', '', $amount);
+        $lastComma = strrpos($amount, ',');
+        $lastDot = strrpos($amount, '.');
+        if ($lastComma !== false && $lastDot !== false) {
+            $amount = $lastComma > $lastDot
+                ? str_replace(',', '.', str_replace('.', '', $amount))
+                : str_replace(',', '', $amount);
+        } elseif (preg_match('/^[1-9]\d{0,2}(?:,\d{3})+\z/', $amount) || preg_match('/^[1-9]\d{0,2}(?:\.\d{3}){2,}\z/', $amount)) {
+            $amount = str_replace([',', '.'], '', $amount);
+        } else {
+            $amount = str_replace(',', '.', $amount);
+        }
+
+        return is_numeric($amount) ? $amount : null;
+    }
+
+    /**
      * Parse date from LibraryThing format to MySQL DATE format
+     *
+     * Only a complete day is a date. A year, a year and a month, or a day and a
+     * month that can be read in two orders ("03/04/2021") give null: strtotime()
+     * would complete or choose, and store a day nobody wrote ("2019" is 20:19 of
+     * today to it). LibraryThing exports ISO days, in brackets for Entry Date.
      *
      * @param string|int|float|null $dateString Date string in various formats
      * @return string|null MySQL DATE format (YYYY-MM-DD) or null
      */
     private function parseDate(string|int|float|null $dateString): ?string
     {
-        $dateString = trim((string) ($dateString ?? ''));
-        if (empty($dateString)) {
-            return null;
+        $dateString = trim((string) ($dateString ?? ''), " \t\n\r\0\x0B[]");
+        $day = static fn (int $year, int $month, int $day): ?string => checkdate($month, $day, $year)
+            ? sprintf('%04d-%02d-%02d', $year, $month, $day)
+            : null;
+
+        // The whole cell: the first day of "2021/03/04 - 2021/05/06" is not its date.
+        $time = '(?:[T\s]+\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:Z|[AP]M|[+-]\d{2}:?\d{2})?)?\z~i';
+
+        // Year first: 2019-05-12, 2019/5/12 (a time may follow), 20190512
+        if (preg_match('~^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})' . $time, $dateString, $m)
+            || preg_match('/^(\d{4})(\d{2})(\d{2})\z/', $dateString, $m)) {
+            return $day((int) $m[1], (int) $m[2], (int) $m[3]);
         }
 
-        // Try to parse with strtotime
-        $timestamp = strtotime($dateString);
-        if ($timestamp !== false) {
-            return date('Y-m-d', $timestamp);
+        // Year last: only when day and month cannot be exchanged. With dots the
+        // day comes first everywhere.
+        if (preg_match('~^(\d{1,2})([-/.])(\d{1,2})\2(\d{4}|\d{2})' . $time, $dateString, $m)) {
+            $year = (int) $m[4];
+            if (strlen($m[4]) === 2) {
+                $year += $year < 70 ? 2000 : 1900;
+            }
+            $dayFirst = $day($year, (int) $m[3], (int) $m[1]);
+            $monthFirst = $m[2] === '.' ? null : $day($year, (int) $m[1], (int) $m[3]);
+            if ($dayFirst !== null && $monthFirst !== null && $dayFirst !== $monthFirst) {
+                return null;
+            }
+            return $dayFirst ?? $monthFirst;
         }
 
-        // Try to extract year-month-day pattern
-        if (preg_match('/(\d{4})-(\d{1,2})-(\d{1,2})/', $dateString, $matches)) {
-            return sprintf('%04d-%02d-%02d', $matches[1], $matches[2], $matches[3]);
+        // Month by name, with its day and its year: "May 12, 2019", "12 May 2019"
+        if (preg_match('/\p{L}{3}/u', $dateString)
+            && preg_match('/(?<!\d)\d{4}(?!\d)/', $dateString)
+            && preg_match('/(?<![\d:])\d{1,2}(?![\d:])/', $dateString)) {
+            $parts = date_parse($dateString);
+            if ($parts['error_count'] === 0 && is_int($parts['year']) && is_int($parts['month']) && is_int($parts['day'])) {
+                return $day($parts['year'], $parts['month'], $parts['day']);
+            }
         }
 
         return null;
@@ -1418,34 +1562,42 @@ class LibraryThingImportController
         return ['id' => $newId, 'created' => true];
     }
 
-    private function getGenreId(\mysqli $db, string $name): ?int
+    /**
+     * The genre with this name. Under two parents it can exist twice, and the file
+     * does not say which: the one the book already has wins, then the top-level
+     * one, then the one under the oldest parent, so the choice never changes.
+     */
+    private function getGenreId(\mysqli $db, string $name, ?int $bookId = null): ?int
     {
         if (empty($name)) return null;
 
-        $stmt = $db->prepare("SELECT id FROM generi WHERE nome = ? LIMIT 1");
-        $stmt->bind_param('s', $name);
+        $stmt = $db->prepare("
+            SELECT g.id
+            FROM generi g
+            LEFT JOIN libri l ON l.genere_id = g.id AND l.id = ? AND l.deleted_at IS NULL
+            WHERE g.nome = ?
+            ORDER BY l.id IS NULL, g.parent_id, g.id
+            LIMIT 1
+        ");
+        $stmt->bind_param('is', $bookId, $name);
         $stmt->execute();
-        $result = $stmt->get_result();
-
-        if ($row = $result->fetch_assoc()) {
-            $stmt->close();
-            return (int) $row['id'];
-        }
-
+        $row = $stmt->get_result()->fetch_assoc();
         $stmt->close();
-        return null;
+
+        return $row ? (int) $row['id'] : null;
     }
 
     /**
      * The catalogue book a row of the file refers to, or null for a new one.
      *
-     * Identifiers first — ISBN-13, ISBN-10, EAN — because they say which book
-     * it is. The file's "Book Id" comes last and only counts together with the
-     * title: it is Pinakes' own libri.id when the file is one of our exports
-     * (the round trip, the only way to match a book without identifiers), but
+     * Identifiers first — ISBN-13, ISBN-10, EAN, then the ISBN in its other
+     * form — because they say which book it is. The file's "Book Id" comes
+     * after them and only counts together with the title: it is Pinakes' own
+     * libri.id when the file is one of our exports (the round trip), but
      * in a real LibraryThing export it is LibraryThing's number, and one that
      * happens to equal a local id must not make the import overwrite an
-     * unrelated book.
+     * unrelated book. A row still without a book is looked up by title and
+     * first author.
      */
     private function findExistingBook(\mysqli $db, array $data): ?int
     {
@@ -1472,6 +1624,12 @@ class LibraryThingImportController
             }
         }
 
+        $byOtherForm = $this->bookIdByOtherIsbnForm($db, $data);
+        if ($byOtherForm !== null) {
+            $this->log("[findExistingBook] Found by the other form of the ISBN: {$byOtherForm}");
+            return $byOtherForm;
+        }
+
         if (!empty($data['id']) && is_numeric($data['id'])) {
             $stmt = $db->prepare("SELECT id, titolo, isbn13, isbn10, ean FROM libri WHERE id = ? AND deleted_at IS NULL LIMIT 1");
             $id = (int) $data['id'];
@@ -1486,7 +1644,16 @@ class LibraryThingImportController
             }
         }
 
-        return null;
+        // Title and first author, as in the CSV import: without them a book that has
+        // no identifier is inserted again every time its file is imported.
+        // Not one that this same import has just written: two rows are two books.
+        // Nor, for a row without identifiers, one that has them: it can be another
+        // edition, and the update would write over it.
+        $byTitle = $this->bookIdByTitleAndAuthor($db, $data, explode('|', (string) ($data['autori'] ?? ''))[0], false, $this->writtenBookIds);
+        if ($byTitle !== null) {
+            $this->log("[findExistingBook] Found by title + author: {$byTitle}");
+        }
+        return $byTitle;
     }
 
     /**
@@ -1575,6 +1742,14 @@ class LibraryThingImportController
 
         if ($existingBookId !== null) {
             $this->log("[upsertBook] UPDATING existing book ID: $existingBookId");
+            if ($genreId !== null) {
+                $genreId = $this->getGenreId($db, (string) ($data['genere'] ?? ''), $existingBookId) ?? $genreId;
+            } elseif (!empty($data['genere'])) {
+                // A subject that is no genre of the catalogue says nothing about
+                // the genre the book has.
+                $data['_keep_columns'][] = 'genere_id';
+            }
+            $data = $this->withStoredSeriesNumber($db, $existingBookId, $data);
             $this->updateBook($db, $existingBookId, $data, $editorId, $genreId);
             // REG-2 (review): keep collane / libri_collane in sync the same
             // way CsvImportController::syncImportedSeries does, so LT-imported
@@ -1590,6 +1765,33 @@ class LibraryThingImportController
     }
 
     /**
+     * An export leaves out a series number that could not be told from the name
+     * ("speciale"). When the row is exactly what the export writes for this book,
+     * the number it has stays.
+     *
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
+    private function withStoredSeriesNumber(\mysqli $db, int $bookId, array $data): array
+    {
+        $name = trim((string) ($data['collana'] ?? ''));
+        if ($name === '' || trim((string) ($data['numero_serie'] ?? '')) !== '') {
+            return $data;
+        }
+        $stmt = $db->prepare('SELECT collana, numero_serie FROM libri WHERE id = ? AND deleted_at IS NULL LIMIT 1');
+        $stmt->bind_param('i', $bookId);
+        $stmt->execute();
+        $stored = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
+        $number = trim((string) ($stored['numero_serie'] ?? ''));
+        if ($number !== '' && trim((string) ($stored['collana'] ?? '')) === $name
+            && \App\Support\LibraryThingSeries::format($name, $number) === \App\Support\LibraryThingSeries::format($name, '')) {
+            $data['numero_serie'] = $stored['numero_serie'];
+        }
+        return $data;
+    }
+
+    /**
      * REG-2 (review): mirror CsvImportController::syncImportedSeries — when
      * an import sets `libri.collana`, also create the matching collane row +
      * libri_collane membership. Keeps the legacy varchar and the M:N table
@@ -1600,10 +1802,13 @@ class LibraryThingImportController
         if ($bookId <= 0) {
             return;
         }
-        $collana = trim((string) ($data['collana'] ?? ''));
-        if ($collana === '') {
+        // A file without the column says nothing about the series; an empty cell
+        // clears the main one.
+        if (!array_key_exists('collana', $data)) {
             return;
         }
+        $collana = trim((string) $data['collana']);
+        $numeroSerie = trim((string) ($data['numero_serie'] ?? ''));
         // CR R8 #3: skip the membership sync when the book has been soft-
         // deleted concurrently (updateBook can land on a row with a non-NULL
         // deleted_at without raising). Without this guard we'd write
@@ -1623,9 +1828,8 @@ class LibraryThingImportController
             (new \App\Models\SeriesRepository($db))->syncBookMemberships(
                 $bookId,
                 $collana,
-                trim((string) ($data['numero_serie'] ?? '')) ?: null,
-                [],
-                []
+                $numeroSerie !== '' ? $numeroSerie : null,
+                null // the file has one series: the others of the book stay
             );
         } catch (\Throwable $e) {
             \App\Support\SecureLogger::warning('[LT] series sync after import failed', [
@@ -1633,6 +1837,9 @@ class LibraryThingImportController
                 'collana' => $collana,
                 'error' => $e->getMessage(),
             ]);
+            // As in the CSV import: the row is undone and reported, not left with
+            // the book and its series in disagreement.
+            throw $e;
         }
     }
 
@@ -1691,9 +1898,34 @@ class LibraryThingImportController
         $insert->close();
     }
 
+    /**
+     * The UPDATE with the columns the file does not carry assigned to themselves:
+     * an update must not erase what the file cannot say. The placeholders stay
+     * where they are, so the list of parameters does not change.
+     *
+     * @param array<string, mixed> $data
+     */
+    private static function keepingStoredColumns(string $sql, array $data): string
+    {
+        foreach ($data['_keep_columns'] ?? [] as $column) {
+            $sql = (string) preg_replace('/\b' . $column . ' = (COALESCE\([^)]*\)|\?)/', "{$column} = IF(TRUE, {$column}, $1)", $sql);
+        }
+        return $sql;
+    }
+
     private function updateBook(\mysqli $db, int $bookId, array $data, ?int $editorId, ?int $genreId): void
     {
         $activityBefore = \App\Support\ActivityLog::loadBookSnapshot($db, $bookId);
+        $stmt = $db->prepare('SELECT isbn10, isbn13 FROM libri WHERE id = ? AND deleted_at IS NULL LIMIT 1');
+        $stmt->bind_param('i', $bookId);
+        $stmt->execute();
+        $stored = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
+        [$data['isbn10'], $data['isbn13']] = self::withStoredIsbnForm(
+            !empty($data['isbn10']) ? (string) $data['isbn10'] : null,
+            !empty($data['isbn13']) ? (string) $data['isbn13'] : null,
+            is_array($stored) ? $stored : []
+        );
         // Check if LibraryThing plugin is installed
         $hasLTFields = \App\Support\LibraryThingInstaller::isInstalled($db);
 
@@ -1707,7 +1939,7 @@ class LibraryThingImportController
 
         if ($hasLTFields) {
             // Full update with all LibraryThing fields
-            $stmt = $db->prepare("
+            $stmt = $db->prepare(self::keepingStoredColumns("
                 UPDATE libri SET
                     isbn10 = ?, isbn13 = ?, ean = ?, titolo = ?, sottotitolo = ?,
                     anno_pubblicazione = ?, lingua = ?, edizione = ?, numero_pagine = ?,
@@ -1716,7 +1948,7 @@ class LibraryThingImportController
                     classificazione_dewey = ?, peso = ?, dimensioni = ?, data_acquisizione = ?,
                     review = ?, rating = ?, comment = ?, private_comment = ?,
                     physical_description = ?,
-                    lccn = ?, lc_classification = ?, other_call_number = ?,
+                    dewey_wording = ?, lccn = ?, lc_classification = ?, other_call_number = ?,
                     date_started = ?, date_read = ?,
                     bcid = ?, oclc = ?, work_id = ?, issn = ?,
                     original_languages = ?, source = ?, from_where = ?,
@@ -1724,7 +1956,7 @@ class LibraryThingImportController
                     value = ?, condition_lt = ?, entry_date = ?,
                     updated_at = NOW()
                 WHERE id = ? AND deleted_at IS NULL
-            ");
+            ", $data));
 
             $traduttore = $this->normalizeContributorField($data['traduttore'] ?? null);
 
@@ -1753,7 +1985,7 @@ class LibraryThingImportController
                 !empty($data['prezzo']) ? (float) str_replace(',', '.', $data['prezzo']) : null,
                 $editorId,
                 !empty($data['collana']) ? $data['collana'] : null,
-                !empty($data['numero_serie']) ? $data['numero_serie'] : null,
+                trim((string) ($data['numero_serie'] ?? '')) !== '' ? $data['numero_serie'] : null,
                 $traduttore,
                 !empty($data['parole_chiave']) ? $data['parole_chiave'] : null,
                 !empty($data['classificazione_dewey']) ? $data['classificazione_dewey'] : null,
@@ -1767,6 +1999,7 @@ class LibraryThingImportController
                 !empty($data['comment']) ? $data['comment'] : null,
                 !empty($data['private_comment']) ? $data['private_comment'] : null,
                 !empty($data['physical_description']) ? $data['physical_description'] : null,
+                !empty($data['dewey_wording']) ? $data['dewey_wording'] : null,
                 !empty($data['lccn']) ? $data['lccn'] : null,
                 !empty($data['lc_classification']) ? $data['lc_classification'] : null,
                 !empty($data['other_call_number']) ? $data['other_call_number'] : null,
@@ -1792,7 +2025,7 @@ class LibraryThingImportController
             $stmt->bind_param($this->inferBindTypes($params), ...$params);
         } else {
             // Basic update without LibraryThing fields (plugin not installed)
-            $stmt = $db->prepare("
+            $stmt = $db->prepare(self::keepingStoredColumns("
                 UPDATE libri SET
                     isbn10 = ?, isbn13 = ?, ean = ?, titolo = ?, sottotitolo = ?,
                     anno_pubblicazione = ?, lingua = ?, edizione = ?, numero_pagine = ?,
@@ -1800,7 +2033,7 @@ class LibraryThingImportController
                     collana = ?, numero_serie = ?, traduttore = ?, parole_chiave = ?,
                     classificazione_dewey = ?, updated_at = NOW()
                 WHERE id = ? AND deleted_at IS NULL
-            ");
+            ", $data));
 
             $traduttore = $this->normalizeContributorField($data['traduttore'] ?? null);
 
@@ -1829,7 +2062,7 @@ class LibraryThingImportController
                 !empty($data['prezzo']) ? (float) str_replace(',', '.', $data['prezzo']) : null,
                 $editorId,
                 !empty($data['collana']) ? $data['collana'] : null,
-                !empty($data['numero_serie']) ? $data['numero_serie'] : null,
+                trim((string) ($data['numero_serie'] ?? '')) !== '' ? $data['numero_serie'] : null,
                 $traduttore,
                 !empty($data['parole_chiave']) ? $data['parole_chiave'] : null,
                 !empty($data['classificazione_dewey']) ? $data['classificazione_dewey'] : null,
@@ -1842,7 +2075,9 @@ class LibraryThingImportController
         $stmt->execute();
         $affectedRows = $stmt->affected_rows;
         $stmt->close();
-        $this->syncPrimaryPublisherJunction($db, $bookId, $editorId);
+        if (!in_array('editore_id', $data['_keep_columns'] ?? [], true)) {
+            $this->syncPrimaryPublisherJunction($db, $bookId, $editorId);
+        }
 
         // affected_rows=0 can mean unchanged data OR soft-deleted row — check explicitly
         if ($affectedRows === 0) {
@@ -1923,7 +2158,7 @@ class LibraryThingImportController
                     peso, dimensioni, data_acquisizione,
                     review, rating, comment, private_comment,
                     physical_description,
-                    lccn, lc_classification, other_call_number,
+                    dewey_wording, lccn, lc_classification, other_call_number,
                     date_started, date_read,
                     bcid, oclc, work_id, issn,
                     original_languages, source, from_where,
@@ -1935,7 +2170,7 @@ class LibraryThingImportController
                     ?, ?, ?,
                     ?, ?, ?, ?,
                     ?,
-                    ?, ?, ?,
+                    ?, ?, ?, ?,
                     ?, ?,
                     ?, ?, ?, ?,
                     ?, ?, ?,
@@ -1975,7 +2210,7 @@ class LibraryThingImportController
                 $copie,
                 $editorId,
                 !empty($data['collana']) ? $data['collana'] : null,
-                !empty($data['numero_serie']) ? $data['numero_serie'] : null,
+                trim((string) ($data['numero_serie'] ?? '')) !== '' ? $data['numero_serie'] : null,
                 $traduttore,
                 !empty($data['parole_chiave']) ? $data['parole_chiave'] : null,
                 !empty($data['classificazione_dewey']) ? $data['classificazione_dewey'] : null,
@@ -1989,6 +2224,7 @@ class LibraryThingImportController
                 !empty($data['comment']) ? $data['comment'] : null,
                 !empty($data['private_comment']) ? $data['private_comment'] : null,
                 !empty($data['physical_description']) ? $data['physical_description'] : null,
+                !empty($data['dewey_wording']) ? $data['dewey_wording'] : null,
                 !empty($data['lccn']) ? $data['lccn'] : null,
                 !empty($data['lc_classification']) ? $data['lc_classification'] : null,
                 !empty($data['other_call_number']) ? $data['other_call_number'] : null,
@@ -2055,7 +2291,7 @@ class LibraryThingImportController
                 $copie,
                 $editorId,
                 !empty($data['collana']) ? $data['collana'] : null,
-                !empty($data['numero_serie']) ? $data['numero_serie'] : null,
+                trim((string) ($data['numero_serie'] ?? '')) !== '' ? $data['numero_serie'] : null,
                 $traduttore,
                 !empty($data['parole_chiave']) ? $data['parole_chiave'] : null,
                 !empty($data['classificazione_dewey']) ? $data['classificazione_dewey'] : null
@@ -2172,14 +2408,15 @@ class LibraryThingImportController
         $params = [];
         $types = '';
 
-        // Scraping only fills what is missing. The file never carries a cover, so
-        // the stored one is what says whether it is missing: a book the import
-        // updated may already have one, uploaded by hand.
-        $coverStmt = $db->prepare("SELECT 1 FROM libri WHERE id = ? AND deleted_at IS NULL AND copertina_url IS NOT NULL AND copertina_url <> '' LIMIT 1");
-        $coverStmt->bind_param('i', $bookId);
-        $coverStmt->execute();
-        $hasCover = $coverStmt->get_result()->fetch_row() !== null;
-        $coverStmt->close();
+        // Scraping only fills what is missing. The file never carries a cover and
+        // may have no Summary column, so the stored values are what says whether
+        // they are missing: a book the import updated may already have them.
+        $storedStmt = $db->prepare("SELECT copertina_url, descrizione FROM libri WHERE id = ? AND deleted_at IS NULL LIMIT 1");
+        $storedStmt->bind_param('i', $bookId);
+        $storedStmt->execute();
+        $stored = $storedStmt->get_result()->fetch_assoc() ?: [];
+        $storedStmt->close();
+        $hasCover = (string) ($stored['copertina_url'] ?? '') !== '';
 
         // Download and save cover image if available
         if (!$hasCover && !empty($scrapedData['image'])) {
@@ -2196,7 +2433,7 @@ class LibraryThingImportController
             }
         }
 
-        if (empty($csvData['descrizione']) && !empty($scrapedData['description'])) {
+        if (empty($csvData['descrizione']) && empty($stored['descrizione']) && !empty($scrapedData['description'])) {
             $description = $scrapedData['description'];
             $updates[] = 'descrizione = ?';
             $params[] = $description;
@@ -2470,6 +2707,10 @@ class LibraryThingImportController
             'Barcode',
             'BCID',
             'Tags',
+            'Subtitle',
+            // Before Collections: the generic CSV import reads both headers as the
+            // series and keeps the last, which has the plain name.
+            'Series',
             'Collections',
             'Languages',
             'Original Languages',
@@ -2552,35 +2793,7 @@ class LibraryThingImportController
         }
 
         // Map lingua to Languages for LibraryThing export (native → English)
-        $linguaMap = [
-            // Native names (new canonical format)
-            'Italiano' => 'Italian', 'English' => 'English', 'Français' => 'French',
-            'Deutsch' => 'German', 'Español' => 'Spanish', 'Português' => 'Portuguese',
-            'Русский' => 'Russian', '中文' => 'Chinese', '日本語' => 'Japanese',
-            'العربية' => 'Arabic', 'Nederlands' => 'Dutch', 'Svenska' => 'Swedish',
-            'Norsk' => 'Norwegian', 'Dansk' => 'Danish', 'Suomi' => 'Finnish',
-            'Polski' => 'Polish', 'Čeština' => 'Czech', 'Magyar' => 'Hungarian',
-            'Română' => 'Romanian', 'Ελληνικά' => 'Greek', 'Türkçe' => 'Turkish',
-            'עברית' => 'Hebrew', 'हिन्दी' => 'Hindi', '한국어' => 'Korean',
-            'ไทย' => 'Thai', 'Latina' => 'Latin',
-            // Legacy Italian names (backward compatibility for existing data)
-            'italiano' => 'Italian', 'inglese' => 'English', 'francese' => 'French',
-            'tedesco' => 'German', 'spagnolo' => 'Spanish', 'portoghese' => 'Portuguese',
-            'russo' => 'Russian', 'cinese' => 'Chinese', 'giapponese' => 'Japanese',
-            'arabo' => 'Arabic', 'olandese' => 'Dutch', 'svedese' => 'Swedish',
-            'norvegese' => 'Norwegian', 'danese' => 'Danish', 'finlandese' => 'Finnish',
-            'polacco' => 'Polish', 'ceco' => 'Czech', 'ungherese' => 'Hungarian',
-            'rumeno' => 'Romanian', 'greco' => 'Greek', 'turco' => 'Turkish',
-            'ebraico' => 'Hebrew', 'hindi' => 'Hindi', 'coreano' => 'Korean',
-            'thai' => 'Thai', 'latino' => 'Latin',
-        ];
-        $linguaValue = $libro['lingua'] ?? 'italiano';
-        $parts = array_map('trim', explode(',', $linguaValue));
-        $mappedParts = [];
-        foreach ($parts as $part) {
-            $mappedParts[] = $linguaMap[$part] ?? ucfirst($part);
-        }
-        $language = implode(', ', array_unique($mappedParts));
+        $language = \App\Support\LibraryThingLanguages::toEnglish((string) ($libro['lingua'] ?? 'italiano'));
 
         // Build ISBNs
         $isbns = [];
@@ -2595,7 +2808,7 @@ class LibraryThingImportController
         return [
             $libro['id'] ?? '',
             $libro['titolo'] ?? '',
-            $libro['sottotitolo'] ?? '',
+            \App\Support\LibraryThingSortCharacter::of((string) ($libro['titolo'] ?? ''), (string) ($libro['lingua'] ?? 'italiano')),
             $primaryAuthor,
             '',  // Primary Author Role
             $secondaryAuthor,
@@ -2622,6 +2835,8 @@ class LibraryThingImportController
             $libro['ean'] ?? '',  // Barcode value is stored in 'ean' field
             $libro['bcid'] ?? '',
             $libro['parole_chiave'] ?? '',
+            $libro['sottotitolo'] ?? '',
+            \App\Support\LibraryThingSeries::format((string) ($libro['collana'] ?? ''), (string) ($libro['numero_serie'] ?? '')),
             $libro['collana'] ?? '',
             $language,
             $libro['original_languages'] ?? '',

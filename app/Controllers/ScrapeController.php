@@ -366,7 +366,7 @@ class ScrapeController
 
             // Try to enrich with SBN data if Dewey is missing
             if (empty($payload['classificazione_dewey'])) {
-                $payload = $this->enrichWithSbnData($payload, $searchIdentifier);
+                $payload = $this->enrichWithSbnData($payload, $searchIdentifier, $sources);
             }
 
             $payload = $this->ensureTipoMedia($payload);
@@ -433,7 +433,7 @@ class ScrapeController
 
             // Try to enrich with SBN data if Dewey is missing
             if (empty($fallbackData['classificazione_dewey'])) {
-                $fallbackData = $this->enrichWithSbnData($fallbackData, $searchIdentifier);
+                $fallbackData = $this->enrichWithSbnData($fallbackData, $searchIdentifier, $sources);
             }
 
             $fallbackData = $this->ensureTipoMedia($fallbackData);
@@ -899,9 +899,11 @@ class ScrapeController
      *
      * @param array $data Existing book data
      * @param string $originalIsbn The ISBN that was originally searched
+     * @param array $sources The scraping sources of this search: with 'sbn' among them the
+     *                       plugin has already asked SBN for the original ISBN
      * @return array Enriched book data
      */
-    private function enrichWithSbnData(array $data, string $originalIsbn): array
+    private function enrichWithSbnData(array $data, string $originalIsbn, array $sources = []): array
     {
         // Get all ISBN variants (including from scraped data)
         $variants = self::scrapedBookVariants($data) ?: IsbnFormatter::bookVariants($originalIsbn);
@@ -919,12 +921,17 @@ class ScrapeController
         }
 
         try {
+            if (!self::sbnLookupEnabled()) {
+                SecureLogger::debug('[ScrapeController] SBN disabled in the Z39 settings, skipping enrichment');
+                return $data;
+            }
             require_once $sbnClientPath;
             $sbnClient = new \Plugins\Z39Server\Classes\SbnClient(timeout: 10);
 
             foreach ($variants as $format => $isbn) {
-                // Skip the original ISBN (already tried via hooks)
-                if ($isbn === $originalIsbn) {
+                // Skip the original ISBN only if it was already tried via hooks:
+                // a 979 ISBN has no other form to ask for.
+                if ($isbn === $originalIsbn && isset($sources['sbn'])) {
                     continue;
                 }
 
@@ -958,6 +965,30 @@ class ScrapeController
         }
 
         return $data;
+    }
+
+    /**
+     * Whether the Z39 plugin's settings allow asking SBN: SBN itself and the search
+     * client it belongs to. Both are on until somebody turns them off, as in the
+     * plugin's defaults; they are read here because the plugin may be inactive.
+     */
+    private static function sbnLookupEnabled(): bool
+    {
+        $db = \App\Support\ConfigStore::sharedConnection();
+        if ($db === null) {
+            return false; // the settings cannot be read: nothing says SBN may be asked
+        }
+        $plugins = new \App\Support\PluginManager($db, \App\Support\Hooks::getInstance() ?? new \App\Support\HookManager($db));
+        $plugin = $plugins->getPluginByName('z39-server');
+        if ($plugin === null) {
+            return true;
+        }
+        foreach (['enable_client', 'enable_sbn'] as $setting) {
+            if (!in_array($plugins->getSetting((int) $plugin['id'], $setting, '1'), ['1', 'true'], true)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

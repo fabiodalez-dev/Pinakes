@@ -20,10 +20,11 @@ class DeweyValidator
     // 973.0496073, 616.8588200), so the cap is a sanity bound, not a DDC rule.
     public const MAX_DECIMAL_DIGITS = 12;
 
-    // Regex patterns
-    private const PATTERN_INTEGER_CODE = '/^[0-9]{3}$/';
-    private const PATTERN_DECIMAL_CODE = '/^[0-9]{3}\.[0-9]{1,12}$/';
-    private const PATTERN_ANY_CODE = '/^[0-9]{3}(\.[0-9]{1,12})?$/';
+    // Regex patterns. \z, not $: a bare $ also matches before a final line
+    // break, and "823\n" would pass as a second, different 823.
+    private const PATTERN_INTEGER_CODE = '/^[0-9]{3}\z/';
+    private const PATTERN_DECIMAL_CODE = '/^[0-9]{3}\.[0-9]{1,12}\z/';
+    private const PATTERN_ANY_CODE = '/^[0-9]{3}(\.[0-9]{1,12})?\z/';
 
     /**
      * Validate Dewey JSON data structure
@@ -139,7 +140,7 @@ class DeweyValidator
             if (preg_match(self::PATTERN_INTEGER_CODE, $parentCode)) {
                 $suffix = substr($childCode, strlen($parentCode));
                 // Must have decimal point or be another integer in same range
-                if (empty($suffix) || $suffix[0] === '.' || preg_match('/^[0-9]$/', $suffix)) {
+                if (empty($suffix) || $suffix[0] === '.' || preg_match('/^[0-9]\z/', $suffix)) {
                     return true;
                 }
             } else {
@@ -154,11 +155,11 @@ class DeweyValidator
         if (preg_match(self::PATTERN_INTEGER_CODE, $parentCode) &&
             preg_match(self::PATTERN_INTEGER_CODE, $childCode)) {
             // Main class (X00) can have divisions (X10-X90) and sections (X01-X99)
-            if (preg_match('/^([0-9])00$/', $parentCode, $m)) {
+            if (preg_match('/^([0-9])00\z/', $parentCode, $m)) {
                 return substr($childCode, 0, 1) === $m[1];
             }
             // Division (XX0) can have sections (XX1-XX9)
-            if (preg_match('/^([0-9]{2})0$/', $parentCode, $m)) {
+            if (preg_match('/^([0-9]{2})0\z/', $parentCode, $m)) {
                 return substr($childCode, 0, 2) === $m[1];
             }
         }
@@ -170,11 +171,11 @@ class DeweyValidator
             // Get the integer part of child
             $childInt = explode('.', $childCode)[0];
             // Main class allows any decimal starting with same first digit
-            if (preg_match('/^([0-9])00$/', $parentCode, $m)) {
+            if (preg_match('/^([0-9])00\z/', $parentCode, $m)) {
                 return substr($childInt, 0, 1) === $m[1];
             }
             // Division allows decimals in its range (810 allows 810.x-819.x)
-            if (preg_match('/^([0-9]{2})0$/', $parentCode, $m)) {
+            if (preg_match('/^([0-9]{2})0\z/', $parentCode, $m)) {
                 return substr($childInt, 0, 2) === $m[1];
             }
             // Section allows its own decimals (815 allows 815.x)
@@ -231,10 +232,10 @@ class DeweyValidator
         if (isset($parts[1])) {
             return 3 + strlen($parts[1]);
         }
-        if (preg_match('/^[0-9]00$/', $code)) {
+        if (preg_match('/^[0-9]00\z/', $code)) {
             return 1;
         }
-        if (preg_match('/^[0-9]{2}0$/', $code)) {
+        if (preg_match('/^[0-9]{2}0\z/', $code)) {
             return 2;
         }
         return 3;
@@ -271,12 +272,12 @@ class DeweyValidator
     public function getParentCode(string $code): ?string
     {
         // Main class (X00) has no parent at level 1
-        if (preg_match('/^[0-9]00$/', $code)) {
+        if (preg_match('/^[0-9]00\z/', $code)) {
             return null;
         }
 
         // Division (X10-X90) -> parent is X00
-        if (preg_match('/^([0-9])[0-9]0$/', $code, $matches)) {
+        if (preg_match('/^([0-9])[0-9]0\z/', $code, $matches)) {
             return $matches[1] . '00';
         }
 
