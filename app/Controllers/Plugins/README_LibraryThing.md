@@ -35,7 +35,9 @@ Questo plugin **non modifica** il sistema di import/export CSV esistente, ma lo 
 | --- | --- | --- |
 | Book Id | id | ID univoco |
 | Title | titolo | **Obbligatorio** |
-| — | sottotitolo, edizione | Il formato non li prevede: su un libro già in catalogo restano quelli presenti |
+| Subtitle | sottotitolo | Colonna dei soli export di Pinakes: se manca, il sottotitolo del libro già in catalogo resta |
+| Sort Character | — | Numero del carattere da cui ordinare il titolo ("The Hobbit" = 5): scritto in export, ignorato in import |
+| — | edizione | Il formato non la prevede: su un libro già in catalogo resta quella presente |
 | Primary Author | autori | Primo autore |
 | Secondary Author | autori | Secondo autore (unito con `\|`) |
 | Publication | editore | Estratto da "Publisher, Year" |

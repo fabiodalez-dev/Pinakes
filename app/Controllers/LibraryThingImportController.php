@@ -44,8 +44,9 @@ class LibraryThingImportController
 
     /** Column of `libri` => the columns of a LibraryThing file it is read from. */
     private const FILE_COLUMNS = [
-        // The format has no column for these two
-        'sottotitolo' => [],
+        // Only in our own exports
+        'sottotitolo' => ['Subtitle'],
+        // The format has no column for it
         'edizione' => [],
         'ean' => ['Barcode'],
         'anno_pubblicazione' => ['Date'],
@@ -1241,6 +1242,10 @@ class LibraryThingImportController
 
         // Tags/Keywords
         $result['parole_chiave'] = !empty($data['Tags']) ? trim($data['Tags']) : '';
+
+        // Subtitle: a column of our own exports. Sort Character is a position in the
+        // title, never text to import.
+        $result['sottotitolo'] = trim((string) ($data['Subtitle'] ?? ''));
 
         // Series → collana + numero_serie. Read only when the file has
         // the column.
@@ -2634,6 +2639,7 @@ class LibraryThingImportController
             'Barcode',
             'BCID',
             'Tags',
+            'Subtitle',
             // Before Collections: the generic CSV import reads both headers as the
             // series and keeps the last, which has the plain name.
             'Series',
@@ -2734,7 +2740,7 @@ class LibraryThingImportController
         return [
             $libro['id'] ?? '',
             $libro['titolo'] ?? '',
-            $libro['sottotitolo'] ?? '',
+            \App\Support\LibraryThingSortCharacter::of((string) ($libro['titolo'] ?? ''), (string) ($libro['lingua'] ?? 'italiano')),
             $primaryAuthor,
             '',  // Primary Author Role
             $secondaryAuthor,
@@ -2761,6 +2767,7 @@ class LibraryThingImportController
             $libro['ean'] ?? '',  // Barcode value is stored in 'ean' field
             $libro['bcid'] ?? '',
             $libro['parole_chiave'] ?? '',
+            $libro['sottotitolo'] ?? '',
             \App\Support\LibraryThingSeries::format((string) ($libro['collana'] ?? ''), (string) ($libro['numero_serie'] ?? '')),
             $libro['collana'] ?? '',
             $language,
