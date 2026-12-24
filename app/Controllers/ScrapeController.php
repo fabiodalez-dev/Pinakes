@@ -366,7 +366,7 @@ class ScrapeController
 
             // Try to enrich with SBN data if Dewey is missing
             if (empty($payload['classificazione_dewey'])) {
-                $payload = $this->enrichWithSbnData($payload, $searchIdentifier);
+                $payload = $this->enrichWithSbnData($payload, $searchIdentifier, $sources);
             }
 
             $payload = $this->ensureTipoMedia($payload);
@@ -433,7 +433,7 @@ class ScrapeController
 
             // Try to enrich with SBN data if Dewey is missing
             if (empty($fallbackData['classificazione_dewey'])) {
-                $fallbackData = $this->enrichWithSbnData($fallbackData, $searchIdentifier);
+                $fallbackData = $this->enrichWithSbnData($fallbackData, $searchIdentifier, $sources);
             }
 
             $fallbackData = $this->ensureTipoMedia($fallbackData);
@@ -899,9 +899,11 @@ class ScrapeController
      *
      * @param array $data Existing book data
      * @param string $originalIsbn The ISBN that was originally searched
+     * @param array $sources The scraping sources of this search: with 'sbn' among them the
+     *                       plugin has already asked SBN for the original ISBN
      * @return array Enriched book data
      */
-    private function enrichWithSbnData(array $data, string $originalIsbn): array
+    private function enrichWithSbnData(array $data, string $originalIsbn, array $sources = []): array
     {
         // Get all ISBN variants (including from scraped data)
         $variants = self::scrapedBookVariants($data) ?: IsbnFormatter::bookVariants($originalIsbn);
@@ -923,8 +925,9 @@ class ScrapeController
             $sbnClient = new \Plugins\Z39Server\Classes\SbnClient(timeout: 10);
 
             foreach ($variants as $format => $isbn) {
-                // Skip the original ISBN (already tried via hooks)
-                if ($isbn === $originalIsbn) {
+                // Skip the original ISBN only if it was already tried via hooks:
+                // a 979 ISBN has no other form to ask for.
+                if ($isbn === $originalIsbn && isset($sources['sbn'])) {
                     continue;
                 }
 
