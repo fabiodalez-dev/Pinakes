@@ -51,6 +51,34 @@ trait ImportBookIdentity
         return $mine !== [] && $theirs !== [] && array_intersect_key($mine, $theirs) === [];
     }
 
+    /**
+     * The live book that has the row's ISBN only in its other form: an ISBN-10 and
+     * its ISBN-13 are one number. For a row with one of the two; with both, the
+     * lookup by column has already asked for each.
+     *
+     * @param array<string, mixed> $data
+     */
+    private function bookIdByOtherIsbnForm(\mysqli $db, array $data): ?int
+    {
+        $isbn10 = trim((string) ($data['isbn10'] ?? ''));
+        $isbn13 = trim((string) ($data['isbn13'] ?? ''));
+        if (($isbn10 === '') === ($isbn13 === '')) {
+            return null;
+        }
+        [$column, $value] = $isbn13 === ''
+            ? ['isbn13', IsbnFormatter::isbn10ToIsbn13($isbn10)]
+            : ['isbn10', IsbnFormatter::isbn13ToIsbn10($isbn13)];
+        if ($value === null) {
+            return null;
+        }
+        $stmt = $db->prepare("SELECT id FROM libri WHERE {$column} = ? AND deleted_at IS NULL LIMIT 1");
+        $stmt->bind_param('s', $value);
+        $stmt->execute();
+        $row = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
+        return is_array($row) ? (int) $row['id'] : null;
+    }
+
     /** Titles compared the way a reader would: entities, case and spacing aside. */
     private static function sameTitle(string $a, string $b): bool
     {

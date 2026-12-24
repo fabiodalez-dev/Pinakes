@@ -1757,7 +1757,7 @@ class CsvImportController
      * The catalogue book a row refers to, or null for a new one:
      * 1. the "id" column, when the title is the book's own
      * 2. ISBN-13, then ISBN-10
-     * 3. EAN
+     * 3. EAN, then the ISBN in its other form (ISBN-10 for ISBN-13 and back)
      * 4. the "id" column with another title or none (a title corrected in our own
      *    export, a file with only the columns to update), unless the identifiers
      *    or the authors say, like the title, that it is another book
@@ -1817,6 +1817,11 @@ class CsvImportController
                 return (int) $row['id'];
             }
             $stmt->close();
+        }
+
+        $byOtherForm = $this->bookIdByOtherIsbnForm($db, $data);
+        if ($byOtherForm !== null) {
+            return $byOtherForm;
         }
 
         if ($byId !== null && ($title === ''
