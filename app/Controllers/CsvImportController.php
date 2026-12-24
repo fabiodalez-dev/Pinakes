@@ -1745,7 +1745,7 @@ class CsvImportController
     /**
      * The catalogue book a row refers to, or null for a new one:
      * 1. the "id" column, when the title is the book's own
-     * 2. ISBN-13
+     * 2. ISBN-13, then ISBN-10
      * 3. EAN
      * 4. the "id" column with another title or none (a title corrected in our own
      *    export, a file with only the columns to update), unless the identifiers
@@ -1772,6 +1772,20 @@ class CsvImportController
         if (!empty($data['isbn13'])) {
             $stmt = $db->prepare("SELECT id FROM libri WHERE isbn13 = ? AND deleted_at IS NULL LIMIT 1");
             $stmt->bind_param('s', $data['isbn13']);
+            $stmt->execute();
+            $result = $stmt->get_result();
+            if ($row = $result->fetch_assoc()) {
+                $stmt->close();
+                return (int) $row['id'];
+            }
+            $stmt->close();
+        }
+
+        // ISBN10: UNIQUE like the other two, so a row that carries only this one
+        // cannot be inserted while a book of the catalogue has it.
+        if (!empty($data['isbn10'])) {
+            $stmt = $db->prepare("SELECT id FROM libri WHERE isbn10 = ? AND deleted_at IS NULL LIMIT 1");
+            $stmt->bind_param('s', $data['isbn10']);
             $stmt->execute();
             $result = $stmt->get_result();
             if ($row = $result->fetch_assoc()) {
@@ -1971,7 +1985,8 @@ class CsvImportController
         // alongside so the search_index never indexes a stale projection.
         $csvDescrizione = !empty($data['descrizione']) ? (string) $data['descrizione'] : null;
         $existingDesc = null;
-        if ($csvDescrizione !== null || $anyPreserved) {
+        $oneIsbnForm = ($isbn10 === null) !== ($isbn13 === null);
+        if ($csvDescrizione !== null || $anyPreserved || $oneIsbnForm) {
             // Select descrizione_plain only when the column exists, so the lookup
             // doesn't throw on a pre-migration schema (same guard as the UPDATE).
             // #380: with any family unchecked the current row is always needed —
@@ -1993,6 +2008,17 @@ class CsvImportController
             // values if the current row cannot be read: abort this row and let
             // the surrounding transaction roll back instead.
             throw new \RuntimeException('Unable to read the existing book while preserving CSV field families');
+        }
+        // The row carries one form of the ISBN and the book has that same number
+        // in the other form too: it is not a different ISBN, so it stays.
+        if ($oneIsbnForm && $existingDesc !== null) {
+            if ($isbn13 === null && !empty($existingDesc['isbn13'])
+                && \App\Support\IsbnFormatter::isbn10ToIsbn13((string) $isbn10) === $existingDesc['isbn13']) {
+                $isbn13 = $existingDesc['isbn13'];
+            } elseif ($isbn10 === null && !empty($existingDesc['isbn10'])
+                && \App\Support\IsbnFormatter::isbn10ToIsbn13((string) $existingDesc['isbn10']) === $isbn13) {
+                $isbn10 = $existingDesc['isbn10'];
+            }
         }
         if ($csvDescrizione === null) {
             $descrizione = null;
