@@ -1298,6 +1298,11 @@ class CsvImportController
                 // US format: comma is thousands, dot is decimal (1,234.56)
                 $normalized = str_replace(',', '', $normalized);
             }
+        } elseif (preg_match('/^-?[1-9]\d{0,2}(?:,\d{3})+\z/', $normalized) || preg_match('/^-?[1-9]\d{0,2}(?:\.\d{3}){2,}\z/', $normalized)) {
+            // "1,234" or "1.234.567": groups of three digits are thousands, no
+            // price has a third decimal. A single dot stays a decimal point,
+            // which is how a program writes "12.500".
+            $normalized = str_replace([',', '.'], '', $normalized);
         } else {
             // Only one separator type: replace comma with dot
             $normalized = str_replace(',', '.', $normalized);
