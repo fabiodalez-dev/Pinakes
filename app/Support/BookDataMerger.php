@@ -46,7 +46,7 @@ class BookDataMerger
     /**
      * Fields to skip during merge (internal metadata)
      */
-    private const SKIP_FIELDS = ['_cover_only', '_openlibrary_edition_key', '_openlibrary_work_key', '_keywords_priority'];
+    private const SKIP_FIELDS = ['_cover_only', '_openlibrary_edition_key', '_openlibrary_work_key', '_keywords_priority', '_cover_sources'];
 
     /**
      * Fields with priority protection (e.g., _keywords_priority means keywords from that source take precedence)
@@ -77,6 +77,7 @@ class BookDataMerger
         if ($existing === null || empty($existing)) {
             $new['_primary_source'] = $source;
             $new['_sources'] = [$source];
+            $new['_cover_sources'] = self::coverSources($new, $source);
             // Single source has no alternatives by definition
             $new['_alternatives'] = [];
             return $new;
@@ -112,7 +113,10 @@ class BookDataMerger
 
             // Handle cover image specially - select best quality
             if ($key === 'image' || $key === 'cover' || $key === 'copertina_url') {
-                $merged[$key] = self::selectBestCover($existingValue, $newValue, $existingSource, $source);
+                // The cover may come from another source than the one that opened
+                // the record: it is judged by its own, when known.
+                $coverSource = is_string($existingValue) ? ($existing['_cover_sources'][$existingValue] ?? $existingSource) : $existingSource;
+                $merged[$key] = self::selectBestCover($existingValue, $newValue, $coverSource, $source);
                 continue;
             }
 
@@ -143,6 +147,8 @@ class BookDataMerger
             }
         }
 
+        $merged['_cover_sources'] = ($existing['_cover_sources'] ?? []) + self::coverSources($new, $source);
+
         // Track all sources that contributed (always include primary source)
         $sources = $merged['_sources'] ?? [];
         $primarySource = $merged['_primary_source'] ?? null;
@@ -160,6 +166,24 @@ class BookDataMerger
         $merged['_alternatives'] = self::filterAlternatives($merged['_alternatives'], $merged);
 
         return $merged;
+    }
+
+    /**
+     * Which source each cover URL of a record came from
+     *
+     * @param array $data Source data
+     * @param string $source Source identifier
+     * @return array<string, string> Source by cover URL
+     */
+    private static function coverSources(array $data, string $source): array
+    {
+        $sources = [];
+        foreach (['image', 'cover', 'copertina_url'] as $field) {
+            if (is_string($data[$field] ?? null) && !self::isEmpty($data[$field])) {
+                $sources[$data[$field]] = $source;
+            }
+        }
+        return $sources;
     }
 
     /**
