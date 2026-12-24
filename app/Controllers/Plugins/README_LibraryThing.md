@@ -48,7 +48,7 @@ Questo plugin **non modifica** il sistema di import/export CSV esistente, ma lo 
 | Media | formato | Convertito (Libro cartaceo → cartaceo) |
 | Subjects | genere | Prima categoria/soggetto |
 | Tags | parole_chiave | Keywords/tags |
-| Collections | collana | Collezioni/collane |
+| Series | collana, numero_serie | "Nome ; numero" o "Nome (numero)". Collections ("Your library", "Wishlist") non è una collana e non viene letta |
 | Dewey Decimal | classificazione_dewey | Classificazione Dewey |
 | List Price / Purchase Price | prezzo | Prezzo |
 | Copies | copie_totali | Numero di copie |

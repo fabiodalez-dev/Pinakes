@@ -1,0 +1,105 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * LibraryThing export and import keep the series of a book and its number.
+ *
+ * The exports wrote the series in "Collections", which in a LibraryThing file is
+ * where "Your library" and "Wishlist" live, so the import rightly does not read it:
+ * exporting and importing the same file erased the series of every book. The exports
+ * now also carry the "Series" column the import reads.
+ *
+ * Run: php tests/librarything-series-roundtrip.unit.php
+ */
+
+$t = require __DIR__ . '/helpers/flows-review-d3.php';
+$db = $t->db;
+$prefix = 'ZZ_LTSER_' . $t->run;
+$like = $db->real_escape_string($prefix) . '%';
+$t->onCleanup(static function () use ($db, $like): void {
+    $ids = array_map(static fn (array $r): int => (int) $r[0], $db->query("SELECT id FROM libri WHERE titolo LIKE '{$like}'")->fetch_all(MYSQLI_NUM));
+    if ($ids !== []) {
+        $in = implode(',', $ids);
+        $db->query("DELETE FROM log_modifiche WHERE tabella = 'libri' AND record_id IN ({$in})");
+        $db->query("DELETE FROM copie WHERE libro_id IN ({$in})");
+        $db->query("DELETE FROM libri WHERE id IN ({$in})");
+    }
+    $db->query("DELETE FROM collane WHERE nome LIKE '{$like}'");
+    $db->query("DELETE FROM generi WHERE nome LIKE '{$like}' AND parent_id IS NOT NULL");
+    $db->query("DELETE FROM generi WHERE nome LIKE '{$like}'");
+    $db->query("DELETE FROM editori WHERE nome LIKE '{$like}'");
+    $db->query("DELETE FROM autori WHERE nome LIKE '{$like}'");
+});
+$mkBook = static function (string $label, array $cols = []) use ($db, $prefix): array {
+    $title = "{$prefix} {$label}";
+    $set = '';
+    foreach ($cols as $col => $value) {
+        $set .= ", `{$col}` = '" . $db->real_escape_string((string) $value) . "'";
+    }
+    $db->query("INSERT INTO libri SET titolo = '" . $db->real_escape_string($title) . "', copie_totali = 1, copie_disponibili = 1, created_at = NOW(), updated_at = NOW(){$set}");
+    return [(int) $db->insert_id, $title];
+};
+$book = static fn (int $id): array => $db->query("SELECT * FROM libri WHERE id = {$id} AND deleted_at IS NULL")->fetch_assoc() ?? [];
+
+$importer = new \App\Controllers\LibraryThingImportController();
+$parseRow = new ReflectionMethod($importer, 'parseLibraryThingRow');
+$getGenreId = new ReflectionMethod($importer, 'getGenreId');
+$upsert = new ReflectionMethod($importer, 'upsertBook');
+/** One row of a LibraryThing file, imported like processChunk() does. */
+$import = static function (array $row) use ($db, $importer, $parseRow, $getGenreId, $upsert): array {
+    $parsed = $parseRow->invoke($importer, array_map('strval', $row));
+    return $upsert->invoke($importer, $db, $parsed, null, $getGenreId->invoke($importer, $db, (string) ($parsed['genere'] ?? '')));
+};
+/** The book as each of the two exports writes it, by column name. */
+$exportRow = static function (string $which, array $stored) use ($importer): array {
+    $exporter = $which === 'list' ? (new ReflectionClass(\App\Controllers\LibriController::class))->newInstanceWithoutConstructor() : $importer;
+    $args = $which === 'list' ? [$stored, (string) ($stored['anno_pubblicazione'] ?? '')] : [$stored];
+    return array_combine(
+        (new ReflectionMethod($exporter, 'getLibraryThingHeaders'))->invoke($exporter),
+        (new ReflectionMethod($exporter, 'formatLibraryThingRow'))->invoke($exporter, ...$args)
+    );
+};
+
+$cases = [
+    'name and number' => ['Saga', '14'],
+    'name alone' => ['Saga', null],
+    'a name with a semicolon' => ['Strumenti ; Saggi', '3'],
+    'a number that is not a plain integer' => ['Saga', '3A'],
+    'a volume label' => ['Saga', 'vol. 2'],
+    'a roman number' => ['Saga', 'XIV'],
+    'a name that ends like a number' => ['Annuario (2019)', null],
+];
+foreach (['list' => 'books list export', 'dedicated' => 'LibraryThing export'] as $which => $label) {
+    $t->section($label);
+    foreach ($cases as $case => [$name, $number]) {
+        $cols = ['collana' => "{$prefix} {$name}"] + ($number === null ? [] : ['numero_serie' => $number]);
+        [$id] = $mkBook("{$which} {$case}", $cols);
+        $row = $exportRow($which, $book($id));
+        $result = $import($row);
+        $now = $book($id);
+        $t->check((int) $result['id'] === $id && $now['collana'] === $cols['collana'] && $now['numero_serie'] === $number, "{$case}: unchanged after export and import", json_encode([$now['collana'], $now['numero_serie']]));
+    }
+    [$id] = $mkBook("{$which} no series");
+    $import($exportRow($which, $book($id)));
+    $t->check($book($id)['collana'] === null, 'a book without a series still has none', (string) $book($id)['collana']);
+}
+
+$t->section('files of LibraryThing');
+[$id, $title] = $mkBook('Column absent', ['collana' => "{$prefix} Kept", 'numero_serie' => '7']);
+$import(['Book Id' => (string) $id, 'Title' => $title, 'Collections' => 'Your library, Wishlist']);
+$t->check($book($id)['collana'] === "{$prefix} Kept" && $book($id)['numero_serie'] === '7', 'a file without a Series column leaves the series alone', json_encode([$book($id)['collana'], $book($id)['numero_serie']]));
+$import(['Book Id' => (string) $id, 'Title' => $title, 'Series' => '']);
+$t->check($book($id)['collana'] === null, 'an empty Series cell still clears it', (string) $book($id)['collana']);
+$result = $import(['Title' => "{$prefix} Imported", 'Collections' => 'Your library', 'Series' => "{$prefix} LT (3)"]);
+$t->check($book((int) $result['id'])['collana'] === "{$prefix} LT" && $book((int) $result['id'])['numero_serie'] === '3', '"Name (3)" reads as before, and Collections is no series', json_encode([$book((int) $result['id'])['collana'], $book((int) $result['id'])['numero_serie']]));
+$result = $import(['Title' => "{$prefix} Two series", 'Series' => "{$prefix} One (3); Two (4)"]);
+$t->check($book((int) $result['id'])['collana'] === "{$prefix} One (3); Two", 'two series in one cell read as before', (string) $book((int) $result['id'])['collana']);
+
+$t->section('the same export through the generic CSV import');
+$csv = new \App\Controllers\CsvImportController();
+$headers = array_keys($exportRow('list', ['titolo' => 'x']));
+$mapped = (new ReflectionMethod($csv, 'mapColumnHeaders'))->invoke($csv, $headers);
+$row = array_combine($mapped, array_map('strval', array_values($exportRow('list', ['titolo' => 'x', 'collana' => 'Saga', 'numero_serie' => '14']))));
+$t->check($csv->normalizeImportRow($row)['collana'] === 'Saga', 'the series is still the plain name', (string) $csv->normalizeImportRow($row)['collana']);
+
+$t->finish();

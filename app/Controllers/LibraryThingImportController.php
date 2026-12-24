@@ -1204,21 +1204,12 @@ class LibraryThingImportController
         // Tags/Keywords
         $result['parole_chiave'] = !empty($data['Tags']) ? trim($data['Tags']) : '';
 
-        // Series → collana + numero_serie
-        // LibraryThing format: "Series Name ; Number" or "Series Name (Number)" or just "Series Name"
-        if (!empty($data['Series'])) {
-            $series = trim($data['Series']);
-            if (preg_match('/^(.+?)\s*;\s*(\d+)\s*$/', $series, $m)) {
-                // "BookBlock : strumenti di autodifesa culturale ; 14"
-                $result['collana'] = trim($m[1]);
-                $result['numero_serie'] = $m[2];
-            } elseif (preg_match('/^(.+?)\s*\((\d+)\)\s*$/', $series, $m)) {
-                // "Harry Potter (3)"
-                $result['collana'] = trim($m[1]);
-                $result['numero_serie'] = $m[2];
-            } else {
-                $result['collana'] = $series;
-            }
+        // Series → collana + numero_serie. The keys exist only when the file has the
+        // column: see keepWhatTheFileDoesNotCarry().
+        if (array_key_exists('Series', $data)) {
+            $series = \App\Support\LibraryThingSeries::parse((string) $data['Series']);
+            $result['collana'] = $series['name'];
+            $result['numero_serie'] = $series['number'];
         }
 
         // Collections (LibraryThing categories, not actual book series - ignore or append to keywords)
@@ -1741,8 +1732,34 @@ class LibraryThingImportController
         $insert->close();
     }
 
+    /**
+     * The row, completed with the book's own values for what its file has no
+     * column for: an update must not erase what the file cannot say.
+     *
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
+    private function keepWhatTheFileDoesNotCarry(\mysqli $db, int $bookId, array $data): array
+    {
+        $missing = array_values(array_filter(
+            ['collana', 'numero_serie'],
+            static fn (string $column): bool => !array_key_exists($column, $data)
+        ));
+        if ($missing === []) {
+            return $data;
+        }
+        $stmt = $db->prepare('SELECT ' . implode(', ', $missing) . ' FROM libri WHERE id = ? AND deleted_at IS NULL LIMIT 1');
+        $stmt->bind_param('i', $bookId);
+        $stmt->execute();
+        $stored = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
+
+        return $data + (is_array($stored) ? $stored : []);
+    }
+
     private function updateBook(\mysqli $db, int $bookId, array $data, ?int $editorId, ?int $genreId): void
     {
+        $data = $this->keepWhatTheFileDoesNotCarry($db, $bookId, $data);
         $activityBefore = \App\Support\ActivityLog::loadBookSnapshot($db, $bookId);
         // Check if LibraryThing plugin is installed
         $hasLTFields = \App\Support\LibraryThingInstaller::isInstalled($db);
@@ -2520,6 +2537,9 @@ class LibraryThingImportController
             'Barcode',
             'BCID',
             'Tags',
+            // Before Collections: the generic CSV import reads both headers as the
+            // series and keeps the last, which has the plain name.
+            'Series',
             'Collections',
             'Languages',
             'Original Languages',
@@ -2672,6 +2692,7 @@ class LibraryThingImportController
             $libro['ean'] ?? '',  // Barcode value is stored in 'ean' field
             $libro['bcid'] ?? '',
             $libro['parole_chiave'] ?? '',
+            \App\Support\LibraryThingSeries::format((string) ($libro['collana'] ?? ''), (string) ($libro['numero_serie'] ?? '')),
             $libro['collana'] ?? '',
             $language,
             $libro['original_languages'] ?? '',

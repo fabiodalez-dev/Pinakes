@@ -3671,6 +3671,9 @@ class LibriController
             'Barcode',
             'BCID',
             'Tags',
+            // Before Collections: the generic CSV import reads both headers as the
+            // series and keeps the last, which has the plain name.
+            'Series',
             'Collections',
             'Languages',
             'Original Languages',
@@ -3816,6 +3819,7 @@ class LibriController
             $libro['barcode'] ?? $libro['ean'] ?? '',              // Barcode
             $libro['bcid'] ?? '',                                  // BCID
             $libro['parole_chiave'] ?? '',                         // Tags
+            \App\Support\LibraryThingSeries::format((string) ($libro['collana'] ?? ''), (string) ($libro['numero_serie'] ?? '')), // Series
             $libro['collana'] ?? '',                               // Collections
             $language,                                             // Languages
             $libro['original_languages'] ?? '',                    // Original Languages
