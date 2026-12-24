@@ -98,6 +98,46 @@ trait ImportBookIdentity
         return [$isbn10, $isbn13];
     }
 
+    /**
+     * The live books with this title and this author, oldest first: the last resort
+     * for a row without an identifier that finds its book.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function booksByTitleAndAuthor(\mysqli $db, string $title, string $author): array
+    {
+        if ($title === '' || trim($author) === '') {
+            return [];
+        }
+        // Normalize author name to match DB format (e.g. "Levi, Primo" → "Primo Levi").
+        // A name in quotes keeps them through normalize() (#501): the
+        // quotes are never part of a stored name, and they mean this
+        // exact spelling, so a quoted author matches only an author
+        // written the same way (accents distinct, case ignored), like
+        // AuthorRepository::findByCanonicalName(). An unquoted author
+        // keeps the accent-tolerant `a.nome = ?` comparison.
+        $normalizedAuthor = AuthorNormalizer::normalize($author);
+        $quotedAuthor = ExactSearch::quotedValue($normalizedAuthor);
+        $authorMatch = $quotedAuthor !== null
+            ? ExactSearch::equalsCondition('a.nome', $quotedAuthor)
+            : ['sql' => 'a.nome = ?', 'params' => [$normalizedAuthor], 'types' => 's'];
+        $stmt = $db->prepare("
+            SELECT DISTINCT l.id, l.titolo, l.isbn13, l.isbn10, l.ean
+            FROM libri l
+            JOIN libri_autori al ON l.id = al.libro_id
+            JOIN autori a ON al.autore_id = a.id
+            WHERE l.titolo = ?
+            AND {$authorMatch['sql']}
+            AND l.deleted_at IS NULL
+            ORDER BY l.id
+        ");
+        $stmt->bind_param('s' . $authorMatch['types'], $title, ...$authorMatch['params']);
+        $stmt->execute();
+        $books = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+        $stmt->close();
+        return $books;
+    }
+
     /** Titles compared the way a reader would: entities, case and spacing aside. */
     private static function sameTitle(string $a, string $b): bool
     {

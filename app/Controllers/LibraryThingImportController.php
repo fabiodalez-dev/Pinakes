@@ -1572,12 +1572,13 @@ class LibraryThingImportController
      * The catalogue book a row of the file refers to, or null for a new one.
      *
      * Identifiers first — ISBN-13, ISBN-10, EAN, then the ISBN in its other
-     * form — because they say which book it is. The file's "Book Id" comes last and only counts together with the
-     * title: it is Pinakes' own libri.id when the file is one of our exports
-     * (the round trip, the only way to match a book without identifiers), but
+     * form — because they say which book it is. The file's "Book Id" comes
+     * after them and only counts together with the title: it is Pinakes' own
+     * libri.id when the file is one of our exports (the round trip), but
      * in a real LibraryThing export it is LibraryThing's number, and one that
      * happens to equal a local id must not make the import overwrite an
-     * unrelated book.
+     * unrelated book. A row still without a book is looked up by title and
+     * first author.
      */
     private function findExistingBook(\mysqli $db, array $data): ?int
     {
@@ -1624,7 +1625,40 @@ class LibraryThingImportController
             }
         }
 
+        // Title and first author, as in the CSV import: without them a book that has
+        // no identifier is inserted again every time its file is imported. Never
+        // another edition; a row without identifiers goes to the book without them
+        // when there is one.
+        $candidates = array_values(array_filter(
+            $this->booksByTitleAndAuthor($db, (string) ($data['titolo'] ?? ''), explode('|', (string) ($data['autori'] ?? ''))[0]),
+            static fn (array $book): bool => !self::conflictingIdentifiers($book, $data)
+        ));
+        if ($candidates !== []) {
+            $match = $candidates[0];
+            if (!self::hasIdentifier($data)) {
+                foreach ($candidates as $book) {
+                    if (!self::hasIdentifier($book)) {
+                        $match = $book;
+                        break;
+                    }
+                }
+            }
+            $this->log("[findExistingBook] Found by title + author: {$match['id']}");
+            return (int) $match['id'];
+        }
+
         return null;
+    }
+
+    /** @param array<string, mixed> $record a row of the file or a book */
+    private static function hasIdentifier(array $record): bool
+    {
+        foreach (['isbn13', 'isbn10', 'ean'] as $column) {
+            if (trim((string) ($record[$column] ?? '')) !== '') {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -1715,6 +1749,11 @@ class LibraryThingImportController
             $this->log("[upsertBook] UPDATING existing book ID: $existingBookId");
             if ($genreId !== null) {
                 $genreId = $this->getGenreId($db, (string) ($data['genere'] ?? ''), $existingBookId) ?? $genreId;
+            }
+            // Found by title and author, by a row that has no identifier: that is
+            // no reason to erase the ones the book has.
+            if (!self::hasIdentifier($data) && (int) ($data['id'] ?? 0) !== $existingBookId) {
+                $data['_keep_columns'] = array_merge($data['_keep_columns'] ?? [], ['isbn13', 'isbn10', 'ean']);
             }
             $this->updateBook($db, $existingBookId, $data, $editorId, $genreId);
             // REG-2 (review): keep collane / libri_collane in sync the same
