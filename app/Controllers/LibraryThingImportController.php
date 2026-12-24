@@ -1380,6 +1380,13 @@ class LibraryThingImportController
                 $result['_keep_columns'][] = $column;
             }
         }
+        // Nor does a date that is not one day ("2019", "03/04/2021"): the complete
+        // date a book already has is better than none.
+        foreach (['data_acquisizione', 'entry_date', 'date_started', 'date_read', 'lending_start', 'lending_end'] as $column) {
+            if (array_key_exists($column, $result) && $result[$column] === null) {
+                $result['_keep_columns'][] = $column;
+            }
+        }
 
         return $result;
     }
