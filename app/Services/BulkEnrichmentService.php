@@ -573,8 +573,7 @@ class BulkEnrichmentService
                         $bookId,
                         $series,
                         null,
-                        [],
-                        []
+                        null
                     );
                 }
 

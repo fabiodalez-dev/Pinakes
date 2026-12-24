@@ -42,6 +42,9 @@ class LibraryThingImportController
     /** @var bool|null Cached result of tipo_media column existence check */
     private ?bool $cachedHasTipoMedia = null;
 
+    /** @var array<int, true> Books written by the import in progress, all its chunks included */
+    private array $writtenBookIds = [];
+
     /** Column of `libri` => the columns of a LibraryThing file it is read from. */
     private const FILE_COLUMNS = [
         // Only in our own exports
@@ -492,6 +495,7 @@ class LibraryThingImportController
         $importData = &$_SESSION['librarything_import'];
         $filePath = (string) ($importData['file_path'] ?? '');
         $enableScraping = $importData['enable_scraping'];
+        $this->writtenBookIds = $importData['written_ids'] ?? [];
 
         // The staged file must be the one uploaded in prepareImport(): same
         // place, not a symlink, same SHA-256. Anything else is refused before a
@@ -648,6 +652,9 @@ class LibraryThingImportController
 
                     $importData['publishers_created'] += $rowPublishersCreated;
                     $importData['authors_created'] += $rowAuthorsCreated;
+
+                    $this->writtenBookIds[(int) $bookId] = true;
+                    $importData['written_ids'] = $this->writtenBookIds;
 
                     if ($action === 'created') {
                         $importData['imported']++;
@@ -1399,6 +1406,14 @@ class LibraryThingImportController
             }
         }
 
+        // Nor does an amount that is not a number ("gift")
+        if (!isset($result['prezzo']) && (!empty($data['List Price']) || !empty($data['Purchase Price']))) {
+            $result['_keep_columns'][] = 'prezzo';
+        }
+        if (!isset($result['value']) && !empty($data['Value'])) {
+            $result['_keep_columns'][] = 'value';
+        }
+
         return $result;
     }
 
@@ -1628,7 +1643,8 @@ class LibraryThingImportController
 
         // Title and first author, as in the CSV import: without them a book that has
         // no identifier is inserted again every time its file is imported.
-        $byTitle = $this->bookIdByTitleAndAuthor($db, $data, explode('|', (string) ($data['autori'] ?? ''))[0]);
+        // Not one that this same import has just written: two rows are two books.
+        $byTitle = $this->bookIdByTitleAndAuthor($db, $data, explode('|', (string) ($data['autori'] ?? ''))[0], $this->writtenBookIds);
         if ($byTitle !== null) {
             $this->log("[findExistingBook] Found by title + author: {$byTitle}");
         }
@@ -1723,7 +1739,12 @@ class LibraryThingImportController
             $this->log("[upsertBook] UPDATING existing book ID: $existingBookId");
             if ($genreId !== null) {
                 $genreId = $this->getGenreId($db, (string) ($data['genere'] ?? ''), $existingBookId) ?? $genreId;
+            } elseif (!empty($data['genere'])) {
+                // A subject that is no genre of the catalogue says nothing about
+                // the genre the book has.
+                $data['_keep_columns'][] = 'genere_id';
             }
+            $data = $this->withStoredSeriesNumber($db, $existingBookId, $data);
             // Found by title and author, by a row that has no identifier: that is
             // no reason to erase the ones the book has.
             if (!self::hasIdentifier($data) && (int) ($data['id'] ?? 0) !== $existingBookId) {
@@ -1744,6 +1765,33 @@ class LibraryThingImportController
     }
 
     /**
+     * An export leaves out a series number that could not be told from the name
+     * ("speciale"). When the row is exactly what the export writes for this book,
+     * the number it has stays.
+     *
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
+    private function withStoredSeriesNumber(\mysqli $db, int $bookId, array $data): array
+    {
+        $name = trim((string) ($data['collana'] ?? ''));
+        if ($name === '' || trim((string) ($data['numero_serie'] ?? '')) !== '') {
+            return $data;
+        }
+        $stmt = $db->prepare('SELECT collana, numero_serie FROM libri WHERE id = ? AND deleted_at IS NULL LIMIT 1');
+        $stmt->bind_param('i', $bookId);
+        $stmt->execute();
+        $stored = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
+        $number = trim((string) ($stored['numero_serie'] ?? ''));
+        if ($number !== '' && trim((string) ($stored['collana'] ?? '')) === $name
+            && \App\Support\LibraryThingSeries::format($name, $number) === \App\Support\LibraryThingSeries::format($name, '')) {
+            $data['numero_serie'] = $stored['numero_serie'];
+        }
+        return $data;
+    }
+
+    /**
      * REG-2 (review): mirror CsvImportController::syncImportedSeries — when
      * an import sets `libri.collana`, also create the matching collane row +
      * libri_collane membership. Keeps the legacy varchar and the M:N table
@@ -1754,10 +1802,13 @@ class LibraryThingImportController
         if ($bookId <= 0) {
             return;
         }
-        $collana = trim((string) ($data['collana'] ?? ''));
-        if ($collana === '') {
+        // A file without the column says nothing about the series; an empty cell
+        // clears the main one.
+        if (!array_key_exists('collana', $data)) {
             return;
         }
+        $collana = trim((string) $data['collana']);
+        $numeroSerie = trim((string) ($data['numero_serie'] ?? ''));
         // CR R8 #3: skip the membership sync when the book has been soft-
         // deleted concurrently (updateBook can land on a row with a non-NULL
         // deleted_at without raising). Without this guard we'd write
@@ -1777,9 +1828,8 @@ class LibraryThingImportController
             (new \App\Models\SeriesRepository($db))->syncBookMemberships(
                 $bookId,
                 $collana,
-                trim((string) ($data['numero_serie'] ?? '')) ?: null,
-                [],
-                []
+                $numeroSerie !== '' ? $numeroSerie : null,
+                null // the file has one series: the others of the book stay
             );
         } catch (\Throwable $e) {
             \App\Support\SecureLogger::warning('[LT] series sync after import failed', [
@@ -1932,7 +1982,7 @@ class LibraryThingImportController
                 !empty($data['prezzo']) ? (float) str_replace(',', '.', $data['prezzo']) : null,
                 $editorId,
                 !empty($data['collana']) ? $data['collana'] : null,
-                !empty($data['numero_serie']) ? $data['numero_serie'] : null,
+                trim((string) ($data['numero_serie'] ?? '')) !== '' ? $data['numero_serie'] : null,
                 $traduttore,
                 !empty($data['parole_chiave']) ? $data['parole_chiave'] : null,
                 !empty($data['classificazione_dewey']) ? $data['classificazione_dewey'] : null,
@@ -2009,7 +2059,7 @@ class LibraryThingImportController
                 !empty($data['prezzo']) ? (float) str_replace(',', '.', $data['prezzo']) : null,
                 $editorId,
                 !empty($data['collana']) ? $data['collana'] : null,
-                !empty($data['numero_serie']) ? $data['numero_serie'] : null,
+                trim((string) ($data['numero_serie'] ?? '')) !== '' ? $data['numero_serie'] : null,
                 $traduttore,
                 !empty($data['parole_chiave']) ? $data['parole_chiave'] : null,
                 !empty($data['classificazione_dewey']) ? $data['classificazione_dewey'] : null,
@@ -2157,7 +2207,7 @@ class LibraryThingImportController
                 $copie,
                 $editorId,
                 !empty($data['collana']) ? $data['collana'] : null,
-                !empty($data['numero_serie']) ? $data['numero_serie'] : null,
+                trim((string) ($data['numero_serie'] ?? '')) !== '' ? $data['numero_serie'] : null,
                 $traduttore,
                 !empty($data['parole_chiave']) ? $data['parole_chiave'] : null,
                 !empty($data['classificazione_dewey']) ? $data['classificazione_dewey'] : null,
@@ -2238,7 +2288,7 @@ class LibraryThingImportController
                 $copie,
                 $editorId,
                 !empty($data['collana']) ? $data['collana'] : null,
-                !empty($data['numero_serie']) ? $data['numero_serie'] : null,
+                trim((string) ($data['numero_serie'] ?? '')) !== '' ? $data['numero_serie'] : null,
                 $traduttore,
                 !empty($data['parole_chiave']) ? $data['parole_chiave'] : null,
                 !empty($data['classificazione_dewey']) ? $data['classificazione_dewey'] : null

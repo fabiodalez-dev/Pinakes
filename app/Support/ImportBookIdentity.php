@@ -144,12 +144,13 @@ trait ImportBookIdentity
      * when there is one.
      *
      * @param array<string, mixed> $data
+     * @param array<int, true> $exclude books that cannot be the one of this row
      */
-    private function bookIdByTitleAndAuthor(\mysqli $db, array $data, string $firstAuthor): ?int
+    private function bookIdByTitleAndAuthor(\mysqli $db, array $data, string $firstAuthor, array $exclude = []): ?int
     {
         $match = null;
         foreach ($this->booksByTitleAndAuthor($db, (string) ($data['titolo'] ?? ''), $firstAuthor) as $book) {
-            if (self::conflictingIdentifiers($book, $data)) {
+            if (isset($exclude[(int) $book['id']]) || self::conflictingIdentifiers($book, $data)) {
                 continue;
             }
             if (self::hasIdentifier($data) || !self::hasIdentifier($book)) {

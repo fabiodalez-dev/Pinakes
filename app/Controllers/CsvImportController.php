@@ -2218,9 +2218,10 @@ class CsvImportController
 
         try {
             // An empty selected series is meaningful: SeriesRepository clears
-            // libri_collane when the membership set is empty. Returning early
-            // here left stale series links beside libri.collana = NULL.
-            (new \App\Models\SeriesRepository($db))->syncBookMemberships($bookId, $collana, $numeroSerie);
+            // the main series of the book. Returning early here left stale
+            // series links beside libri.collana = NULL. The other series of the
+            // book are not in the file, so they stay (null).
+            (new \App\Models\SeriesRepository($db))->syncBookMemberships($bookId, $collana, $numeroSerie, null);
         } catch (\Throwable $e) {
             \App\Support\SecureLogger::warning('CsvImportController::syncImportedSeries failed', [
                 'error' => $e->getMessage(),

@@ -163,6 +163,21 @@ $t->check($second['imported'] === 0 && $second['updated'] === 4, 'every row upda
 $import([$row(['Title' => $title('Bare'), 'Primary Author' => "Mario {$author}", 'Book Id' => (string) $strangerId, 'Page Count' => '77'])]);
 $t->check(count($one('Bare')) === 1 && (int) $one('Bare')[0]['numero_pagine'] === 77 && $book($strangerId)['numero_pagine'] === null, 'a Book Id that belongs to an unrelated book changes nothing of that');
 
+$t->section('two editions in one file, one without an ISBN');
+foreach (['first' => [0, 1], 'last' => [1, 0]] as $where => $order) {
+    $rows = [
+        $row(['Title' => $title("Pair {$where}"), 'ISBNs' => $isbn13($where === 'first' ? 5 : 6), 'Primary Author' => $author, 'Page Count' => '100']),
+        $row(['Title' => $title("Pair {$where}"), 'Primary Author' => $author, 'Page Count' => '200']),
+    ];
+    $rows = [$rows[$order[0]], $rows[$order[1]]];
+    foreach (['imported', 'updated'] as $expected) {
+        $got = $import($rows);
+        $pages = array_map(static fn (array $b): array => [$b['isbn13'] !== null, (int) $b['numero_pagine']], $one("Pair {$where}"));
+        sort($pages);
+        $t->check($got[$expected] === 2 && $pages === [[false, 200], [true, 100]], "with the ISBN {$where}: two books, each with its own data ({$expected})", json_encode([$got, $pages]));
+    }
+}
+
 $t->section('the author as the catalogue writes it');
 $db->query("INSERT INTO autori (nome) VALUES ('" . $db->real_escape_string("{$prefix}Anna Bianchi") . "')");
 $annaId = (int) $db->insert_id;
