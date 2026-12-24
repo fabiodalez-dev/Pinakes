@@ -82,6 +82,17 @@ class LibriController
         return false;
     }
 
+    /** A cover address for the log, without what may be secret: credentials, query, fragment. */
+    private static function urlForLog(string $url): string
+    {
+        $parts = parse_url($url);
+        if (!\is_array($parts) || !isset($parts['host'])) {
+            return '(invalid URL)';
+        }
+        return ($parts['scheme'] ?? '') . '://' . $parts['host']
+            . (isset($parts['port']) ? ':' . $parts['port'] : '') . ($parts['path'] ?? '');
+    }
+
     /**
      * Whether a cover may be fetched from this URL: a host of the lists above, or any
      * other host over plain https. The second case is a library's own API server, or its
@@ -206,8 +217,7 @@ class LibriController
         $parsedUrl = parse_url($url);
         $host = strtolower($parsedUrl['host'] ?? '');
 
-        // The query of a signed address may hold a token: it stays out of the log.
-        $logUrl = explode('?', $url, 2)[0];
+        $logUrl = self::urlForLog($url);
 
         // The real SSRF boundary is the public-IP check on each hop, not this test.
         if (!self::coverSourceAllowed($url)) {

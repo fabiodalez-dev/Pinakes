@@ -48,6 +48,11 @@ foreach ([
 $download = new ReflectionMethod($controller, 'downloadExternalCover');
 $check($download->invoke($controller, 'https://127.0.0.1/c.jpg') === 'https://127.0.0.1/c.jpg', 'nothing is downloaded from an internal address');
 
+// signed addresses and credentials stay out of the log
+$forLog = new ReflectionMethod($controller, 'urlForLog');
+$check($forLog->invoke(null, 'https://user:secret@cdn.example:8443/c.jpg?token=abc#x') === 'https://cdn.example:8443/c.jpg', 'the log gets no credentials, query or fragment');
+$check($forLog->invoke(null, 'https://:80') === '(invalid URL)', 'an address that cannot be read is not copied to the log');
+
 // 2. series number, and the Italian author objects
 $plugin = new ApiBookScraperPlugin();
 $mapper = new ReflectionMethod($plugin, 'mapApiResponse');
