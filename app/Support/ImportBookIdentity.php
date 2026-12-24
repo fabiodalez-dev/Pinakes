@@ -138,6 +138,34 @@ trait ImportBookIdentity
         return $books;
     }
 
+    /**
+     * The book a row refers to by title and first author, when nothing else found it.
+     * Never another edition; a row without identifiers goes to the book without them
+     * when there is one.
+     *
+     * @param array<string, mixed> $data
+     */
+    private function bookIdByTitleAndAuthor(\mysqli $db, array $data, string $firstAuthor): ?int
+    {
+        $match = null;
+        foreach ($this->booksByTitleAndAuthor($db, (string) ($data['titolo'] ?? ''), $firstAuthor) as $book) {
+            if (self::conflictingIdentifiers($book, $data)) {
+                continue;
+            }
+            if (self::hasIdentifier($data) || !self::hasIdentifier($book)) {
+                return (int) $book['id'];
+            }
+            $match ??= (int) $book['id'];
+        }
+        return $match;
+    }
+
+    /** @param array<string, mixed> $record a row of the file or a book */
+    private static function hasIdentifier(array $record): bool
+    {
+        return trim(($record['isbn13'] ?? '') . ($record['isbn10'] ?? '') . ($record['ean'] ?? '')) !== '';
+    }
+
     /** Titles compared the way a reader would: entities, case and spacing aside. */
     private static function sameTitle(string $a, string $b): bool
     {

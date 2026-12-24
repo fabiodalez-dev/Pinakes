@@ -1763,7 +1763,8 @@ class CsvImportController
      *    or the authors say, like the title, that it is another book
      * 5. another program's number ("Book Id", "codice"), only with the same title
      *    and no conflicting identifier
-     * 6. title and first author
+     * 6. title and first author, unless the identifiers say it is another edition;
+     *    for a row without identifiers, the book that has none comes first
      *
      * A number alone never decides: a file from another program or another
      * installation has numbers that happen to equal ours, and the import would
@@ -1834,17 +1835,8 @@ class CsvImportController
             return (int) $byExternalId['id'];
         }
 
-        // Titolo + primo autore (per libri senza ISBN)
-        if (!empty($data['titolo']) && !empty($data['autori'])) {
-            // Il primo autore della stringa separata da ";"
-            $firstAuthor = trim(explode(';', $data['autori'])[0]);
-            $books = $this->booksByTitleAndAuthor($db, (string) $data['titolo'], $firstAuthor);
-            if ($books !== []) {
-                return (int) $books[0]['id'];
-            }
-        }
-
-        return null;
+        // Titolo + primo autore (per libri senza ISBN): il primo della stringa separata da ";"
+        return $this->bookIdByTitleAndAuthor($db, $data, trim(explode(';', (string) ($data['autori'] ?? ''))[0]));
     }
 
     /**

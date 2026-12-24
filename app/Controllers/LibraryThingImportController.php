@@ -1626,39 +1626,12 @@ class LibraryThingImportController
         }
 
         // Title and first author, as in the CSV import: without them a book that has
-        // no identifier is inserted again every time its file is imported. Never
-        // another edition; a row without identifiers goes to the book without them
-        // when there is one.
-        $candidates = array_values(array_filter(
-            $this->booksByTitleAndAuthor($db, (string) ($data['titolo'] ?? ''), explode('|', (string) ($data['autori'] ?? ''))[0]),
-            static fn (array $book): bool => !self::conflictingIdentifiers($book, $data)
-        ));
-        if ($candidates !== []) {
-            $match = $candidates[0];
-            if (!self::hasIdentifier($data)) {
-                foreach ($candidates as $book) {
-                    if (!self::hasIdentifier($book)) {
-                        $match = $book;
-                        break;
-                    }
-                }
-            }
-            $this->log("[findExistingBook] Found by title + author: {$match['id']}");
-            return (int) $match['id'];
+        // no identifier is inserted again every time its file is imported.
+        $byTitle = $this->bookIdByTitleAndAuthor($db, $data, explode('|', (string) ($data['autori'] ?? ''))[0]);
+        if ($byTitle !== null) {
+            $this->log("[findExistingBook] Found by title + author: {$byTitle}");
         }
-
-        return null;
-    }
-
-    /** @param array<string, mixed> $record a row of the file or a book */
-    private static function hasIdentifier(array $record): bool
-    {
-        foreach (['isbn13', 'isbn10', 'ean'] as $column) {
-            if (trim((string) ($record[$column] ?? '')) !== '') {
-                return true;
-            }
-        }
-        return false;
+        return $byTitle;
     }
 
     /**
