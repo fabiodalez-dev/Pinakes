@@ -67,6 +67,7 @@ $stored = [
     'Secondary Author' => ['traduttore' => 'A Translator'],
     'Tags' => ['parole_chiave' => 'one, two'],
     'Dewey Decimal' => ['classificazione_dewey' => '823'],
+    'Dewey Wording' => ['dewey_wording' => 'English fiction'],
     'Weight' => ['peso' => '0.500'],
     'Height' => ['dimensioni' => '21 x 14 cm'],
     'Acquired' => ['data_acquisizione' => '2020-01-02'],
@@ -139,6 +140,11 @@ $t->check($book($id)['lingua'] === 'italiano' && $book($id)['formato'] === 'cart
 $t->section('a cell with a value');
 $import(['Book Id' => (string) $id, 'Title' => $title, 'Page Count' => '99', 'Tags' => 'three']);
 $t->check((int) $book($id)['numero_pagine'] === 99 && $book($id)['parole_chiave'] === 'three', 'is written');
+
+$import(['Book Id' => (string) $id, 'Title' => $title, 'Dewey Wording' => 'French fiction']);
+$t->check($book($id)['dewey_wording'] === 'French fiction', 'the Dewey wording is written', json_encode($book($id)['dewey_wording']));
+$result = $import(['Title' => "{$prefix} New book", 'Dewey Wording' => 'Italian fiction']);
+$t->check($result['action'] === 'created' && $book((int) $result['id'])['dewey_wording'] === 'Italian fiction', 'on a new book too', json_encode($result));
 
 $t->section('the online lookup after the import');
 [$id, $title] = $mkBook('Described', ['descrizione' => 'My own text']);
