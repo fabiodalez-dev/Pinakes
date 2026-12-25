@@ -15,6 +15,7 @@
  *     skipped_authorities: list<array<string, mixed>>,
  *     updated_authorities?: list<array<string, mixed>>,
  *     xsd_errors?: list<string>,
+ *     warnings?: list<string>,
  *     errors: list<string>
  * }|null $result
  */
@@ -60,6 +61,17 @@ unset($workspaceHeader);
                 <ul class="mt-2 text-sm text-red-700 list-disc list-inside">
                     <?php foreach ($result['errors'] as $err): ?>
                         <li><?= $e($err) ?></li>
+                    <?php endforeach; ?>
+                </ul>
+            </div>
+        <?php endif; ?>
+
+        <?php if (!empty($result['warnings'])): ?>
+            <div class="bg-yellow-50 border border-yellow-200 p-4 mb-4 rounded-lg">
+                <p class="text-sm font-semibold text-yellow-800"><?= __("Avvisi sull'importazione") ?></p>
+                <ul class="mt-2 text-sm text-yellow-700 list-disc list-inside">
+                    <?php foreach ($result['warnings'] as $warning): ?>
+                        <li><?= $e($warning) ?></li>
                     <?php endforeach; ?>
                 </ul>
             </div>

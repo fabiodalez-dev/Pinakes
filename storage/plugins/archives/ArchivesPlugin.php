@@ -4088,6 +4088,7 @@ class ArchivesPlugin
             'updated_authorities' => [],
             'skipped_authorities' => [],
             'xsd_errors'          => [],
+            'warnings'            => [],
             'errors'              => [],
         ];
 
@@ -4168,14 +4169,30 @@ class ArchivesPlugin
                     $result['errors'][] = 'Failed to insert authority: ' . ($auth['authorised_form'] ?? '(no name)');
                 }
             }
+            $children = [];
             foreach ($importable as $record) {
+                if ($this->importedArkInUse($record)) {
+                    $record['ark_identifier'] = null;
+                    $result['warnings'][] = $record['reference_code'] . ': '
+                        . __('Identificatore ARK già utilizzato da un altro record.');
+                }
                 $upsert = $this->importArchivalUnitRecord($record);
+                if ($upsert['id'] > 0 && ($record['parent_ref'] ?? null) !== null) {
+                    $children[] = [$upsert['id'], (string) $record['reference_code'], $record['parent_ref']];
+                }
                 if ($upsert['action'] === 'inserted') {
                     $result['inserted'][] = ['id' => $upsert['id'], 'reference_code' => $record['reference_code'] ?? ''];
                 } elseif ($upsert['action'] === 'updated') {
                     $result['updated'][] = ['id' => $upsert['id'], 'reference_code' => $record['reference_code'] ?? ''];
                 } else {
                     $result['errors'][] = 'Failed to upsert: ' . ($record['reference_code'] ?? '(no ref)');
+                }
+            }
+            // Once every unit is in: a file may list a child before its parent.
+            foreach ($children as [$unitId, $referenceCode, $parentRef]) {
+                $problem = $this->linkImportedParent($unitId, $referenceCode, $parentRef);
+                if ($problem !== null) {
+                    $result['warnings'][] = $problem;
                 }
             }
             $result['success'] = (count($result['inserted']) + count($result['updated'])
@@ -5206,6 +5223,15 @@ class ArchivesPlugin
                 'local_classification' => $this->marcSub($fields, '088', 'a')
                                          ?? $this->marcSub($fields, '096', 'a'),
                 'published'            => $this->importedPublishedFlag($fields),
+                'predominant_dates'    => $this->importedText($this->marcSub($fields, '501', 'a'), 255),
+                'date_gaps'            => $this->importedText($this->marcSub($fields, '501', 'b'), 255),
+                'arrangement_system'   => $this->importedText($this->marcSub($fields, '512', 'c'), 255),
+                'originals_location'   => $this->importedText($this->marcSub($fields, '529', 'a'), 500),
+                'copies_location'      => $this->importedText($this->marcSub($fields, '529', 'b'), 500),
+                'physical_location'    => $this->importedText($this->marcSub($fields, '852', 'c'), 255),
+                'material_status'      => $this->importedStatus($this->marcSub($fields, '512', 'b')),
+                'registration_date'    => $this->importedDate($this->marcSub($fields, '512', 'a'))
+                                         ?? $this->importedDate($this->marcSub($fields, '001', 'd')),
                 'authority_links'      => $links,
             ];
         }
@@ -5432,8 +5458,9 @@ class ArchivesPlugin
     /**
      * Build an archival_unit payload from a MARC21 record — the reverse of
      * writeArchivalUnitMarc21Record(), so an export re-imports with its
-     * reference code, title, dates, level, extent, scope, notes and linked
-     * authorities (creator 1XX, subjects 6XX, other names 7XX).
+     * reference code, title, dates, level, extent, scope, notes, identifiers,
+     * parent (773) and linked authorities (creator 1XX, subjects 6XX, other
+     * names 7XX).
      * Returns null when reference code, title or level cannot be found.
      *
      * @param array<string, string>                    $control
@@ -5560,8 +5587,17 @@ class ArchivesPlugin
             'collection_name'      => $this->marcSub($fields, '852', 'b'),
             'local_classification' => $this->marcSub($fields, '090', 'a'),
             'published'            => $this->importedPublishedFlag($fields),
+            'predominant_dates'    => $this->importedText($this->marcSub($fields, '245', 'g'), 255),
+            // 500 is any general note in other catalogues' records.
+            'date_gaps'            => $this->isOwnMarc21Record($control, $fields)
+                ? $this->importedText($this->marcSub($fields, '500', 'a'), 255)
+                : null,
+            'arrangement_system'   => $this->importedText($this->marcSub($fields, '351', 'b'), 255),
+            'originals_location'   => $this->importedText($this->marcSub($fields, '535', 'a'), 500),
+            'copies_location'      => $this->importedText($this->marcSub($fields, '530', 'a'), 500),
+            'physical_location'    => $this->importedText($this->marcSub($fields, '852', 'c'), 255),
             'authority_links'      => $links,
-        ];
+        ] + $this->importedMarc21Actions($fields) + $this->importedMarc21Identifiers($fields);
     }
 
     /**
@@ -5639,6 +5675,151 @@ class ArchivesPlugin
             trim($control['003'] ?? ''),
         ], static fn(string $v): bool => $v !== ''));
         return $citation !== '' && $this->marcSub($fields, '524', 'a') === $citation;
+    }
+
+    /**
+     * The two 583 actions of the export: processed ($c registration date, $l
+     * status) and appraised ($z appraisal).
+     *
+     * @param array<string, list<array<string, string>>> $fields
+     * @return array{registration_date: ?string, material_status: ?string, appraisal: ?string}
+     */
+    private function importedMarc21Actions(array $fields): array
+    {
+        $out = ['registration_date' => null, 'material_status' => null, 'appraisal' => null];
+        foreach ($fields['583'] ?? [] as $action) {
+            $name = strtolower($action['a'] ?? '');
+            if ($name === 'processed') {
+                $out['registration_date'] ??= $this->importedDate($action['c'] ?? null);
+                $out['material_status'] ??= $this->importedStatus($action['l'] ?? null);
+            } elseif ($name === 'appraised') {
+                $out['appraisal'] ??= $this->importedText($action['z'] ?? null, 65535);
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * ARK (024), rights statement (540 $u) and parent unit (773 $w, written as
+     * "(INSTITUTION)REFERENCE") of a MARC21 record.
+     *
+     * @param array<string, list<array<string, string>>> $fields
+     * @return array{ark_identifier: ?string, rights_statement_url: ?string, parent_ref: ?array{0:string, 1:string}}
+     */
+    private function importedMarc21Identifiers(array $fields): array
+    {
+        $ark = null;
+        foreach ($this->marcSubAll($fields, '024', 'a') as $identifier) {
+            // As in the form: the resolver in front of an ARK is not part of it.
+            if (preg_match('#^(?:https?://[^/]+/)?(ark:/.+)$#i', $identifier, $m) === 1) {
+                $ark = $this->importedText($m[1], 255);
+                break;
+            }
+        }
+        $rights = $this->importedText($this->marcSub($fields, '540', 'u'), 500);
+        if ($rights !== null
+            && (preg_match('#^https?://#i', $rights) !== 1 || filter_var($rights, FILTER_VALIDATE_URL) === false)) {
+            $rights = null;
+        }
+        $parent = null;
+        if (preg_match('/^\((.+?)\)\s*(.+)$/', $this->marcSub($fields, '773', 'w') ?? '', $m) === 1) {
+            $parent = [$m[1], $m[2]];
+        }
+        return ['ark_identifier' => $ark, 'rights_statement_url' => $rights, 'parent_ref' => $parent];
+    }
+
+    /** A value that fits its column, or null: other catalogues' notes can be longer. */
+    private function importedText(?string $value, int $maxLength): ?string
+    {
+        $value = trim($value ?? '');
+        return $value !== '' && mb_strlen($value, 'UTF-8') <= $maxLength ? $value : null;
+    }
+
+    private function importedDate(?string $value): ?string
+    {
+        return preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', trim($value ?? ''), $m) === 1
+            && (int) $m[1] > 0
+            && checkdate((int) $m[2], (int) $m[3], (int) $m[1]) ? $m[0] : null;
+    }
+
+    private function importedStatus(?string $value): ?string
+    {
+        return in_array($value, ['unclassified', 'cataloguing', 'completed'], true) ? $value : null;
+    }
+
+    /**
+     * Put an imported unit under the parent its record names. Returns what to
+     * tell the user when that is not possible, null when it is done.
+     *
+     * @param array{0:string, 1:string} $parentRef institution and reference code
+     */
+    private function linkImportedParent(int $unitId, string $referenceCode, array $parentRef): ?string
+    {
+        [$institution, $parentCode] = $parentRef;
+        $problem = sprintf(
+            __('Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.'),
+            $parentCode,
+            $referenceCode
+        );
+        try {
+            $stmt = $this->db->prepare(
+                'SELECT id FROM archival_units
+                  WHERE institution_code = ? AND reference_code = ? AND deleted_at IS NULL LIMIT 1'
+            );
+            if ($stmt === false) {
+                return $problem;
+            }
+            $stmt->bind_param('ss', $institution, $parentCode);
+            $stmt->execute();
+            $res = $stmt->get_result();
+            $row = $res instanceof \mysqli_result ? $res->fetch_assoc() : null;
+            $stmt->close();
+            if (!is_array($row)) {
+                return $problem;
+            }
+            $parentId = (int) $row['id'];
+            if ($parentId === $unitId || $this->parentWouldCreateCycle($unitId, $parentId)) {
+                return $referenceCode . ': '
+                    . __("Un'unità archivistica non può essere spostata sotto uno dei propri discendenti.");
+            }
+            $upd = $this->db->prepare('UPDATE archival_units SET parent_id = ? WHERE id = ? AND deleted_at IS NULL');
+            if ($upd === false) {
+                return $problem;
+            }
+            $upd->bind_param('ii', $parentId, $unitId);
+            $upd->execute();
+            $upd->close();
+            return null;
+        } catch (\Throwable $e) {
+            SecureLogger::error('[Archives] import parent link failed: ' . $e->getMessage());
+            return $problem;
+        }
+    }
+
+    /**
+     * True when another unit, deleted ones included, already has this ARK. The
+     * column is unique: an upsert would take that unit for the one to update.
+     *
+     * @param array<string, mixed> $r
+     */
+    private function importedArkInUse(array $r): bool
+    {
+        if (($r['ark_identifier'] ?? null) === null) {
+            return false;
+        }
+        $stmt = $this->db->prepare(
+            'SELECT 1 FROM archival_units
+              WHERE ark_identifier = ? AND NOT (institution_code = ? AND reference_code = ?) LIMIT 1'
+        );
+        if ($stmt === false) {
+            return true;
+        }
+        $stmt->bind_param('sss', $r['ark_identifier'], $r['institution_code'], $r['reference_code']);
+        $stmt->execute();
+        $res = $stmt->get_result();
+        $inUse = $res instanceof \mysqli_result && $res->num_rows > 0;
+        $stmt->close();
+        return $inUse;
     }
 
     /**
@@ -5731,7 +5912,11 @@ class ArchivesPlugin
         // carry one leaves the unit's own value alone. Names come from this
         // list, never from the file.
         $optional = [];
-        foreach (['published'] as $column) {
+        foreach ([
+            'published', 'predominant_dates', 'date_gaps', 'arrangement_system', 'originals_location',
+            'copies_location', 'physical_location', 'material_status', 'registration_date', 'appraisal',
+            'ark_identifier', 'rights_statement_url',
+        ] as $column) {
             if (($r[$column] ?? null) !== null) {
                 $optional[$column] = (string) $r[$column];
             }

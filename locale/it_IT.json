@@ -9487,5 +9487,7 @@
   "Solo in catalogo": "Solo in catalogo",
   "Solo desiderati": "Solo desiderati",
   "Colonne predefinite": "Colonne predefinite",
-  "Authority completati con i dati del file: %d.": "Authority completati con i dati del file: %d."
+  "Authority completati con i dati del file: %d.": "Authority completati con i dati del file: %d.",
+  "Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.": "Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.",
+  "Avvisi sull'importazione": "Avvisi sull'importazione"
 }
