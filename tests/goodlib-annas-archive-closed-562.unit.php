@@ -33,9 +33,9 @@ $check = static function (bool $cond, string $label) use (&$failed, &$passed): v
 };
 
 $book = ['titolo' => 'La peste', 'autori' => [['nome' => 'Albert Camus']], 'autore_principale' => 'Albert Camus', 'isbn13' => '9788845247408'];
-$render = static function (GoodLibPlugin $plugin, string $method) use ($book): string {
+$render = static function (GoodLibPlugin $plugin, string $method, ?array $other = null) use ($book): string {
     ob_start();
-    $plugin->$method($book);
+    $plugin->$method($other ?? $book);
     return (string) ob_get_clean();
 };
 
@@ -65,7 +65,20 @@ try {
 
     $check($fresh()->saveSettings(['archive_enabled' => '1', 'show_admin' => '1']), 'the settings are saved');
     $html = $render($fresh(), 'renderAdminBadges');
-    $check(str_contains($html, 'https://archive.org/search?query=La+peste+Albert+Camus'), 'chosen, it is searched by title and author');
+    $check(str_contains($html, 'https://archive.org/search?query=La+peste+Albert+Camus+mediatype%3Atexts"'), 'chosen, it is searched by title and author, among the texts');
+    // The Internet Archive reads its query as a language: a "?" finds nothing,
+    // an open bracket or a slash is an error, a capital NOT excludes a word.
+    foreach ([
+        'Do Androids Dream of Electric Sheep?' => 'Do Androids Dream of Electric Sheep',
+        'AC/DC (vol. 1' => 'AC DC vol 1',
+        'To Have and Have NOT' => 'To Have and Have not',
+        "L'étranger" => "L'étranger",
+        'Notturno: storia' => 'Notturno storia',
+    ] as $title => $searched) {
+        $html = $render($fresh(), 'renderAdminBadges', ['titolo' => $title] + $book);
+        $check(str_contains($html, 'search?query=' . urlencode($searched . ' Albert Camus mediatype:texts') . '"'), "searched as words: {$title}");
+        $check(str_contains($html, htmlspecialchars($title, ENT_QUOTES, 'UTF-8') . ' Albert Camus'), "and shown as it is written: {$title}");
+    }
     $check(!str_contains($html, 'z-lib') && !str_contains($html, 'gutenberg'), 'and what was switched off is gone');
     $check(stripos($fresh()->renderSettingsHtml(), 'anna') === false, "the settings do not offer Anna's Archive");
 } finally {

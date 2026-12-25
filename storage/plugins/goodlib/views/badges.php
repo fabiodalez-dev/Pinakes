@@ -26,7 +26,16 @@ $context = $context ?? 'frontend';
         // Internet Archive and Gutenberg: always use title+author (ISBN search not supported)
         $useIsbn = $isbn !== '' && $key === 'zlib';
         $searchTerm = $useIsbn ? $isbn : $query;
-        $encodedTerm = urlencode($searchTerm);
+        $sentTerm = $searchTerm;
+        if ($key === 'archive') {
+            // The Internet Archive reads the query as a search language, where
+            // "?", brackets, slashes and capital AND/OR/NOT are commands: only
+            // the words are sent, and only texts are asked for.
+            $words = trim((string) preg_replace('/[^\p{L}\p{M}\p{N}\'’]+/u', ' ', $query));
+            $words = (string) preg_replace_callback('/\b(?:AND|OR|NOT|TO)\b/u', static fn (array $m): string => strtolower($m[0]), $words);
+            $sentTerm = ($words !== '' ? $words : $isbn) . ' mediatype:texts';
+        }
+        $encodedTerm = urlencode($sentTerm);
       ?>
       <a href="<?= htmlspecialchars(sprintf($source['url'], $encodedTerm), ENT_QUOTES, 'UTF-8') ?>"
          target="_blank"
