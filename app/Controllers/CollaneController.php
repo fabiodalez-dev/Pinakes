@@ -607,6 +607,7 @@ class CollaneController
         // canonical availability projection are one logical write.
         $parentId = 0;
         $linkedCount = 0;
+        $renumbered = [];
         $db->begin_transaction();
         try {
             // Zero copies, but is_desiderata defaults to 0, so the parent work
@@ -636,10 +637,18 @@ class CollaneController
                 static fn(array $row): bool => (int) ($row['id'] ?? 0) !== $parentId
             ));
             if ($rows !== []) {
+                // The number in a series is free text, that of a volume an
+                // integer: "Special" or "12bis" gets a free one, as a book
+                // without a number does, and is named in the message.
+                $volumeNumber = static function (array $row): ?int {
+                    $number = trim((string) ($row['numero_serie'] ?? ''));
+                    return ctype_digit($number) && strlen($number) <= 9 && (int) $number >= 1 && (int) $number <= 65535 ? (int) $number : null;
+                };
                 $usedNumbers = [];
                 foreach ($rows as $row) {
-                    if (!empty($row['numero_serie'])) {
-                        $usedNumbers[(int) $row['numero_serie']] = true;
+                    $num = $volumeNumber($row);
+                    if ($num !== null) {
+                        $usedNumbers[$num] = true;
                     }
                 }
 
@@ -650,9 +659,8 @@ class CollaneController
                 $nextFree = 1;
                 foreach ($rows as $row) {
                     $bookId = (int) $row['id'];
-                    if (!empty($row['numero_serie'])) {
-                        $num = (int) $row['numero_serie'];
-                    } else {
+                    $num = $volumeNumber($row);
+                    if ($num === null) {
                         while (isset($usedNumbers[$nextFree])) {
                             $nextFree++;
                         }
@@ -664,6 +672,9 @@ class CollaneController
                     $stmtInsert->execute();
                     if ($stmtInsert->affected_rows > 0) {
                         $linkedCount++;
+                        if ($volumeNumber($row) === null && trim((string) ($row['numero_serie'] ?? '')) !== '') {
+                            $renumbered[] = sprintf('%s → %d', trim((string) $row['numero_serie']), $num);
+                        }
                     }
                 }
                 $stmtInsert->close();
@@ -687,6 +698,9 @@ class CollaneController
         \App\Support\ContentCache::booksChanged();
 
         $_SESSION['success_message'] = sprintf(__('Opera "%s" creata con %d volumi'), $parentTitle, $linkedCount);
+        if ($renumbered !== []) {
+            $_SESSION['success_message'] .= '. ' . sprintf(__('Numeri di volume da controllare: %s'), implode(', ', $renumbered));
+        }
         return $response->withHeader('Location', url('/admin/books/' . $parentId))->withStatus(302);
     }
 }
