@@ -41,8 +41,6 @@ $check($plugin::resolveDomain('zlib_domain', 'z-lib.gd') === '1lib.sk', 'a store
 $check($plugin::resolveDomain('zlib_domain', ' Z-LIB.GD ') === '1lib.sk', 'the move ignores case and spaces');
 $check($plugin::resolveDomain('zlib_domain', 'z-lib.fm') === 'z-lib.fm', 'another preset is kept');
 $check($plugin::resolveDomain('zlib_domain', 'z-lib.custom.test:8443') === 'z-lib.custom.test:8443', 'a custom mirror is kept');
-$check($plugin::resolveDomain('anna_domain', 'annas-archive.gl') === 'annas-archive.gl', "Anna's Archive is unaffected");
-$check($plugin::resolveDomain('anna_domain', null) === 'annas-archive.gd', "Anna's Archive default unchanged");
 
 $settingsView = (string) file_get_contents($root . '/storage/plugins/goodlib/views/settings.php');
 preg_match('#<datalist id="zlib_domain_options">(.*?)</datalist>#s', $settingsView, $m);

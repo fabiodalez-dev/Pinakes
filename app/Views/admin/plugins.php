@@ -290,12 +290,11 @@ unset($workspaceHeader);
                                         class="px-4 py-2 bg-gray-100 text-gray-900 border border-gray-300 rounded-lg hover:bg-gray-200 transition-all duration-200 text-sm font-medium"
                                         data-plugin-id="<?= (int)$plugin['id'] ?>"
                                         data-settings-url="<?= htmlspecialchars(url('/admin/plugins/' . (int) $plugin['id'] . '/settings'), ENT_QUOTES, 'UTF-8') ?>"
-                                        data-goodlib-anna="<?= ($goodlibSettings['anna_enabled'] ?? '1') === '1' ? '1' : '0' ?>"
+                                        data-goodlib-archive="<?= ($goodlibSettings['archive_enabled'] ?? '0') === '1' ? '1' : '0' ?>"
                                         data-goodlib-zlib="<?= ($goodlibSettings['zlib_enabled'] ?? '1') === '1' ? '1' : '0' ?>"
                                         data-goodlib-gutenberg="<?= ($goodlibSettings['gutenberg_enabled'] ?? '1') === '1' ? '1' : '0' ?>"
                                         data-goodlib-frontend="<?= ($goodlibSettings['show_frontend'] ?? '1') === '1' ? '1' : '0' ?>"
                                         data-goodlib-admin="<?= ($goodlibSettings['show_admin'] ?? '1') === '1' ? '1' : '0' ?>"
-                                        data-goodlib-anna-domain="<?= HtmlHelper::e($goodlibSettings['anna_domain'] ?? 'annas-archive.gd') ?>"
                                         data-goodlib-zlib-domain="<?= htmlspecialchars($goodlibZlibDomain, ENT_QUOTES, 'UTF-8') ?>"
                                         data-pk-action="plugins-open-goodlib">
                                         <i class="fas fa-cog mr-1"></i>
@@ -766,9 +765,9 @@ unset($workspaceHeader);
                             <span class="pk-setting-icon">
                                 <i class="fas fa-book-open"></i>
                             </span>
-                            <span class="text-sm font-medium text-gray-700"><?= __("Anna's Archive") ?></span>
+                            <span class="text-sm font-medium text-gray-700"><?= __("Internet Archive") ?></span>
                         </div>
-                        <input type="checkbox" id="goodlib_anna" class="w-4 h-4 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500">
+                        <input type="checkbox" id="goodlib_archive" class="w-4 h-4 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500">
                     </label>
                     <label class="pk-setting-row cursor-pointer">
                         <div class="flex items-center gap-3">
@@ -832,22 +831,6 @@ unset($workspaceHeader);
                 <p class="text-xs text-gray-500 mb-3"><?= __("Questi siti cambiano dominio spesso. Seleziona un mirror funzionante.") ?></p>
                 <div class="space-y-3">
                     <div class="min-w-0">
-                        <label for="goodlib_anna_domain_select" class="text-sm font-medium text-gray-700 block mb-1"><?= __("Anna's Archive") ?></label>
-                        <select id="goodlib_anna_domain_select" class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-indigo-500 focus:border-indigo-500" data-pk-action="plugins-goodlib-domain" data-source="anna">
-                            <option value="annas-archive.gd">annas-archive.gd</option>
-                            <option value="annas-archive.gl">annas-archive.gl</option>
-                            <option value="annas-archive.pk">annas-archive.pk</option>
-                            <option value="__custom__"><?= __("Dominio personalizzato...") ?></option>
-                        </select>
-                        <input
-                            id="goodlib_anna_domain_custom"
-                            class="hidden mt-2 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-indigo-500 focus:border-indigo-500"
-                            placeholder="annas-archive.example.org"
-                            autocomplete="off"
-                            spellcheck="false">
-                        <p class="mt-2 text-xs text-gray-500"><?= __("Puoi scegliere un mirror suggerito oppure selezionare dominio personalizzato.") ?></p>
-                    </div>
-                    <div class="min-w-0">
                         <label for="goodlib_zlib_domain_select" class="text-sm font-medium text-gray-700 block mb-1"><?= __("Z-Library") ?></label>
                         <select id="goodlib_zlib_domain_select" class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-indigo-500 focus:border-indigo-500" data-pk-action="plugins-goodlib-domain" data-source="zlib">
                             <option value="1lib.sk">1lib.sk</option>
@@ -882,7 +865,6 @@ unset($workspaceHeader);
 <script<?= csp_nonce_attr() ?>>
     const csrfToken = <?= json_encode(\App\Support\Csrf::ensureToken(), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     const GOODLIB_DOMAIN_PRESETS = {
-        anna: ['annas-archive.gd', 'annas-archive.gl', 'annas-archive.pk'],
         zlib: ['1lib.sk', 'z-lib.gl', 'z-lib.fm', 'z-library.ec', 'zliba.ru'],
     };
 
@@ -1905,12 +1887,11 @@ unset($workspaceHeader);
         const modal = document.getElementById('goodlibModal');
         document.getElementById('goodlibPluginId').value = btn.dataset.pluginId;
         document.getElementById('goodlibSettingsUrl').value = btn.dataset.settingsUrl || '';
-        document.getElementById('goodlib_anna').checked = btn.dataset.goodlibAnna === '1';
+        document.getElementById('goodlib_archive').checked = btn.dataset.goodlibArchive === '1';
         document.getElementById('goodlib_zlib').checked = btn.dataset.goodlibZlib === '1';
         document.getElementById('goodlib_gutenberg').checked = btn.dataset.goodlibGutenberg === '1';
         document.getElementById('goodlib_frontend').checked = btn.dataset.goodlibFrontend === '1';
         document.getElementById('goodlib_admin').checked = btn.dataset.goodlibAdmin === '1';
-        setGoodLibDomainField('anna', btn.dataset.goodlibAnnaDomain || 'annas-archive.gd');
         setGoodLibDomainField('zlib', btn.dataset.goodlibZlibDomain || '1lib.sk');
         modal.classList.remove('hidden');
     }
@@ -1931,12 +1912,11 @@ unset($workspaceHeader);
 
         const formData = new FormData();
         formData.append('csrf_token', csrfToken);
-        formData.append('settings[anna_enabled]', document.getElementById('goodlib_anna').checked ? '1' : '0');
+        formData.append('settings[archive_enabled]', document.getElementById('goodlib_archive').checked ? '1' : '0');
         formData.append('settings[zlib_enabled]', document.getElementById('goodlib_zlib').checked ? '1' : '0');
         formData.append('settings[gutenberg_enabled]', document.getElementById('goodlib_gutenberg').checked ? '1' : '0');
         formData.append('settings[show_frontend]', document.getElementById('goodlib_frontend').checked ? '1' : '0');
         formData.append('settings[show_admin]', document.getElementById('goodlib_admin').checked ? '1' : '0');
-        formData.append('settings[anna_domain]', getGoodLibDomainValue('anna'));
         formData.append('settings[zlib_domain]', getGoodLibDomainValue('zlib'));
 
         try {
@@ -1948,13 +1928,12 @@ unset($workspaceHeader);
             if (data.success) {
                 const configBtn = document.querySelector('[data-plugin-id="' + pluginId + '"][data-pk-action="plugins-open-goodlib"]');
                 if (configBtn) {
-                    configBtn.dataset.goodlibAnna = document.getElementById('goodlib_anna').checked ? '1' : '0';
+                    configBtn.dataset.goodlibArchive = document.getElementById('goodlib_archive').checked ? '1' : '0';
                     configBtn.dataset.goodlibZlib = document.getElementById('goodlib_zlib').checked ? '1' : '0';
                     configBtn.dataset.goodlibGutenberg = document.getElementById('goodlib_gutenberg').checked ? '1' : '0';
                     configBtn.dataset.goodlibFrontend = document.getElementById('goodlib_frontend').checked ? '1' : '0';
                     configBtn.dataset.goodlibAdmin = document.getElementById('goodlib_admin').checked ? '1' : '0';
                     // Use normalized domains from server response (strips scheme/path/query)
-                    configBtn.dataset.goodlibAnnaDomain = (data.data && data.data.anna_domain) || getGoodLibDomainValue('anna');
                     configBtn.dataset.goodlibZlibDomain = (data.data && data.data.zlib_domain) || getGoodLibDomainValue('zlib');
                 }
                 closeGoodLibModal();

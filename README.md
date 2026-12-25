@@ -350,7 +350,7 @@ Plugins support encrypted secrets and isolated configuration. Install via ZIP up
 - **Open Library** — Metadata scraping from Open Library + Google Books API; the default scraper
 - **API Book Scraper** — External ISBN enrichment via configurable REST endpoints
 - **Discogs / MusicBrainz / Deezer** — Music scrapers for CDs, LPs, vinyls, cassettes (barcode + title lookup, Cover Art Archive HD jackets, tracklists, label info)
-- **GoodLib** — One-click cross-search badges on the book detail page (Anna's Archive, Z-Library, Project Gutenberg)
+- **GoodLib** — One-click cross-search badges on the book detail page (Internet Archive, Z-Library, Project Gutenberg)
 - **VIAF Authority Control** — Links authors to VIAF/ISNI authority records with confidence scoring + W3C reconciliation API
 
 *Interoperability protocols*
@@ -591,7 +591,7 @@ Lightweight music search backed by the Deezer API — no token required.
 
 Adds one-click cross-search badges to the public book detail page.
 
-- **Targets**: Anna's Archive, Z-Library, Project Gutenberg
+- **Targets**: Internet Archive, Z-Library, Project Gutenberg
 - **Use case**: when a library wants to point patrons at legitimate open-access full-text sources alongside its own catalogue
 - **Inspired by**: the GoodLib browser extension
 - **Activation**: opt-in — disabled by default since not every library wants to surface third-party shadow-library links
