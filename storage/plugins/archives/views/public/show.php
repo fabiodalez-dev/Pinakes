@@ -64,16 +64,7 @@ $archiveBase = \App\Support\RouteTranslator::route('archives') ?: '/archive';
 $unitUrl = static fn(int $id, string $title): string => url($archiveBase . '/' . slugify_text($title) . '-' . $id);
 $level = (string) $row['level'];
 $icon = $levelIcon[$level] ?? 'fa-archive';
-$dateLabel = static function (array $r): string {
-    if (empty($r['date_start'])) {
-        return '';
-    }
-    $label = (string) $r['date_start'];
-    if (!empty($r['date_end']) && $r['date_end'] !== $r['date_start']) {
-        $label .= '–' . (string) $r['date_end'];
-    }
-    return $label;
-};
+$dateLabel = static fn(array $r): string => \App\Plugins\Archives\ArchivesPlugin::dateRange($r);
 $dateRange = $dateLabel($row);
 $title = (string) $row['constructed_title'];
 $refCode = (string) ($row['reference_code'] ?? '');
@@ -214,9 +205,7 @@ $schema = [
     'url'         => $canonicalSelf,
     'description' => (string) ($row['scope_content'] ?? ''),
     'inLanguage'  => (string) ($row['language_codes'] ?? ''),
-    'temporalCoverage' => !empty($row['date_start'])
-        ? ((string) $row['date_start'] . (!empty($row['date_end']) && $row['date_end'] !== $row['date_start'] ? '/' . (string) $row['date_end'] : ''))
-        : null,
+    'temporalCoverage' => \App\Plugins\Archives\ArchivesPlugin::dateRange($row, '/', '..') ?: null,
     'holdingArchive' => [
         '@type' => 'ArchiveOrganization',
         'identifier' => (string) ($row['institution_code'] ?? ''),

@@ -9494,5 +9494,11 @@
   "Solo per opere in più volumi vendute con un unico ISBN: scrivilo qui in ogni volume. Lascia vuoto per tutti gli altri libri.": "Only for multi-volume sets sold with a single ISBN: enter it here on every volume. Leave empty for all other books.",
   "Oppure è un volume diverso, venduto con lo stesso ISBN? Avrà una scheda, copie e prestiti suoi.": "Or is it a different volume, sold with the same ISBN? It will have its own record, copies and loans.",
   "È un altro volume della stessa opera": "It is another volume of the same set",
-  "Riga non importata: più volumi del catalogo hanno questo ISBN e la riga non dice quale. Indica il titolo del volume o il numero di serie.": "Row not imported: several volumes in the catalogue have this ISBN and the row does not say which one. Give the title of the volume or its series number."
+  "Riga non importata: più volumi del catalogo hanno questo ISBN e la riga non dice quale. Indica il titolo del volume o il numero di serie.": "Row not imported: several volumes in the catalogue have this ISBN and the row does not say which one. Give the title of the volume or its series number.",
+  "Authority completati con i dati del file: %d.": "Authorities completed with the data in the file: %d.",
+  "Le unità sono state importate, ma un altro import sta modificando la gerarchia: ripeti l'import per collegarle alle unità superiori.": "The units were imported, but another import is changing the hierarchy: repeat the import to link them to their parent units.",
+  "La gerarchia è in corso di modifica da un'altra operazione: riprova tra qualche secondo.": "Another operation is changing the hierarchy: try again in a few seconds.",
+  "Unità eliminata durante l'import: il collegamento non è stato impostato.": "Unit deleted during the import: the link was not set.",
+  "Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.": "Parent unit %1$s not found for %2$s: the link was not set.",
+  "Avvisi sull'importazione": "Import notices"
 }

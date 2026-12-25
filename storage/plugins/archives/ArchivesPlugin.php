@@ -9,6 +9,7 @@ namespace App\Plugins\Archives;
 // wrapper.php and there is no PSR-4 autoloader scope for plugin classes.
 require_once __DIR__ . '/RicJsonLdBuilder.php';
 
+use App\Support\DbAtomic;
 use App\Support\HookManager;
 use App\Support\SecureLogger;
 use mysqli;
@@ -1796,7 +1797,38 @@ class ArchivesPlugin
 
         $values = $this->extractArchivalUnitPayload($request);
         $errors = $this->validateArchivalUnit($values, $id);
+        if ($values['parent_id'] === null) {
+            return $this->saveArchivalUnit($response, $id, $existing, $values, $errors);
+        }
 
+        // Nobody else moves units between the check of the tree and the
+        // writing: see linkImportedParents().
+        $lock = null;
+        try {
+            $lock = $this->acquireTreeLock();
+        } catch (\Throwable $e) {
+            SecureLogger::error('[Archives] tree lock failed: ' . $e->getMessage());
+        }
+        if ($lock === null) {
+            $errors['parent_id'] = __("La gerarchia è in corso di modifica da un'altra operazione: riprova tra qualche secondo.");
+            return $this->renderArchivalForm($response, 'edit', $id, $values, $errors);
+        }
+        try {
+            return $this->saveArchivalUnit($response, $id, $existing, $values, $errors);
+        } finally {
+            $this->releaseTreeLock($lock);
+        }
+    }
+
+    /**
+     * The second half of updateAction(): the place in the tree, then the UPDATE.
+     *
+     * @param array<string, mixed> $existing
+     * @param array<string, mixed> $values
+     * @param array<string, string> $errors
+     */
+    private function saveArchivalUnit(ResponseInterface $response, int $id, array $existing, array $values, array $errors): ResponseInterface
+    {
         // Extra safeguard: prevent cycles in the hierarchy. Besides the
         // direct self-parent case, an editor could still pick a *descendant*
         // as parent — e.g. A→B→C then assign A.parent_id = C, producing a
@@ -3959,74 +3991,78 @@ class ArchivesPlugin
 
     /**
      * GET /admin/archives/export.xml?ids=1,2,3 — bulk export. Without `ids`,
-     * exports all non-deleted archival_units (capped at 1000).
+     * exports all non-deleted archival_units.
      */
     public function exportCollectionAction(
         ServerRequestInterface $request,
         ResponseInterface $response
     ): ResponseInterface {
-        $params = $request->getQueryParams();
-        $idsParam = (string) ($params['ids'] ?? '');
-        $ids = [];
-        if ($idsParam !== '') {
-            foreach (explode(',', $idsParam) as $raw) {
-                $n = (int) trim($raw);
-                if ($n > 0) { $ids[] = $n; }
-            }
-        }
-
-        $rows = [];
-        if (empty($ids)) {
-            $result = $this->db->query(
-                "SELECT * FROM archival_units WHERE deleted_at IS NULL
-                  ORDER BY FIELD(level,'fonds','series','file','item'), reference_code
-                  LIMIT 1000"
-            );
-            if ($result instanceof \mysqli_result) {
-                while ($r = $result->fetch_assoc()) { $rows[] = $r; }
-                $result->free();
-            }
-        } else {
-            $placeholders = implode(',', array_fill(0, count($ids), '?'));
-            $stmt = $this->db->prepare(
-                "SELECT * FROM archival_units
-                  WHERE id IN ($placeholders) AND deleted_at IS NULL
-                  ORDER BY FIELD(level,'fonds','series','file','item'), reference_code"
-            );
-            if ($stmt !== false) {
-                $types = str_repeat('i', count($ids));
-                $stmt->bind_param($types, ...$ids);
-                $stmt->execute();
-                $result = $stmt->get_result();
-                if ($result instanceof \mysqli_result) {
-                    while ($r = $result->fetch_assoc()) { $rows[] = $r; }
-                    $result->free();
-                }
-                $stmt->close();
-            }
-        }
-
-        $unitIds = array_map(fn(array $r): int => (int) $r['id'], $rows);
-        $authoritiesMap = $this->fetchAuthoritiesForUnits($unitIds);
-
         $danmarc = $this->wantsDanmarc($request);
         $xw = new \XMLWriter();
         $xw->openMemory();
         $xw->setIndent(true);
         $xw->startDocument('1.0', 'UTF-8');
         $xw->startElementNs(null, 'collection', self::MARC21_NS);
-        foreach ($rows as $row) {
-            $auth = $authoritiesMap[(int) $row['id']] ?? [];
-            if ($danmarc) {
-                $this->writeArchivalUnitDanmarcRecord($xw, $row, $auth);
-            } else {
-                $this->writeArchivalUnitMarc21Record($xw, $row, $auth);
+        foreach ($this->exportUnitBatches($request) as $rows) {
+            $authoritiesMap = $this->fetchAuthoritiesForUnits(array_map(static fn(array $r): int => (int) $r['id'], $rows));
+            foreach ($rows as $row) {
+                $auth = $authoritiesMap[(int) $row['id']] ?? [];
+                if ($danmarc) {
+                    $this->writeArchivalUnitDanmarcRecord($xw, $row, $auth);
+                } else {
+                    $this->writeArchivalUnitMarc21Record($xw, $row, $auth);
+                }
             }
+            $response->getBody()->write($xw->outputMemory());
         }
         $xw->endElement();
         $xw->endDocument();
 
         return $this->xmlResponse($response, $xw->outputMemory(), 'archives_export.xml');
+    }
+
+    /** Units a bulk export reads at a time. */
+    private const EXPORT_BATCH = 500;
+
+    /**
+     * The live units a bulk export covers, in batches: the ones in `?ids=1,2,3`
+     * or, without it, all of them. Fonds first, then by reference code.
+     *
+     * The ids are listed once up front, so a unit added or removed while the
+     * file is being written cannot shift the batches.
+     *
+     * @return \Generator<int, list<array<string, mixed>>>
+     */
+    private function exportUnitBatches(ServerRequestInterface $request): \Generator
+    {
+        $order = " ORDER BY FIELD(level,'fonds','series','file','item'), reference_code, id";
+        $idsParam = (string) ($request->getQueryParams()['ids'] ?? '');
+        $wanted = array_values(array_filter(
+            array_map(static fn(string $raw): int => (int) trim($raw), explode(',', $idsParam)),
+            static fn(int $id): bool => $id > 0
+        ));
+        $where = 'deleted_at IS NULL';
+        if ($wanted !== []) {
+            // Integers only (cast above).
+            $where .= ' AND id IN (' . implode(',', $wanted) . ')';
+        }
+        $ids = [];
+        $result = $this->db->query('SELECT id FROM archival_units WHERE ' . $where . $order);
+        if ($result instanceof \mysqli_result) {
+            while ($r = $result->fetch_assoc()) { $ids[] = (int) $r['id']; }
+            $result->free();
+        }
+        foreach (array_chunk($ids, self::EXPORT_BATCH) as $chunk) {
+            $rows = [];
+            $result = $this->db->query(
+                'SELECT * FROM archival_units WHERE id IN (' . implode(',', $chunk) . ') AND deleted_at IS NULL' . $order
+            );
+            if ($result instanceof \mysqli_result) {
+                while ($r = $result->fetch_assoc()) { $rows[] = $r; }
+                $result->free();
+            }
+            yield $rows;
+        }
     }
 
     /**
@@ -4056,9 +4092,9 @@ class ArchivesPlugin
      * (phase 4b). Bibliographic records UPSERT by (institution_code, reference_code)
      * so re-importing an exported file is idempotent — already-present rows
      * report as "updated" and never trigger a duplicate-key error. Authorities
-     * INSERT only (no natural key to UPSERT against in ISAAR), so duplicate
-     * authority names from re-import are reported as "skipped" via a
-     * pre-check on (type, authorised_form).
+     * have no natural key to UPSERT against in ISAAR: one that is already
+     * there with the same (type, authorised_form) only has its empty fields
+     * filled, and is reported as "skipped" when there was nothing to fill.
      */
     public function importSubmitAction(
         ServerRequestInterface $request,
@@ -4075,13 +4111,17 @@ class ArchivesPlugin
             'dry_run'             => $dryRun,
             'strict_xsd'          => $strictXsd,
             'parsed'              => [],
+            'unit_status'         => [], // index in parsed => inserted | updated
+            'authority_status'    => [], // index in parsed_authorities => inserted | updated | skipped
             'parsed_authorities'  => [],
             'inserted'            => [],
             'updated'             => [],
             'skipped'             => [],
             'inserted_authorities'=> [],
+            'updated_authorities' => [],
             'skipped_authorities' => [],
             'xsd_errors'          => [],
+            'warnings'            => [],
             'errors'              => [],
         ];
 
@@ -4118,11 +4158,64 @@ class ArchivesPlugin
         $result['parsed']             = $parsed['records']     ?? [];
         $result['parsed_authorities'] = $parsed['authorities'] ?? [];
 
+        // Told apart before anything is written, so the dry run shows it too.
+        $importable = [];
+        foreach ($result['parsed'] as $index => $record) {
+            $dateError = $this->importedDateError($record);
+            if ($dateError === null) {
+                $importable[$index] = $record;
+            } else {
+                $result['errors'][] = ($record['reference_code'] ?? '(no ref)') . ': ' . $dateError;
+            }
+        }
+
         if (!$dryRun) {
-            foreach ($result['parsed'] as $record) {
-                $upsert = $this->upsertImportedArchivalUnit($record);
-                if ($upsert['id'] > 0 && !empty($record['authority_links']) && is_array($record['authority_links'])) {
-                    $this->linkImportedAuthorities($upsert['id'], $record['authority_links']);
+            // Before the units: a name linked first would be created bare, and
+            // its full record then taken for a duplicate.
+            foreach ($result['parsed_authorities'] as $index => $auth) {
+                $completed = false;
+                try {
+                    $existing = $this->findAuthorityByName(
+                        (string) $auth['type'],
+                        (string) $auth['authorised_form']
+                    );
+                    $newId = $existing === null ? $this->insertImportedAuthority($auth) : 0;
+                    $completed = $existing !== null && $this->completeImportedAuthority($existing, $auth);
+                } catch (\Throwable $e) {
+                    SecureLogger::error('[Archives] authority import failed: ' . $e->getMessage());
+                    $existing = null;
+                    $newId = 0;
+                }
+                if ($existing !== null) {
+                    $result['authority_status'][$index] = $completed ? 'updated' : 'skipped';
+                    $result[$completed ? 'updated_authorities' : 'skipped_authorities'][] = [
+                        'id'              => $existing,
+                        'authorised_form' => $auth['authorised_form'],
+                    ];
+                    continue;
+                }
+                if ($newId > 0) {
+                    $result['authority_status'][$index] = 'inserted';
+                    $result['inserted_authorities'][] = [
+                        'id'              => $newId,
+                        'authorised_form' => $auth['authorised_form'],
+                    ];
+                } else {
+                    $result['errors'][] = 'Failed to insert authority: ' . ($auth['authorised_form'] ?? '(no name)');
+                }
+            }
+            $children = [];
+            foreach ($importable as $index => $record) {
+                $upsert = $this->importArchivalUnitRecord($record);
+                if ($upsert['ark_in_use']) {
+                    $result['warnings'][] = $record['reference_code'] . ': '
+                        . __('Identificatore ARK già utilizzato da un altro record.');
+                }
+                if ($upsert['action'] !== 'failed') {
+                    $result['unit_status'][$index] = $upsert['action'];
+                }
+                if ($upsert['id'] > 0 && ($record['parent_ref'] ?? null) !== null) {
+                    $children[] = [$upsert['id'], (string) $record['reference_code'], $record['parent_ref']];
                 }
                 if ($upsert['action'] === 'inserted') {
                     $result['inserted'][] = ['id' => $upsert['id'], 'reference_code' => $record['reference_code'] ?? ''];
@@ -4132,36 +4225,38 @@ class ArchivesPlugin
                     $result['errors'][] = 'Failed to upsert: ' . ($record['reference_code'] ?? '(no ref)');
                 }
             }
-            foreach ($result['parsed_authorities'] as $auth) {
-                $existing = $this->findAuthorityByName(
-                    (string) $auth['type'],
-                    (string) $auth['authorised_form']
-                );
-                if ($existing !== null) {
-                    $result['skipped_authorities'][] = [
-                        'id'              => $existing,
-                        'authorised_form' => $auth['authorised_form'],
-                    ];
-                    continue;
-                }
-                $newId = $this->insertImportedAuthority($auth);
-                if ($newId > 0) {
-                    $result['inserted_authorities'][] = [
-                        'id'              => $newId,
-                        'authorised_form' => $auth['authorised_form'],
-                    ];
-                } else {
-                    $result['errors'][] = 'Failed to insert authority: ' . ($auth['authorised_form'] ?? '(no name)');
-                }
-            }
+            // Once every unit is in: a file may list a child before its parent.
+            array_push($result['warnings'], ...$this->linkImportedParents($children));
             $result['success'] = (count($result['inserted']) + count($result['updated'])
-                                + count($result['inserted_authorities'])) > 0
+                                + count($result['inserted_authorities']) + count($result['updated_authorities'])) > 0
                               || empty($result['errors']);
         } else {
             $result['success'] = true;
         }
         return $this->renderView($response, 'import', ['result' => $result]);
     }
+
+    /**
+     * specific_material → danMARC2 / ABA 009 *a *g, read back by *g. The
+     * codes are the ones SPECIFIC_MATERIALS names; xx is "other".
+     */
+    private const DANMARC2_MATERIALS = [
+        'text'       => ['a' => 'b', 'g' => 'bf'],
+        'photograph' => ['a' => 'g', 'g' => 'hf'],
+        'poster'     => ['a' => 'g', 'g' => 'hp'],
+        'postcard'   => ['a' => 'g', 'g' => 'hm'],
+        'drawing'    => ['a' => 'g', 'g' => 'hd'],
+        'audio'      => ['a' => 'l', 'g' => 'lm'],
+        'video'      => ['a' => 'v', 'g' => 'vm'],
+        'other'      => ['a' => 'x', 'g' => 'xx'],
+        'map'        => ['a' => 'g', 'g' => 'hk'],
+        'picture'    => ['a' => 'g', 'g' => 'hb'],
+        'object'     => ['a' => 'x', 'g' => 'ho'],
+        'film'       => ['a' => 'v', 'g' => 'lf'],
+        'microform'  => ['a' => 'b', 'g' => 'bm'],
+        'electronic' => ['a' => 'x', 'g' => 'le'],
+        'mixed'      => ['a' => 'x', 'g' => 'zz'],
+    ];
 
     /**
      * Emit one <record type="Bibliographic"> for an archival_unit in the
@@ -4190,19 +4285,9 @@ class ArchivesPlugin
 
         // 009 — material designation. 'b' = bibliographic archival text,
         // 'g' = two-dimensional image (ABA billedmarc 009*a convention).
-        // Subfield *g carries the granular type: hf/hp/hm/hd/lm/vm per ABA.
-        $materialMap = [
-            'text'       => ['a' => 'b', 'g' => 'bf'],
-            'photograph' => ['a' => 'g', 'g' => 'hf'],
-            'poster'     => ['a' => 'g', 'g' => 'hp'],
-            'postcard'   => ['a' => 'g', 'g' => 'hm'],
-            'drawing'    => ['a' => 'g', 'g' => 'hd'],
-            'audio'      => ['a' => 'l', 'g' => 'lm'],
-            'video'      => ['a' => 'v', 'g' => 'vm'],
-            'other'      => ['a' => 'x', 'g' => 'xx'],
-        ];
+        // Subfield *g carries the granular type (DANMARC2_MATERIALS).
         $spec = (string) ($row['specific_material'] ?? 'text');
-        $this->writeMarcDatafield($xw, '009', $materialMap[$spec] ?? $materialMap['text']);
+        $this->writeMarcDatafield($xw, '009', self::DANMARC2_MATERIALS[$spec] ?? self::DANMARC2_MATERIALS['text']);
 
         $this->writeMarcDatafield($xw, '001', [
             'a' => (string) ($row['reference_code'] ?? ''),
@@ -4238,11 +4323,8 @@ class ArchivesPlugin
         if (!empty($row['publisher']))         { $sub245['f'] = (string) $row['publisher']; }
         if ($spec !== 'text')                  { $sub245['m'] = '[' . $spec . ']'; }
         $this->writeMarcDatafield($xw, '245', $sub245);
-        if (!empty($row['date_start'])) {
-            $dateText = (string) $row['date_start']
-                . (!empty($row['date_end']) && $row['date_end'] !== $row['date_start']
-                    ? '-' . (string) $row['date_end']
-                    : '');
+        $dateText = self::dateRange($row, '-');
+        if ($dateText !== '') {
             $this->writeMarcDatafield($xw, '260', ['c' => $dateText]);
         }
         // 300 — physical description. *a = extent (free text), *b = color mode,
@@ -4308,11 +4390,23 @@ class ArchivesPlugin
                 'a' => (string) ($auth['authorised_form'] ?? ''),
                 'd' => (string) ($auth['dates_of_existence'] ?? ''),
                 'e' => (string) ($auth['role'] ?? ''),
-            ]);
+            ], $this->familyIndicator($auth));
+        }
+        if ((int) ($row['published'] ?? 1) !== 1) {
+            $this->writeMarc21Datafield($xw, self::UNPUBLISHED_TAG, ' ', ' ', self::UNPUBLISHED_SUBFIELDS);
         }
 
         $xw->endElement();
     }
+
+    /**
+     * Local field carried by a unit that is kept off the site, in MARC21 and in
+     * the danMARC2 dialect. Written for unpublished units only: a file without
+     * it says nothing about visibility, and an import then leaves an existing
+     * unit as it is. $2 names the source, 990 being anybody's to use.
+     */
+    private const UNPUBLISHED_TAG = '990';
+    private const UNPUBLISHED_SUBFIELDS = [['a', 'unpublished'], ['2', 'pinakes']];
 
     /**
      * MARC21 Slim namespace — every surface that claims MARC21 (admin
@@ -4394,6 +4488,7 @@ class ArchivesPlugin
      *   parent unit         773 0_ $t $w
      *   collection_name/physical_location 852 $b $c
      *   documents           856 4_ $u (public document route; published units only)
+     *   published = 0       990 $a unpublished $2 pinakes (local field)
      *
      * @param array<string, mixed>       $row
      * @param list<array<string, mixed>> $authorities
@@ -4456,7 +4551,12 @@ class ArchivesPlugin
             ?? gmdate('ymd');
         $date1 = $this->marc21Year($row['date_start'] ?? null);
         $date2 = $this->marc21Year($row['date_end'] ?? null);
-        if ($date1 === null) {
+        $startUnknown = ($row['date_start'] ?? null) === null || $row['date_start'] === '';
+        if ($startUnknown && $date2 !== null) {
+            // Only the end is known.
+            $dateType = 'i';
+            $date1 = 'uuuu';
+        } elseif ($date1 === null) {
             // Dates unknown.
             $dateType = 'n';
             $date1 = 'uuuu';
@@ -4514,6 +4614,9 @@ class ArchivesPlugin
             if ($rawEnd !== null && $rawEnd !== '' && (string) $rawEnd !== (string) $rawStart) {
                 $dateText .= '-' . (string) $rawEnd;
             }
+        } elseif ($rawEnd !== null && $rawEnd !== '') {
+            // "?" keeps an open start apart from a year before the common era.
+            $dateText = '?-' . (string) $rawEnd;
         }
         $this->writeMarc21Datafield($xw, '245', $mainCreator !== null ? '1' : '0', '0', [
             ['a', (string) ($row['constructed_title'] ?? '')],
@@ -4664,6 +4767,9 @@ class ArchivesPlugin
                     ['y', $doc['name']],
                 ]);
             }
+        }
+        if (!$published) {
+            $this->writeMarc21Datafield($xw, self::UNPUBLISHED_TAG, ' ', ' ', self::UNPUBLISHED_SUBFIELDS);
         }
 
         $xw->endElement(); // record
@@ -4845,16 +4951,16 @@ class ArchivesPlugin
         $xw->startElement('record');
         $xw->writeAttribute('type', 'Authority');
 
-        $this->writeMarcDatafield($xw, '001', [
-            'a' => 'authority_' . (string) $row['id'],
-            'b' => 'PINAKES',
-        ]);
+        // 05 n new, 06 z authority data, 09 a UTF-8, 17 n complete record.
+        $xw->writeElement('leader', '00000nz  a2200000n  4500');
+        $this->writeMarc21Controlfield($xw, '001', 'authority_' . (string) $row['id']);
+        $this->writeMarc21Controlfield($xw, '003', 'PINAKES');
 
         $tag = ((string) ($row['type'] ?? '') === 'corporate') ? '110' : '100';
         $this->writeMarcDatafield($xw, $tag, [
             'a' => (string) ($row['authorised_form'] ?? ''),
             'd' => (string) ($row['dates_of_existence'] ?? ''),
-        ]);
+        ], $this->familyIndicator($row));
 
         foreach (['parallel_forms', 'other_forms'] as $field) {
             if (!empty($row[$field])) {
@@ -4902,11 +5008,22 @@ class ArchivesPlugin
     }
 
     /**
+     * First indicator of an X00 name field: 3 for a family, as in MARC21;
+     * blank otherwise, as these records have always had it.
+     *
+     * @param array<string, mixed> $auth
+     */
+    private function familyIndicator(array $auth): string
+    {
+        return (string) ($auth['type'] ?? '') === 'family' ? '3' : ' ';
+    }
+
+    /**
      * Write a MARC datafield with non-empty subfields; skip if all empty.
      *
      * @param array<string, string|null> $subfields
      */
-    private function writeMarcDatafield(\XMLWriter $xw, string $tag, array $subfields): void
+    private function writeMarcDatafield(\XMLWriter $xw, string $tag, array $subfields, string $ind1 = ' '): void
     {
         $filtered = array_filter($subfields, static fn($v) => $v !== null && $v !== '');
         if (empty($filtered)) {
@@ -4914,7 +5031,7 @@ class ArchivesPlugin
         }
         $xw->startElement('datafield');
         $xw->writeAttribute('tag', $tag);
-        $xw->writeAttribute('ind1', ' ');
+        $xw->writeAttribute('ind1', $ind1);
         $xw->writeAttribute('ind2', ' ');
         foreach ($filtered as $code => $value) {
             $xw->startElement('subfield');
@@ -4961,6 +5078,7 @@ class ArchivesPlugin
             return $out !== [] ? $out : ['XML parse failed (no details)'];
         }
 
+        $this->fitDanmarcRecordsToSchema($doc);
         $valid = $doc->schemaValidate($xsdPath);
         $errors = [];
         if (!$valid) {
@@ -4974,6 +5092,42 @@ class ArchivesPlugin
         libxml_clear_errors();
         libxml_use_internal_errors($prev);
         return $errors;
+    }
+
+    /**
+     * The danMARC2 / ABA dialect this plugin writes (and its authority files
+     * up to 1.5.2) has no leader and carries 001, 008 and 009 as datafields,
+     * which MARC21slim.xsd forbids. For those records only, put a leader in
+     * and take the three fields out of the copy being validated, so that
+     * strict mode still checks everything else in them.
+     */
+    private function fitDanmarcRecordsToSchema(\DOMDocument $doc): void
+    {
+        foreach (iterator_to_array($doc->getElementsByTagNameNS(self::MARC21_NS, 'record'), false) as $record) {
+            $numberFields = [];
+            $isDanmarc = false;
+            foreach ($record->childNodes as $field) {
+                if (!$field instanceof \DOMElement) {
+                    continue;
+                }
+                if ($field->localName !== 'datafield') {
+                    continue 2; // leader or controlfield: a MARC21 record
+                }
+                $tag = $field->getAttribute('tag');
+                if (in_array($tag, ['001', '008', '009'], true)) {
+                    $numberFields[] = $field;
+                    $isDanmarc = $isDanmarc || $tag === '001';
+                }
+            }
+            if (!$isDanmarc) {
+                continue;
+            }
+            foreach ($numberFields as $field) {
+                $record->removeChild($field);
+            }
+            $leader = $doc->createElementNS(self::MARC21_NS, 'leader', '00000npcaa2200000 i 4500');
+            $record->insertBefore($leader, $record->firstChild);
+        }
     }
 
     /**
@@ -5013,6 +5167,13 @@ class ArchivesPlugin
             if ($type === 'Authority') {
                 $authRow = $this->buildAuthorityRowFromMarc($fields);
                 if ($authRow !== null) {
+                    // 100 with first indicator 3 is a family name.
+                    foreach ($this->collectMarc21Datafields($rec) as $df) {
+                        if ($df['tag'] === '100') {
+                            $authRow['type'] = $authRow['type'] === 'person' && $df['ind1'] === '3' ? 'family' : $authRow['type'];
+                            break;
+                        }
+                    }
                     $authorities[] = $authRow;
                 }
                 continue;
@@ -5040,17 +5201,16 @@ class ArchivesPlugin
             $dateStartRaw = $this->marcSub($fields, '008', 'a');
             $dateEndRaw   = $this->marcSub($fields, '008', 'z');
             // Phase 5: material designation mapping (009*g → specific_material).
-            $materialReverse = [
-                'bf' => 'text',
-                'hf' => 'photograph',
-                'hp' => 'poster',
-                'hm' => 'postcard',
-                'hd' => 'drawing',
-                'lm' => 'audio',
-                'vm' => 'video',
-            ];
+            $materialReverse = array_flip(array_column(self::DANMARC2_MATERIALS, 'g'));
+            $materials = array_keys(self::DANMARC2_MATERIALS);
             $rawMat = $this->marcSub($fields, '009', 'g') ?? '';
-            $specific = $materialReverse[$rawMat] ?? 'text';
+            $specific = isset($materialReverse[$rawMat]) ? $materials[$materialReverse[$rawMat]] : 'text';
+            // Files up to 1.5.2 wrote maps, objects, films… as 'bf' and named
+            // the material only in 245 *m, as "[map]".
+            $named = trim($this->marcSub($fields, '245', 'm') ?? '', '[] ');
+            if ($specific === 'text' && isset(self::DANMARC2_MATERIALS[$named])) {
+                $specific = $named;
+            }
 
             // 300*b reverse lookup.
             $colorReverse = [
@@ -5062,6 +5222,7 @@ class ArchivesPlugin
             ];
             $rawColor = $this->marcSub($fields, '300', 'b') ?? '';
             $color = $colorReverse[strtolower(trim($rawColor))] ?? null;
+            [$links, $photographer] = $this->importedNames($this->collectMarc21Datafields($rec), true);
 
             $records[] = [
                 'reference_code'       => $refCode,
@@ -5085,11 +5246,22 @@ class ArchivesPlugin
                 'specific_material'    => $specific,
                 'dimensions'           => $this->marcSub($fields, '300', 'c'),
                 'color_mode'           => $color,
-                'photographer'         => $this->marcSub($fields, '245', 'e'),
+                'photographer'         => $this->marcSub($fields, '245', 'e') ?? $photographer,
                 'publisher'            => $this->marcSub($fields, '245', 'f'),
                 'collection_name'      => $this->marcSub($fields, '096', 'c'),
                 'local_classification' => $this->marcSub($fields, '088', 'a')
                                          ?? $this->marcSub($fields, '096', 'a'),
+                'published'            => $this->importedPublishedFlag($fields),
+                'predominant_dates'    => $this->importedText($this->marcSub($fields, '501', 'a'), 255),
+                'date_gaps'            => $this->importedText($this->marcSub($fields, '501', 'b'), 255),
+                'arrangement_system'   => $this->importedText($this->marcSub($fields, '512', 'c'), 255),
+                'originals_location'   => $this->importedText($this->marcSub($fields, '529', 'a'), 500),
+                'copies_location'      => $this->importedText($this->marcSub($fields, '529', 'b'), 500),
+                'physical_location'    => $this->importedText($this->marcSub($fields, '852', 'c'), 255),
+                'material_status'      => $this->importedStatus($this->marcSub($fields, '512', 'b')),
+                'registration_date'    => $this->importedDate($this->marcSub($fields, '512', 'a'))
+                                         ?? $this->importedDate($this->marcSub($fields, '001', 'd')),
+                'authority_links'      => $links,
             ];
         }
         return ['records' => $records, 'authorities' => $authorities];
@@ -5119,9 +5291,8 @@ class ArchivesPlugin
         if ($name === null || $name === '') {
             return null;
         }
-        // Type inference: 110 → corporate; else person. Family-vs-person
-        // split needs an external signal (e.g. 378 cataloguer-added code);
-        // defer until phase 5.
+        // Type inference: 110 → corporate; else person. The caller turns a
+        // person into a family from the first indicator, which $fields lacks.
         $type = $corporateName !== null ? 'corporate' : 'person';
 
         $dates = $this->marcSub($fields, '100', 'd')
@@ -5316,8 +5487,9 @@ class ArchivesPlugin
     /**
      * Build an archival_unit payload from a MARC21 record — the reverse of
      * writeArchivalUnitMarc21Record(), so an export re-imports with its
-     * reference code, title, dates, level, extent, scope, notes and linked
-     * authorities (creator 1XX, subjects 6XX, other names 7XX).
+     * reference code, title, dates, level, extent, scope, notes, identifiers,
+     * parent (773) and linked authorities (creator 1XX, subjects 6XX, other
+     * names 7XX).
      * Returns null when reference code, title or level cannot be found.
      *
      * @param array<string, string>                    $control
@@ -5330,7 +5502,12 @@ class ArchivesPlugin
     {
         $refCode = trim($control['001'] ?? '');
         $constructed = $this->marcSub($fields, '245', 'a');
-        $constructed = $constructed !== null ? rtrim($constructed, " /:;,.") : null;
+        // Other catalogues end 245 $a with an ISBD separator ("Papers /"); in a
+        // file of this plugin the title is the title. A final full stop is
+        // never removed: it may belong to an abbreviation ("ecc.").
+        if ($constructed !== null && !$this->isOwnMarc21Record($control, $fields)) {
+            $constructed = rtrim($constructed, ' /:;,');
+        }
 
         // Level: 351 $c, else Leader/07 (c collection → fonds, d subunit → item).
         $levelText = strtolower(trim((string) ($this->marcSub($fields, '351', 'c') ?? '')));
@@ -5365,7 +5542,9 @@ class ArchivesPlugin
         }
         if ($dateStart === null) {
             $f = (string) ($this->marcSub($fields, '245', 'f') ?? '');
-            if (preg_match('/^\s*(-?\d{1,5})(?:\s*-\s*(-?\d{1,5}))?/', $f, $m) === 1) {
+            if (preg_match('/^\s*\?\s*-\s*(-?\d{1,5})/', $f, $m) === 1) {
+                $dateEnd = (int) $m[1];
+            } elseif (preg_match('/^\s*(-?\d{1,5})(?:\s*-\s*(-?\d{1,5}))?/', $f, $m) === 1) {
                 $dateStart = (int) $m[1];
                 // The optional trailing group is absent (not '') when unmatched.
                 $dateEnd = isset($m[2]) ? (int) $m[2] : null;
@@ -5405,49 +5584,7 @@ class ArchivesPlugin
         $colorReverse = ['black-and-white' => 'bw', 'bw' => 'bw', 'colour' => 'color', 'color' => 'color', 'mixed' => 'mixed'];
         $rawColor = strtolower(trim((string) ($this->marcSub($fields, '300', 'b') ?? '')));
 
-        // Names. 1XX = creator; 6XX = subject; 7XX carry their role in $e
-        // (the photographer 700 $4 pht maps back to the photographer column).
-        $links = [];
-        $photographer = null;
-        $roles = array_keys(self::AUTHORITY_ROLES);
-        foreach ($datafields as $df) {
-            $tag = $df['tag'];
-            if (!in_array($tag, ['100', '110', '600', '610', '700', '710'], true)) {
-                continue;
-            }
-            $sub = [];
-            $relatorCode = '';
-            foreach ($df['subfields'] as [$code, $value]) {
-                if ($code === '4') {
-                    // A digit code would become an int array key: keep it apart.
-                    $relatorCode = $relatorCode !== '' ? $relatorCode : $value;
-                    continue;
-                }
-                $sub[$code] ??= $value;
-            }
-            $name = trim((string) ($sub['a'] ?? ''));
-            if ($name === '') {
-                continue;
-            }
-            $relator = strtolower(trim((string) ($sub['e'] ?? '')));
-            if ($tag === '700' && ($relatorCode === 'pht' || $relator === 'photographer')) {
-                $photographer ??= $name;
-                continue;
-            }
-            $role = match ($tag[0]) {
-                '1'     => 'creator',
-                '6'     => 'subject',
-                default => in_array($relator, $roles, true) ? $relator : 'associated',
-            };
-            // X10 = corporate body; X00 with ind1 3 = family name.
-            $type = str_ends_with($tag, '10') ? 'corporate' : ($df['ind1'] === '3' ? 'family' : 'person');
-            $links[] = [
-                'type'               => $type,
-                'authorised_form'    => $name,
-                'dates_of_existence' => isset($sub['d']) && $sub['d'] !== '' ? $sub['d'] : null,
-                'role'               => $role,
-            ];
-        }
+        [$links, $photographer] = $this->importedNames($datafields);
 
         $institution = trim($control['003'] ?? '');
         if ($institution === '') {
@@ -5478,8 +5615,357 @@ class ArchivesPlugin
             'publisher'            => $this->marcSub($fields, '264', 'b'),
             'collection_name'      => $this->marcSub($fields, '852', 'b'),
             'local_classification' => $this->marcSub($fields, '090', 'a'),
+            'published'            => $this->importedPublishedFlag($fields),
+            'predominant_dates'    => $this->importedText($this->marcSub($fields, '245', 'g'), 255),
+            // 500 is any general note in other catalogues' records.
+            'date_gaps'            => $this->isOwnMarc21Record($control, $fields)
+                ? $this->importedText($this->marcSub($fields, '500', 'a'), 255)
+                : null,
+            'arrangement_system'   => $this->importedText($this->marcSub($fields, '351', 'b'), 255),
+            'originals_location'   => $this->importedText($this->marcSub($fields, '535', 'a'), 500),
+            'copies_location'      => $this->importedText($this->marcSub($fields, '530', 'a'), 500),
+            'physical_location'    => $this->importedText($this->marcSub($fields, '852', 'c'), 255),
             'authority_links'      => $links,
-        ];
+        ] + $this->importedMarc21Actions($fields) + $this->importedMarc21Identifiers($fields);
+    }
+
+    /**
+     * The names of an imported record as authority links, and the photographer
+     * when a 700 names one. Same tags in MARC21 and in the danMARC2 / ABA
+     * dialect.
+     *
+     * @param list<array{tag:string, ind1:string, subfields:list<array{0:string,1:string}>}> $datafields
+     * @return array{0: list<array{type:string, authorised_form:string, dates_of_existence:?string, role:string}>, 1: ?string}
+     */
+    private function importedNames(array $datafields, bool $forenameInH = false): array
+    {
+        // Names. 1XX = creator; 6XX = subject; 7XX carry their role in $e
+        // (the photographer 700 $4 pht maps back to the photographer column).
+        $links = [];
+        $photographer = null;
+        $roles = array_keys(self::AUTHORITY_ROLES);
+        foreach ($datafields as $df) {
+            $tag = $df['tag'];
+            if (!in_array($tag, ['100', '110', '600', '610', '700', '710'], true)) {
+                continue;
+            }
+            $sub = [];
+            $relatorCode = '';
+            foreach ($df['subfields'] as [$code, $value]) {
+                if ($code === '4') {
+                    // A digit code would become an int array key: keep it apart.
+                    $relatorCode = $relatorCode !== '' ? $relatorCode : $value;
+                    continue;
+                }
+                $sub[$code] ??= $value;
+            }
+            $name = trim((string) ($sub['a'] ?? ''));
+            if ($name === '') {
+                continue;
+            }
+            // danMARC2 keeps the forename apart; MARC21 has it all in $a.
+            if ($forenameInH && $tag[1] === '0' && trim((string) ($sub['h'] ?? '')) !== '') {
+                $name .= ', ' . trim((string) $sub['h']);
+            }
+            $relator = strtolower(trim((string) ($sub['e'] ?? '')));
+            if ($tag === '700' && ($relatorCode === 'pht' || $relator === 'photographer')) {
+                $photographer ??= $name;
+                continue;
+            }
+            $role = match ($tag[0]) {
+                '1'     => 'creator',
+                '6'     => 'subject',
+                default => in_array($relator, $roles, true) ? $relator : 'associated',
+            };
+            // X10 = corporate body; X00 with ind1 3 = family name.
+            $type = str_ends_with($tag, '10') ? 'corporate' : ($df['ind1'] === '3' ? 'family' : 'person');
+            $links[] = [
+                'type'               => $type,
+                'authorised_form'    => $name,
+                'dates_of_existence' => isset($sub['d']) && $sub['d'] !== '' ? $sub['d'] : null,
+                'role'               => $role,
+            ];
+        }
+        return [$links, $photographer];
+    }
+
+    /**
+     * True for a record written by writeArchivalUnitMarc21Record(): its 524
+     * citation is made of the title, the reference code and the institution.
+     *
+     * @param array<string, string> $control
+     * @param array<string, list<array<string, string>>> $fields
+     */
+    private function isOwnMarc21Record(array $control, array $fields): bool
+    {
+        $citation = implode(', ', array_filter([
+            $this->marcSub($fields, '245', 'a') ?? '',
+            trim($control['001'] ?? ''),
+            trim($control['003'] ?? ''),
+        ], static fn(string $v): bool => $v !== ''));
+        return $citation !== '' && $this->marcSub($fields, '524', 'a') === $citation;
+    }
+
+    /**
+     * The two 583 actions of the export: processed ($c registration date, $l
+     * status) and appraised ($z appraisal).
+     *
+     * @param array<int|string, list<array<int|string, string>>> $fields (PHP keeps numeric tags as int)
+     * @return array{registration_date: ?string, material_status: ?string, appraisal: ?string}
+     */
+    private function importedMarc21Actions(array $fields): array
+    {
+        $out = ['registration_date' => null, 'material_status' => null, 'appraisal' => null];
+        foreach ($fields['583'] ?? [] as $action) {
+            $name = strtolower($action['a'] ?? '');
+            if ($name === 'processed') {
+                $out['registration_date'] ??= $this->importedDate($action['c'] ?? null);
+                $out['material_status'] ??= $this->importedStatus($action['l'] ?? null);
+            } elseif ($name === 'appraised') {
+                $out['appraisal'] ??= $this->importedText($action['z'] ?? null, 65535);
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * ARK (024), rights statement (540 $u) and parent unit (773 $w, written as
+     * "(INSTITUTION)REFERENCE") of a MARC21 record.
+     *
+     * @param array<string, list<array<string, string>>> $fields
+     * @return array{ark_identifier: ?string, rights_statement_url: ?string, parent_ref: ?array{0:string, 1:string}}
+     */
+    private function importedMarc21Identifiers(array $fields): array
+    {
+        $ark = null;
+        foreach ($this->marcSubAll($fields, '024', 'a') as $identifier) {
+            // As in the form: the resolver in front of an ARK is not part of it.
+            if (preg_match('#^(?:https?://[^/]+/)?(ark:/.+)$#i', $identifier, $m) === 1) {
+                $ark = $this->importedText($m[1], 255);
+                break;
+            }
+        }
+        $rights = $this->importedText($this->marcSub($fields, '540', 'u'), 500);
+        if ($rights !== null
+            && (preg_match('#^https?://#i', $rights) !== 1 || filter_var($rights, FILTER_VALIDATE_URL) === false)) {
+            $rights = null;
+        }
+        $parent = null;
+        if (preg_match('/^\((.+?)\)\s*(.+)$/', $this->marcSub($fields, '773', 'w') ?? '', $m) === 1) {
+            $parent = [$m[1], $m[2]];
+        }
+        return ['ark_identifier' => $ark, 'rights_statement_url' => $rights, 'parent_ref' => $parent];
+    }
+
+    /** A value that fits its column, or null: other catalogues' notes can be longer. */
+    private function importedText(?string $value, int $maxLength): ?string
+    {
+        $value = trim($value ?? '');
+        return $value !== '' && mb_strlen($value, 'UTF-8') <= $maxLength ? $value : null;
+    }
+
+    private function importedDate(?string $value): ?string
+    {
+        return preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', trim($value ?? ''), $m) === 1
+            && (int) $m[1] > 0
+            && checkdate((int) $m[2], (int) $m[3], (int) $m[1]) ? $m[0] : null;
+    }
+
+    private function importedStatus(?string $value): ?string
+    {
+        return in_array($value, ['unclassified', 'cataloguing', 'completed'], true) ? $value : null;
+    }
+
+    private const MAX_IMPORT_TREE_PASSES = 20;
+
+    /**
+     * Put the imported units under the parents their records name. A move can
+     * be impossible only until another one is made (the file turns two levels
+     * of the tree on record around), so what would close a loop is tried again
+     * as long as something moves, from the other end each time (a branch turned
+     * around is done in two passes), and not more than MAX_IMPORT_TREE_PASSES
+     * times. Two imports, or an import and the edit form, take turns: each
+     * could otherwise make one half of a loop. Returns what to tell the user.
+     *
+     * @param list<array{0:int, 1:string, 2:array{0:string, 1:string}}> $children
+     * @return list<string>
+     */
+    private function linkImportedParents(array $children): array
+    {
+        if ($children === []) {
+            return [];
+        }
+        $lock = null;
+        try {
+            $lock = $this->acquireTreeLock();
+        } catch (\Throwable $e) {
+            SecureLogger::error('[Archives] import tree lock failed: ' . $e->getMessage());
+        }
+        if ($lock === null) {
+            return [__('Le unità sono state importate, ma un altro import sta modificando la gerarchia: ripeti l\'import per collegarle alle unità superiori.')];
+        }
+        $warnings = [];
+        $refused = [];
+        try {
+            foreach (range(1, self::MAX_IMPORT_TREE_PASSES) as $_) {
+                $before = count($children);
+                $loops = [];
+                $refused = [];
+                foreach ($children as $child) {
+                    $problem = $this->linkImportedParent(...$child);
+                    if ($problem === null) {
+                        continue;
+                    }
+                    if ($problem['loop']) {
+                        $loops[] = $child;
+                        $refused[] = $problem['message'];
+                    } else {
+                        $warnings[] = $problem['message'];
+                    }
+                }
+                if ($loops === [] || count($loops) === $before) {
+                    break;
+                }
+                $children = array_reverse($loops);
+            }
+        } finally {
+            $this->releaseTreeLock($lock);
+        }
+        return [...$warnings, ...$refused];
+    }
+
+    /** The name of the lock taken, or null when somebody else kept it. GET_LOCK() is server-wide: the name carries the database. */
+    private function acquireTreeLock(): ?string
+    {
+        $res = $this->db->query('SELECT DATABASE()');
+        $name = 'pinakes-archives:' . md5($res instanceof \mysqli_result ? (string) ($res->fetch_row()[0] ?? '') : '');
+        $stmt = $this->db->prepare('SELECT GET_LOCK(?, 10)');
+        if ($stmt === false) {
+            throw new \RuntimeException($this->db->error);
+        }
+        $stmt->bind_param('s', $name);
+        $stmt->execute();
+        $res = $stmt->get_result();
+        $taken = $res instanceof \mysqli_result && (int) ($res->fetch_row()[0] ?? 0) === 1;
+        $stmt->close();
+        return $taken ? $name : null;
+    }
+
+    private function releaseTreeLock(string $name): void
+    {
+        try {
+            $stmt = $this->db->prepare('SELECT RELEASE_LOCK(?)');
+            if ($stmt !== false) {
+                $stmt->bind_param('s', $name);
+                $stmt->execute();
+                $stmt->close();
+            }
+        } catch (\Throwable $e) {
+            // A connection that broke has released its locks already.
+            SecureLogger::warning('[Archives] import tree lock not released: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Put an imported unit under the parent its record names. Returns what to
+     * tell the user when that is not possible, and whether it is because the
+     * unit would sit below itself; null when it is done.
+     *
+     * @param array{0:string, 1:string} $parentRef institution and reference code
+     * @return array{message: string, loop: bool}|null
+     */
+    private function linkImportedParent(int $unitId, string $referenceCode, array $parentRef): ?array
+    {
+        [$institution, $parentCode] = $parentRef;
+        $problem = ['loop' => false, 'message' => sprintf(
+            __('Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.'),
+            $parentCode,
+            $referenceCode
+        )];
+        try {
+            $stmt = $this->db->prepare(
+                'SELECT id FROM archival_units
+                  WHERE institution_code = ? AND reference_code = ? AND deleted_at IS NULL LIMIT 1'
+            );
+            if ($stmt === false) {
+                return $problem;
+            }
+            $stmt->bind_param('ss', $institution, $parentCode);
+            $stmt->execute();
+            $res = $stmt->get_result();
+            $row = $res instanceof \mysqli_result ? $res->fetch_assoc() : null;
+            $stmt->close();
+            if (!is_array($row)) {
+                return $problem;
+            }
+            $parentId = (int) $row['id'];
+            if ($parentId === $unitId || $this->parentWouldCreateCycle($unitId, $parentId)) {
+                return ['loop' => true, 'message' => $referenceCode . ': '
+                    . __("Un'unità archivistica non può essere spostata sotto uno dei propri discendenti.")];
+            }
+            $upd = $this->db->prepare('UPDATE archival_units SET parent_id = ? WHERE id = ? AND deleted_at IS NULL');
+            if ($upd === false) {
+                return $problem;
+            }
+            $upd->bind_param('ii', $parentId, $unitId);
+            $upd->execute();
+            $moved = $upd->affected_rows > 0;
+            $upd->close();
+            // Nothing written: it was there already, or it is gone.
+            if (!$moved && $this->findById($unitId) === null) {
+                return ['loop' => false, 'message' => $referenceCode . ': '
+                    . __("Unità eliminata durante l'import: il collegamento non è stato impostato.")];
+            }
+            return null;
+        } catch (\Throwable $e) {
+            SecureLogger::error('[Archives] import parent link failed: ' . $e->getMessage());
+            return $problem;
+        }
+    }
+
+    /**
+     * Give an imported unit its ARK. False when another unit, deleted ones
+     * included, has it: the column is unique. Written by id and apart from the
+     * upsert, which would take the unit that has the ARK for the one to update.
+     */
+    private function writeImportedArk(int $unitId, string $ark): bool
+    {
+        $stmt = $this->db->prepare('UPDATE archival_units SET ark_identifier = ? WHERE id = ?');
+        if ($stmt === false) {
+            throw new \RuntimeException('ARK prepare failed: ' . $this->db->error);
+        }
+        $stmt->bind_param('si', $ark, $unitId);
+        try {
+            $done = $stmt->execute();
+            $errno = $stmt->errno;
+        } catch (\mysqli_sql_exception $e) {
+            $done = false;
+            $errno = (int) $e->getCode();
+        }
+        $stmt->close();
+        if (!$done && $errno !== 1062) {
+            throw new \RuntimeException('ARK update failed with error ' . $errno);
+        }
+        return $done;
+    }
+
+    /**
+     * 0 when the record says the unit is not published, null when it says
+     * nothing.
+     *
+     * @param array<int|string, list<array<int|string, string>>> $fields (PHP keeps numeric tags as int)
+     */
+    private function importedPublishedFlag(array $fields): ?int
+    {
+        foreach ($fields[self::UNPUBLISHED_TAG] ?? [] as $field) {
+            foreach (self::UNPUBLISHED_SUBFIELDS as [$code, $value]) {
+                if (($field[$code] ?? null) !== $value) {
+                    continue 2;
+                }
+            }
+            return 0;
+        }
+        return null;
     }
 
     private function decodeLevel(?string $code): ?string
@@ -5491,6 +5977,55 @@ class ArchivesPlugin
             'd' => 'item',
             default => null,
         };
+    }
+
+    /**
+     * Import one unit with its names, all or nothing. A record the database
+     * refuses (a value too long, a name it cannot store) comes back as
+     * 'failed' and the caller goes on with the next one.
+     *
+     * @param array<string, mixed> $record
+     * @return array{action: string, id: int, ark_in_use: bool}
+     */
+    private function importArchivalUnitRecord(array $record): array
+    {
+        $upsert = ['action' => 'failed', 'id' => 0];
+        $arkInUse = false;
+        try {
+            DbAtomic::run($this->db, function () use ($record, &$upsert, &$arkInUse): void {
+                $upsert = $this->upsertImportedArchivalUnit($record);
+                if ($upsert['id'] > 0 && ($record['ark_identifier'] ?? null) !== null) {
+                    $arkInUse = !$this->writeImportedArk($upsert['id'], (string) $record['ark_identifier']);
+                }
+                $links = $record['authority_links'] ?? null;
+                if ($upsert['id'] > 0 && is_array($links) && $links !== []) {
+                    $this->linkImportedAuthorities($upsert['id'], $links);
+                }
+            }, 'Archives import');
+        } catch (\Throwable $e) {
+            SecureLogger::error(
+                '[Archives] import of ' . (string) ($record['reference_code'] ?? '') . ' failed: ' . $e->getMessage()
+            );
+            return ['action' => 'failed', 'id' => 0, 'ark_in_use' => false];
+        }
+        return $upsert + ['ark_in_use' => $arkInUse];
+    }
+
+    /**
+     * Why the dates of an imported record cannot be stored, or null. The
+     * columns are SMALLINT: "19500101" in a year position does not fit.
+     *
+     * @param array<string, mixed> $record
+     */
+    private function importedDateError(array $record): ?string
+    {
+        foreach (['date_start', 'date_end'] as $field) {
+            $year = $record[$field] ?? null;
+            if ($year !== null && ((int) $year < -32768 || (int) $year > 32767)) {
+                return __('Anno fuori intervallo (da -32768 a 32767).');
+            }
+        }
+        return null;
     }
 
     /**
@@ -5507,6 +6042,26 @@ class ArchivesPlugin
      */
     private function upsertImportedArchivalUnit(array $r): array
     {
+        // Columns written only when the record has them: a file that does not
+        // carry one leaves the unit's own value alone. Names come from this
+        // list, never from the file.
+        $optional = [];
+        foreach ([
+            'published', 'predominant_dates', 'date_gaps', 'arrangement_system', 'originals_location',
+            'copies_location', 'physical_location', 'material_status', 'registration_date', 'appraisal',
+            'rights_statement_url',
+        ] as $column) {
+            if (($r[$column] ?? null) !== null) {
+                $optional[$column] = (string) $r[$column];
+            }
+        }
+        $extraColumns = '';
+        $extraUpdates = '';
+        foreach (array_keys($optional) as $column) {
+            $extraColumns .= ', ' . $column;
+            $extraUpdates .= $column . ' = VALUES(' . $column . '), ';
+        }
+        $optionalValues = array_values($optional);
         $sql = 'INSERT INTO archival_units
                   (reference_code, institution_code, level, formal_title,
                    constructed_title, date_start, date_end, extent,
@@ -5514,9 +6069,10 @@ class ArchivesPlugin
                    acquisition_source, access_conditions, reproduction_rules,
                    related_units, finding_aids,
                    specific_material, dimensions, color_mode,
-                   photographer, publisher, collection_name, local_classification)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON DUPLICATE KEY UPDATE
+                   photographer, publisher, collection_name, local_classification' . $extraColumns . ')
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?'
+                . str_repeat(', ?', count($optional)) . ')
+                ON DUPLICATE KEY UPDATE ' . $extraUpdates . '
                   level = VALUES(level),
                   formal_title = VALUES(formal_title),
                   constructed_title = VALUES(constructed_title),
@@ -5564,9 +6120,10 @@ class ArchivesPlugin
         $collectionName      = $r['collection_name']      ?? null;
         $localClassification = $r['local_classification'] ?? null;
 
-        // 23 params: 5s + 2i + 16s = 'sssssiissssssssssssssss' (23 chars)
+        // 23 params: 5s + 2i + 16s = 'sssssiissssssssssssssss' (23 chars),
+        // then the optional columns.
         $stmt->bind_param(
-            'sssssiissssssssssssssss',
+            'sssssiissssssssssssssss' . str_repeat('s', count($optional)),
             $r['reference_code'],
             $r['institution_code'],
             $r['level'],
@@ -5589,7 +6146,8 @@ class ArchivesPlugin
             $photographer,
             $publisher,
             $collectionName,
-            $localClassification
+            $localClassification,
+            ...$optionalValues
         );
         if (!$stmt->execute()) {
             SecureLogger::error('[Archives] upsert exec failed: ' . $stmt->error);
@@ -5628,21 +6186,23 @@ class ArchivesPlugin
     }
 
     /**
-     * Link the names of an imported MARC21 record (1XX creator, 6XX subject,
+     * Link the names of an imported record (1XX creator, 6XX subject,
      * 7XX other roles) to the unit, reusing an authority with the same type
      * and authorised form or creating it. Idempotent: the link table's
-     * primary key (unit, authority, role) makes a re-import a no-op.
+     * primary key (unit, authority, role) makes a re-import a no-op. Any other
+     * failure is thrown: the caller's transaction takes the record back.
      *
      * @param list<array{type:string, authorised_form:string, dates_of_existence:?string, role:string}> $links
      */
     private function linkImportedAuthorities(int $unitId, array $links): void
     {
         $stmt = $this->db->prepare(
-            'INSERT IGNORE INTO archival_unit_authority (archival_unit_id, authority_id, role) VALUES (?, ?, ?)'
+            // Not INSERT IGNORE, which also hides a broken foreign key.
+            'INSERT INTO archival_unit_authority (archival_unit_id, authority_id, role) VALUES (?, ?, ?)
+             ON DUPLICATE KEY UPDATE role = VALUES(role)'
         );
         if ($stmt === false) {
-            SecureLogger::error('[Archives] import link prepare failed: ' . $this->db->error);
-            return;
+            throw new \RuntimeException('import link prepare failed: ' . $this->db->error);
         }
         foreach ($links as $link) {
             $type = in_array($link['type'], ['person', 'corporate', 'family'], true) ? $link['type'] : 'person';
@@ -5658,13 +6218,11 @@ class ArchivesPlugin
                     'dates_of_existence' => $link['dates_of_existence'],
                 ]);
             if ($authorityId <= 0) {
-                continue;
+                throw new \RuntimeException('import link: the authority could not be created');
             }
-            try {
-                $stmt->bind_param('iis', $unitId, $authorityId, $role);
-                $stmt->execute();
-            } catch (\Throwable $e) {
-                SecureLogger::error('[Archives] import link failed: ' . $e->getMessage());
+            $stmt->bind_param('iis', $unitId, $authorityId, $role);
+            if (!$stmt->execute()) {
+                throw new \RuntimeException('import link failed: ' . $stmt->error);
             }
         }
         $stmt->close();
@@ -5700,6 +6258,92 @@ class ArchivesPlugin
     }
 
     /**
+     * Fill the empty fields of an authority already on file from an imported
+     * one with the same name, typically the bare record left by linking a
+     * unit to it. What is written stays; other dates of existence mean a
+     * namesake, and nothing is taken. True when something was filled. The row
+     * is locked from the reading to the writing: what somebody saves in the
+     * meantime is not empty any more.
+     *
+     * @param array<string, mixed> $a
+     */
+    private function completeImportedAuthority(int $id, array $a): bool
+    {
+        $done = false;
+        DbAtomic::run($this->db, function () use ($id, $a, &$done): void {
+            $done = $this->fillImportedAuthority($id, $a);
+        }, 'Archives import');
+        return $done;
+    }
+
+    /**
+     * 400 carries both kinds of other name and 678 both texts, and they are
+     * read back into the first of the two: one that has a text in the second
+     * already may have that very text in the file.
+     */
+    private const SHARED_AUTHORITY_FIELDS = ['parallel_forms' => 'other_forms', 'history' => 'general_context'];
+
+    /** @param array<string, mixed> $a */
+    private function fillImportedAuthority(int $id, array $a): bool
+    {
+        $columns = [
+            'parallel_forms', 'other_forms', 'identifiers', 'dates_of_existence', 'history', 'places',
+            'legal_status', 'functions', 'mandates', 'internal_structure', 'general_context',
+        ];
+        $sel = $this->db->prepare(
+            'SELECT ' . implode(', ', $columns) . ' FROM authority_records
+              WHERE id = ? AND type = ? AND authorised_form = ? AND deleted_at IS NULL FOR UPDATE'
+        );
+        if ($sel === false) {
+            throw new \RuntimeException('authority completion prepare failed: ' . $this->db->error);
+        }
+        // Chosen by type and name before the row was locked: still the same?
+        $type = (string) $a['type'];
+        $name = (string) $a['authorised_form'];
+        $sel->bind_param('iss', $id, $type, $name);
+        $sel->execute();
+        $res = $sel->get_result();
+        $current = $res instanceof \mysqli_result ? $res->fetch_assoc() : null;
+        $sel->close();
+        if (!is_array($current)) {
+            return false;
+        }
+        $text = static fn(mixed $value): string => trim((string) ($value ?? ''));
+        $dates = $text($a['dates_of_existence'] ?? null);
+        $currentDates = $text($current['dates_of_existence'] ?? null);
+        if ($dates !== '' && $currentDates !== '' && $dates !== $currentDates) {
+            return false;
+        }
+        $fill = [];
+        foreach ($columns as $column) {
+            $partner = self::SHARED_AUTHORITY_FIELDS[$column] ?? null;
+            if ($partner !== null && $text($current[$partner] ?? null) !== '') {
+                continue;
+            }
+            if ($text($current[$column] ?? null) === '' && $text($a[$column] ?? null) !== '') {
+                $fill[$column] = $text($a[$column]);
+            }
+        }
+        if ($fill === []) {
+            return false;
+        }
+        // Column names come from the list above.
+        $stmt = $this->db->prepare(
+            'UPDATE authority_records SET ' . implode(' = ?, ', array_keys($fill)) . ' = ? WHERE id = ? AND deleted_at IS NULL'
+        );
+        if ($stmt === false) {
+            SecureLogger::error('[Archives] authority completion prepare failed: ' . $this->db->error);
+            return false;
+        }
+        $values = array_values($fill);
+        $values[] = $id;
+        $stmt->bind_param(str_repeat('s', count($fill)) . 'i', ...$values);
+        $done = $stmt->execute();
+        $stmt->close();
+        return $done;
+    }
+
+    /**
      * INSERT an imported authority_record and return its id, or 0 on failure.
      * Mirrors authorityStoreAction() but takes the parsed MARC payload
      * instead of a request body.
@@ -5712,8 +6356,8 @@ class ArchivesPlugin
             'INSERT INTO authority_records
                 (type, authorised_form, parallel_forms, other_forms, identifiers,
                  dates_of_existence, history, places, legal_status, functions,
-                 mandates, internal_structure, general_context)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                 mandates, internal_structure, general_context, ric_type)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         if ($stmt === false) {
             SecureLogger::error('[Archives] authority import prepare failed: ' . $this->db->error);
@@ -5730,9 +6374,15 @@ class ArchivesPlugin
         $mandates        = $a['mandates']           ?? null;
         $internalStruct  = $a['internal_structure'] ?? null;
         $generalContext  = $a['general_context']    ?? null;
+        // The column defaults to Person whatever the type is.
+        $ricType = match ($a['type']) {
+            'corporate' => 'CorporateBody',
+            'family'    => 'Family',
+            default     => 'Person',
+        };
 
         $stmt->bind_param(
-            'sssssssssssss',
+            'ssssssssssssss',
             $a['type'],
             $a['authorised_form'],
             $parallel,
@@ -5745,7 +6395,8 @@ class ArchivesPlugin
             $functions,
             $mandates,
             $internalStruct,
-            $generalContext
+            $generalContext,
+            $ricType
         );
         if (!$stmt->execute()) {
             SecureLogger::error('[Archives] authority import INSERT failed: ' . $stmt->error);
@@ -6662,7 +7313,7 @@ class ArchivesPlugin
             $addMeta('Identifier (ARK)', $row['ark_identifier']);
         }
         $addMeta('Level',          $row['level']);
-        $dateStr = trim(($row['date_start'] ?? '') . ($row['date_end'] ? '–' . $row['date_end'] : ''), '–');
+        $dateStr = self::dateRange($row);
         $addMeta('Date',           $dateStr);
         $addMeta('Extent',         $row['extent']);
         $addMeta('Language',       $row['language_codes']);
@@ -9782,6 +10433,22 @@ class ArchivesPlugin
     }
 
     /**
+     * The years of a unit as text: "1900–1950", "1900", or "?–1950" when only
+     * the end is known.
+     *
+     * @param array<string, mixed> $row
+     */
+    public static function dateRange(array $row, string $separator = '–', string $unknown = '?'): string
+    {
+        $start = (string) ($row['date_start'] ?? '');
+        $end = (string) ($row['date_end'] ?? '');
+        if ($end === '' || $end === $start) {
+            return $start;
+        }
+        return ($start === '' ? $unknown : $start) . $separator . $end;
+    }
+
+    /**
      * Emit one <oai_dc:dc> element for the given archival_unit row.
      * DC element crosswalk (ISAD(G) → Dublin Core):
      *   3.1.1 reference_code   → dc:identifier
@@ -9830,11 +10497,8 @@ class ArchivesPlugin
             $xw->writeElementNs('dc', 'publisher', null, $publisher);
         }
 
-        if (!empty($row['date_start'])) {
-            $dateStr = (string) $row['date_start'];
-            if (!empty($row['date_end']) && $row['date_end'] !== $row['date_start']) {
-                $dateStr .= '/' . (string) $row['date_end'];
-            }
+        $dateStr = self::dateRange($row, '/', '');
+        if ($dateStr !== '') {
             $xw->writeElementNs('dc', 'date', null, $dateStr);
         }
 
@@ -10143,7 +10807,7 @@ class ArchivesPlugin
 
     /**
      * GET /admin/archives/export.ead3?ids=1,2,3 — EAD3 XML bulk export.
-     * Without ?ids= exports all non-deleted archival_units (capped at 1000).
+     * Without ?ids= exports all non-deleted archival_units.
      *
      * EAD3 is an alternative to MARCXML used by many national archives and
      * aggregators. This serialisation follows the Library of Congress EAD3
@@ -10153,47 +10817,6 @@ class ArchivesPlugin
         ServerRequestInterface $request,
         ResponseInterface $response
     ): ResponseInterface {
-        $params  = $request->getQueryParams();
-        $idsParam = (string) ($params['ids'] ?? '');
-        $ids = [];
-        if ($idsParam !== '') {
-            foreach (explode(',', $idsParam) as $raw) {
-                $n = (int) trim($raw);
-                if ($n > 0) { $ids[] = $n; }
-            }
-        }
-
-        $rows = [];
-        if (empty($ids)) {
-            $result = $this->db->query(
-                "SELECT * FROM archival_units WHERE deleted_at IS NULL
-                  ORDER BY FIELD(level,'fonds','series','file','item'), reference_code
-                  LIMIT 1000"
-            );
-            if ($result instanceof \mysqli_result) {
-                while ($r = $result->fetch_assoc()) { $rows[] = $r; }
-                $result->free();
-            }
-        } else {
-            $placeholders = implode(',', array_fill(0, count($ids), '?'));
-            $stmt = $this->db->prepare(
-                "SELECT * FROM archival_units
-                  WHERE id IN ($placeholders) AND deleted_at IS NULL
-                  ORDER BY FIELD(level,'fonds','series','file','item'), reference_code"
-            );
-            if ($stmt !== false) {
-                $types = str_repeat('i', count($ids));
-                $stmt->bind_param($types, ...$ids);
-                $stmt->execute();
-                $result = $stmt->get_result();
-                if ($result instanceof \mysqli_result) {
-                    while ($r = $result->fetch_assoc()) { $rows[] = $r; }
-                    $result->free();
-                }
-                $stmt->close();
-            }
-        }
-
         $xw = new \XMLWriter();
         $xw->openMemory();
         $xw->setIndent(true);
@@ -10203,18 +10826,18 @@ class ArchivesPlugin
         // schema) used to group multiple <ead> documents in a single XML file.
         // EAD3 has no standard bulk-export wrapper; tools that consume this file
         // can strip the outer element and process each <ead> child independently.
-        // Pre-fetch all unit files and authorities in one query each to avoid N+1.
-        $allUnitIds        = array_map(fn(array $r): int => (int) $r['id'], $rows);
-        $allUnitFiles      = $this->fetchUnitFilesForUnits($allUnitIds);
-        $allUnitFiles      = array_replace(array_fill_keys($allUnitIds, []), $allUnitFiles);
-        $ead3AuthoritiesMap = $this->fetchAuthoritiesForUnits($allUnitIds);
-
         $xw->startElement('eadlist');
         $xw->writeAttribute('xmlns:xsi', 'http://www.w3.org/2001/XMLSchema-instance');
-        foreach ($rows as $row) {
-            $auth         = $ead3AuthoritiesMap[(int) $row['id']] ?? [];
-            $rowUnitFiles = $allUnitFiles[(int) $row['id']] ?? null;
-            $this->writeEad3Document($xw, $row, $auth, $rowUnitFiles);
+        foreach ($this->exportUnitBatches($request) as $rows) {
+            // One query per batch for files and authorities, to avoid N+1.
+            $unitIds   = array_map(static fn(array $r): int => (int) $r['id'], $rows);
+            $unitFiles = $this->fetchUnitFilesForUnits($unitIds);
+            $unitAuth  = $this->fetchAuthoritiesForUnits($unitIds);
+            foreach ($rows as $row) {
+                $unitId = (int) $row['id'];
+                $this->writeEad3Document($xw, $row, $unitAuth[$unitId] ?? [], $unitFiles[$unitId] ?? []);
+            }
+            $response->getBody()->write($xw->outputMemory());
         }
         $xw->endElement(); // eadlist
         $xw->endDocument();
@@ -10364,24 +10987,34 @@ class ArchivesPlugin
         // (ISO 8601 basic years), and omits it otherwise.
         $rawStart = $row['date_start'] ?? null;
         $rawEnd   = $row['date_end'] ?? null;
-        if ($rawStart !== null && $rawStart !== '') {
-            $startText = (string) $rawStart;
-            $endText = ($rawEnd !== null && $rawEnd !== '' && (string) $rawEnd !== (string) $rawStart)
-                ? (string) $rawEnd : null;
+        $startText = $rawStart !== null ? (string) $rawStart : '';
+        $endText = ($rawEnd !== null && $rawEnd !== '' && (string) $rawEnd !== $startText)
+            ? (string) $rawEnd : null;
+        if ($startText !== '' || $endText !== null) {
             $xw->startElement('unitdate');
             $xw->writeAttribute('unitdatetype', 'inclusive');
-            $xw->text($endText !== null ? $startText . '-' . $endText : $startText);
+            $xw->text(($startText !== '' ? $startText : '?') . ($endText !== null ? '-' . $endText : ''));
             $xw->endElement();
 
             $xw->startElement('unitdatestructured');
             $xw->writeAttribute('calendar', 'gregorian');
-            $xw->writeAttribute('era', 'ce');
+            // One @era covers every date inside: years below zero are BCE, and
+            // a range across the two eras carries none.
+            $eras = array_unique(array_map(
+                static fn(string $year): string => (int) $year < 0 ? 'bce' : 'ce',
+                array_filter([$startText, (string) $endText], static fn(string $year): bool => $year !== '')
+            ));
+            if (count($eras) === 1) {
+                $xw->writeAttribute('era', reset($eras));
+            }
             if ($endText !== null) {
                 $xw->startElement('daterange');
-                $xw->startElement('fromdate');
-                $this->writeEad3StandardDate($xw, $rawStart);
-                $xw->text($startText);
-                $xw->endElement();
+                if ($startText !== '') {
+                    $xw->startElement('fromdate');
+                    $this->writeEad3StandardDate($xw, $rawStart);
+                    $xw->text($startText);
+                    $xw->endElement();
+                }
                 $xw->startElement('todate');
                 $this->writeEad3StandardDate($xw, $rawEnd);
                 $xw->text($endText);

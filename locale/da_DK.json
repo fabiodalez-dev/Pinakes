@@ -9494,5 +9494,11 @@
   "Solo per opere in più volumi vendute con un unico ISBN: scrivilo qui in ogni volume. Lascia vuoto per tutti gli altri libri.": "Kun til flerbindsværker, der sælges med ét fælles ISBN: skriv det her på hvert bind. Lad feltet være tomt for alle andre bøger.",
   "Oppure è un volume diverso, venduto con lo stesso ISBN? Avrà una scheda, copie e prestiti suoi.": "Eller er det et andet bind, der sælges med samme ISBN? Det får sin egen post, egne eksemplarer og lån.",
   "È un altro volume della stessa opera": "Det er et andet bind af samme værk",
-  "Riga non importata: più volumi del catalogo hanno questo ISBN e la riga non dice quale. Indica il titolo del volume o il numero di serie.": "Rækken blev ikke importeret: flere bind i kataloget har dette ISBN, og rækken angiver ikke hvilket. Angiv bindets titel eller serienummer."
+  "Riga non importata: più volumi del catalogo hanno questo ISBN e la riga non dice quale. Indica il titolo del volume o il numero di serie.": "Rækken blev ikke importeret: flere bind i kataloget har dette ISBN, og rækken angiver ikke hvilket. Angiv bindets titel eller serienummer.",
+  "Authority completati con i dati del file: %d.": "Normposter suppleret med data fra filen: %d.",
+  "Le unità sono state importate, ma un altro import sta modificando la gerarchia: ripeti l'import per collegarle alle unità superiori.": "Enhederne er importeret, men en anden import ændrer hierarkiet: gentag importen for at knytte dem til de overordnede enheder.",
+  "La gerarchia è in corso di modifica da un'altra operazione: riprova tra qualche secondo.": "En anden handling ændrer hierarkiet: prøv igen om et par sekunder.",
+  "Unità eliminata durante l'import: il collegamento non è stato impostato.": "Enheden blev slettet under importen: linket blev ikke oprettet.",
+  "Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.": "Overordnet enhed %1$s blev ikke fundet for %2$s: tilknytningen blev ikke oprettet.",
+  "Avvisi sull'importazione": "Bemærkninger til importen"
 }
