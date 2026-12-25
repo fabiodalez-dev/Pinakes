@@ -10375,7 +10375,15 @@ class ArchivesPlugin
 
             $xw->startElement('unitdatestructured');
             $xw->writeAttribute('calendar', 'gregorian');
-            $xw->writeAttribute('era', 'ce');
+            // One @era covers every date inside: years below zero are BCE, and
+            // a range across the two eras carries none.
+            $eras = array_unique(array_map(
+                static fn(string $year): string => (int) $year < 0 ? 'bce' : 'ce',
+                $endText !== null ? [$startText, $endText] : [$startText]
+            ));
+            if (count($eras) === 1) {
+                $xw->writeAttribute('era', $eras[0]);
+            }
             if ($endText !== null) {
                 $xw->startElement('daterange');
                 $xw->startElement('fromdate');
