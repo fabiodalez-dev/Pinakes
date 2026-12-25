@@ -151,7 +151,7 @@ $resetPasswordRoute = route_path('reset_password');
             </div>
           </div>
 
-          <?php \App\Support\Hooks::do('password.reset.form', [$resetUserId ?? 0]); ?>
+          <?php \App\Support\Hooks::do('password.reset.form', [$resetUserId ?? 0, $askedToClose ?? []]); ?>
 
           <div>
             <button

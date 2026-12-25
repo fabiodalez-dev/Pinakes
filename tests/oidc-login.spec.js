@@ -430,6 +430,32 @@ test('a password reset offers to unlink the external identity, and does it only 
   dbQuery(`INSERT INTO oidc_identities (user_id, issuer, subject, linked_by) VALUES (${link})`);
 });
 
+test('a new password that is refused does not untick "unlink"', async ({ page }) => {
+  const token = crypto.randomBytes(32).toString('hex');
+  dbQuery(`UPDATE utenti SET token_reset_password=SHA2('${token}', 256), data_token_reset=UTC_TIMESTAMP() + INTERVAL 1 HOUR WHERE email='${reader}'`);
+  const send = async (password, confirm) => {
+    await page.locator('#password').fill(password);
+    await page.locator('#password_confirm').fill(confirm);
+    // As a browser without scripts would: the page's own checks do not run.
+    await Promise.all([page.waitForNavigation(), page.locator('form.auth-form').evaluate((form) => form.submit())]);
+  };
+  await page.goto(`${BASE}/reset-password?token=${token}`);
+  await send('all-lower-case', 'all-lower-case');
+  expect(page.url()).toContain('error=password_needs_upper_lower_number');
+  await expect(page.locator('#oidc_unlink')).not.toBeChecked();
+  await page.locator('#oidc_unlink').press('Space');
+  for (const [password, confirm, error] of [['Aa1', 'Aa1', 'password_too_short'], [READER_PASS, `${READER_PASS}x`, 'password_mismatch'], ['all-lower-case', 'all-lower-case', 'password_needs_upper_lower_number']]) {
+    await send(password, confirm);
+    expect(page.url()).toContain(`error=${error}`);
+    await expect(page.locator('#oidc_unlink')).toBeChecked();
+  }
+  const link = dbQuery(`SELECT CONCAT_WS(',', user_id, QUOTE(issuer), QUOTE(subject), "'owner'") FROM oidc_identities WHERE subject='olga-${RUN}'`);
+  await send(READER_PASS, READER_PASS);
+  expect(page.url()).toContain('reset=1');
+  expect(dbQuery(`SELECT COUNT(*) FROM oidc_identities WHERE subject='olga-${RUN}'`)).toBe('0');
+  dbQuery(`INSERT INTO oidc_identities (user_id, issuer, subject, linked_by) VALUES (${link})`);
+});
+
 test('a password reset that cannot unlink any more changes nothing and says so', async ({ page }) => {
   const token = crypto.randomBytes(32).toString('hex');
   dbQuery(`UPDATE utenti SET token_reset_password=SHA2('${token}', 256), data_token_reset=UTC_TIMESTAMP() + INTERVAL 1 HOUR WHERE email='${reader}'`);

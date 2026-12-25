@@ -884,10 +884,15 @@ class OidcLoginPlugin
         return (new AccountLinker($this->db))->putAside($userId) ?? $fields;
     }
 
-    /** Hook password.reset.form: whoever recovers an account can close the external way in too. */
-    public function renderResetOption(int $userId): void
+    /**
+     * Hook password.reset.form: whoever recovers an account can close the external way in too.
+     *
+     * @param list<string> $askedToClose
+     */
+    public function renderResetOption(int $userId, array $askedToClose): void
     {
         if ((new AccountLinker($this->db))->linkState($userId, '') !== 'none') {
+            $asked = in_array(self::NAME, $askedToClose, true);
             require __DIR__ . '/views/reset-option.php';
         }
     }

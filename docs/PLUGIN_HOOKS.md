@@ -312,9 +312,9 @@ A person has chosen another user type for an account in the user form. Runs insi
 
 ### `password.reset.form` (Action)
 
-Extra fields inside the form of the password reset page (`app/Views/auth/reset-password.php`), before its button. The page is reached with a valid token only. A plugin that added a way into accounts can offer to close it with a checkbox `close_access[]` whose value is the name of the plugin, and says that it did with a hidden `close_access_offered[]` of the same value.
+Extra fields inside the form of the password reset page (`app/Views/auth/reset-password.php`), before its button. The page is reached with a valid token only. A plugin that added a way into accounts can offer to close it with a checkbox `close_access[]` whose value is the name of the plugin, and says that it did with a hidden `close_access_offered[]` of the same value. A new password that is refused shows the form again: `$asked` has the names that were ticked.
 
-**Parameters:** `int $userId`
+**Parameters:** `int $userId`, `list<string> $asked`
 
 ### `password.reset` (Filter)
 
