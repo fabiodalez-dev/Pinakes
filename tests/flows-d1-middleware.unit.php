@@ -227,6 +227,18 @@ try {
     $location = $r->getHeaderLine('Location');
     flowsCheck(str_contains($location, 'token=abc123') && str_contains($location, 'error=rate_limit') && str_starts_with($location, $resetPath),
         'M8.3 the page the form came from keeps its own query (the reset token)', $location);
+    $limit = new RateLimitMiddleware(1, 60, 'flows-d1-' . $tag . '-kept', RateLimitMiddleware::SAME_PAGE, ['close_access']);
+    $kept = static function (array $body, string $page) use ($limit, $resetPath, $form, $handler, $reached): array {
+        $send = static fn () => $limit->process(flowsRequest('POST', $resetPath, $body + ['password' => 'Secret1'], $form + ['Referer' => 'https://library.example' . $resetPath . $page]), $handler);
+        $send();
+        [, $r] = $reached($send);
+        parse_str((string) parse_url($r->getHeaderLine('Location'), PHP_URL_QUERY), $query);
+        return $query;
+    };
+    flowsCheck($kept(['close_access' => ['oidc-login', ['x']]], '?token=abc123') === ['token' => 'abc123', 'error' => 'rate_limit', 'close_access' => ['oidc-login']],
+        'M8.3b a choice made in the refused form goes back with it, and nothing else of the form does');
+    flowsCheck($kept([], '?token=abc123&close_access%5B0%5D=oidc-login') === ['token' => 'abc123', 'error' => 'rate_limit'],
+        'M8.3c also when the choice was taken back');
     $limit = new RateLimitMiddleware(1, 60, 'flows-d1-' . $tag . '-foreign', RateLimitMiddleware::SAME_PAGE);
     $foreign = $form + ['Referer' => 'https://evil.example/somewhere?x=1'];
     $limit->process(flowsRequest('POST', $resetPath, [], $foreign), $handler);
@@ -257,7 +269,7 @@ try {
     $routes = (string) file_get_contents(dirname(__DIR__) . '/app/Routes/web.php');
     foreach (['login' => 'login', 'register' => 'register', 'forgot_password' => 'forgot-password', 'reset_password' => 'reset-password'] as $action => $view) {
         $registered = preg_match_all("/RateLimitMiddleware\\(\\d+, \\d+, '{$action}'([^)]*)\\)/", $routes, $found);
-        flowsCheck($registered > 0 && array_unique($found[1]) === [', \\App\\Middleware\\RateLimitMiddleware::SAME_PAGE'],
+        flowsCheck($registered > 0 && array_unique($found[1]) === [', \\App\\Middleware\\RateLimitMiddleware::SAME_PAGE' . ($action === 'reset_password' ? ", ['close_access']" : '')],
             "M8.8 {$action}: every registration goes back to its own page", json_encode($found[1]));
         flowsCheck(str_contains((string) file_get_contents(dirname(__DIR__) . "/app/Views/auth/{$view}.php"), "'rate_limit'"), "M8.8 … which words error=rate_limit");
     }

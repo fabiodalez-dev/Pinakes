@@ -296,6 +296,23 @@ try {
         throw new RuntimeException('Replacement lifecycle ran in the process that still owns the old class.');
     }
 
+    // Another request is turning the plugin on or off: the update waits, with
+    // its marker and its backup, and the new code does not run meanwhile.
+    $turn = "CONCAT('pinakes_plugin_', LEFT(SHA2(CONCAT(DATABASE(), ':{$pluginId}'), 256), 40))";
+    if ((int) $db->query("SELECT GET_LOCK({$turn}, 5)")->fetch_row()[0] !== 1) {
+        throw new RuntimeException('Unable to hold the turn of the plugin.');
+    }
+    pzu_run_fresh_bootstrap();
+    $db->query("SELECT RELEASE_LOCK({$turn})");
+    $waiting = $db->query("SELECT version, is_active FROM plugins WHERE id = {$pluginId}")->fetch_assoc();
+    $schemaWhileBusy = (int) $db->query(
+        "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '{$tableName}'"
+    )->fetch_row()[0];
+    if (!is_file($pendingMarker) || $schemaWhileBusy !== 0 || $waiting != ['version' => '1.1.0', 'is_active' => 1]
+        || (glob($pluginsDir . '/.' . $slug . '.backup-*') ?: []) === []) {
+        throw new RuntimeException('A busy plugin lost its pending update.');
+    }
+
     pzu_run_fresh_bootstrap();
 
     $schemaAfterBootstrap = (int) $db->query(

@@ -61,6 +61,7 @@ class OidcLoginPlugin
         'profile.security.sections' => 'renderProfileCard',
         'user.form.permissions' => 'showPutAside',
         'user.type.changed' => 'typeChangedByHand',
+        'user.permissions.waiting' => 'keepPutAside',
         'password.reset.form' => 'renderResetOption',
         'password.reset' => 'unlinkOnReset',
     ];
@@ -135,11 +136,11 @@ class OidcLoginPlugin
     public function onDeactivate(): void
     {
         $pluginId = $this->pluginId();
-        $revert = $this->getSettings()['on_group_loss'] !== 'keep';
-        \App\Support\DbAtomic::run($this->db, function () use ($pluginId, $revert): void {
+        \App\Support\DbAtomic::run($this->db, function () use ($pluginId): void {
             $this->setActive(false);
             $this->setRevision(false);
-            if ($revert) {
+            // Read only now, that nobody can save another choice.
+            if ($this->getSettings()['on_group_loss'] !== 'keep') {
                 (new AccountLinker($this->db))->withdrawExcept([]);
             }
             (new AccountLinker($this->db))->rememberPasswords();
@@ -681,7 +682,11 @@ class OidcLoginPlugin
     public function unlink(Response $response): Response
     {
         $userId = (int) ($_SESSION['user']['id'] ?? 0);
-        (new AccountLinker($this->db))->unlink($userId, $this->getSettings()['on_group_loss'] !== 'keep');
+        \App\Support\DbAtomic::run($this->db, function () use ($userId): void {
+            // The setting stays as it is read until the type is settled.
+            $this->lockActive();
+            (new AccountLinker($this->db))->unlink($userId, $this->getSettings()['on_group_loss'] !== 'keep');
+        }, 'OidcLogin::unlinkOwn');
         unset($_SESSION[self::SESSION_ID_TOKEN]);
         Log::security('login.oidc_unlinked', ['user_id' => $userId]);
         return self::toProfile($response, true, 'unlinked');
@@ -882,6 +887,25 @@ class OidcLoginPlugin
     public function showPutAside(mixed $fields, int $userId): mixed
     {
         return (new AccountLinker($this->db))->putAside($userId) ?? $fields;
+    }
+
+    /**
+     * Hook user.permissions.waiting, in the transaction of the user form: the
+     * form of an account that stays staff or administrator was sent with what
+     * showPutAside() had put in it, perhaps changed. The answer false stops
+     * the edit.
+     *
+     * @param array{ruolo_id: ?int, accesso_digitale: int} $fields
+     */
+    public function keepPutAside(mixed $kept, int $userId, array $fields): mixed
+    {
+        try {
+            (new AccountLinker($this->db))->replaceAside($userId, $fields['ruolo_id'], $fields['accesso_digitale']);
+        } catch (\Throwable $e) {
+            SecureLogger::error('[OidcLogin] permissions put aside not saved: ' . $e->getMessage());
+            return false;
+        }
+        return $kept;
     }
 
     /**

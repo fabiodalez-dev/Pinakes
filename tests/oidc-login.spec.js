@@ -430,6 +430,26 @@ test('a password reset offers to unlink the external identity, and does it only 
   dbQuery(`INSERT INTO oidc_identities (user_id, issuer, subject, linked_by) VALUES (${link})`);
 });
 
+test('what waits for the type of a reader can be changed in the user form', async () => {
+  const id = dbQuery(`SELECT id FROM utenti WHERE email='${reader}'`);
+  dbQuery(`UPDATE utenti SET tipo_utente='staff', accesso_digitale=0 WHERE id=${id}`);
+  dbQuery(`INSERT INTO oidc_accounts (user_id, granted_role, own_role, own_digital) VALUES (${id}, 'staff', 'standard', 1) ON DUPLICATE KEY UPDATE granted_role='staff', own_role='standard', own_digital=1`);
+  try {
+    await admin.goto(`${BASE}/admin/users/edit/${id}`);
+    const digital = admin.locator('input[name="accesso_digitale"]');
+    await expect(digital).toBeChecked();
+    await digital.uncheck();
+    await Promise.all([admin.waitForNavigation(), digital.evaluate((box) => box.form.requestSubmit())]);
+    expect(admin.url()).not.toContain('error=');
+    expect(dbQuery(`SELECT CONCAT(u.tipo_utente, a.own_digital, a.granted_role) FROM utenti u JOIN oidc_accounts a ON a.user_id=u.id WHERE u.id=${id}`)).toBe('staff0staff');
+    await admin.goto(`${BASE}/admin/users/edit/${id}`);
+    await expect(digital).not.toBeChecked();
+  } finally {
+    dbQuery(`UPDATE utenti SET tipo_utente='standard' WHERE id=${id}`);
+    dbQuery(`UPDATE oidc_accounts SET granted_role=NULL, own_role=NULL, own_digital=0 WHERE user_id=${id}`);
+  }
+});
+
 test('a new password that is refused does not untick "unlink"', async ({ page }) => {
   const token = crypto.randomBytes(32).toString('hex');
   dbQuery(`UPDATE utenti SET token_reset_password=SHA2('${token}', 256), data_token_reset=UTC_TIMESTAMP() + INTERVAL 1 HOUR WHERE email='${reader}'`);
@@ -485,15 +505,18 @@ test('a password reset while the plugin is off: turned on again, the link waits 
   await page.context().clearCookies();
 
   await turn('deactivate');
-  const token = crypto.randomBytes(32).toString('hex');
-  dbQuery(`UPDATE utenti SET token_reset_password=SHA2('${token}', 256), data_token_reset=UTC_TIMESTAMP() + INTERVAL 1 HOUR WHERE email='${reader}'`);
-  await page.goto(`${BASE}/reset-password?token=${token}`);
-  await expect(page.locator('#oidc_unlink')).toHaveCount(0);
-  await page.locator('#password').fill(READER_PASS);
-  await page.locator('#password_confirm').fill(READER_PASS);
-  await page.locator('#password_confirm').press('Enter');
-  await page.waitForURL(/reset=1/);
-  await turn('activate');
+  try {
+    const token = crypto.randomBytes(32).toString('hex');
+    dbQuery(`UPDATE utenti SET token_reset_password=SHA2('${token}', 256), data_token_reset=UTC_TIMESTAMP() + INTERVAL 1 HOUR WHERE email='${reader}'`);
+    await page.goto(`${BASE}/reset-password?token=${token}`);
+    await expect(page.locator('#oidc_unlink')).toHaveCount(0);
+    await page.locator('#password').fill(READER_PASS);
+    await page.locator('#password_confirm').fill(READER_PASS);
+    await page.locator('#password_confirm').press('Enter');
+    await page.waitForURL(/reset=1/);
+  } finally {
+    await turn('activate');
+  }
 
   await externalLogin(page);
   expect(page.url()).toContain('error=oidc_link_required');

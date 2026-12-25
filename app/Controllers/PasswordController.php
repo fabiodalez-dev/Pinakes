@@ -226,6 +226,13 @@ class PasswordController
             // a link sent to the address, not necessarily the owner's browser.
             try {
                 \App\Support\CredentialRevoker::atomically($db, static function () use ($db, $hash, $uid, $data, $asked): void {
+                    // A plugin turned on while this request was under way has
+                    // not been loaded: it could not say that the account has
+                    // another way in, and has already looked for the accounts
+                    // recovered while it was off. The next attempt asks it.
+                    if (!\App\Support\PluginManager::holdsAllFor($db, 'password.reset')) {
+                        throw new \RuntimeException('a plugin with a say in this was turned on in the meantime');
+                    }
                     $stmt = $db->prepare("UPDATE utenti SET password = ?, token_reset_password = NULL, data_token_reset = NULL WHERE id = ?");
                     if ($stmt === false) {
                         throw new \RuntimeException($db->error);

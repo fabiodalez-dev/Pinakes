@@ -38,6 +38,9 @@ class PluginManager
      */
     private static array $skipPluginIdsThisRequest = [];
 
+    /** @var list<int>|null active plugins this request has loaded, or tried to; null before that */
+    private static ?array $loadedThisRequest = null;
+
     /**
      * Per-process cache for {@see isActive()} lookups.
      *
@@ -1443,7 +1446,7 @@ class PluginManager
     private function reactivate(int $pluginId, object $instance): bool
     {
         if (!$this->takeTurn($pluginId)) {
-            throw new \RuntimeException('the plugin is being turned on or off');
+            throw new PluginBusyException('the plugin is being turned on or off');
         }
         try {
             if ((int) ($this->getPlugin($pluginId)['is_active'] ?? 0) !== 1) {
@@ -1456,6 +1459,27 @@ class PluginManager
         } finally {
             $this->endTurn($pluginId);
         }
+    }
+
+    /**
+     * Whether this request knows every active plugin that answers $hookName.
+     * One turned on after the request began is not asked, and cannot say so.
+     *
+     * Call it first in a transaction: until that ends no plugin is turned on
+     * or off, so whoever does it next sees what the transaction wrote.
+     */
+    public static function holdsAllFor(mysqli $db, string $hookName): bool
+    {
+        $db->query('SELECT id FROM plugins ORDER BY id LOCK IN SHARE MODE');
+        if (self::$loadedThisRequest === null) {
+            return true;
+        }
+        $stmt = $db->prepare('SELECT DISTINCT p.id FROM plugins p JOIN plugin_hooks h ON h.plugin_id = p.id WHERE p.is_active = 1 AND h.is_active = 1 AND h.hook_name = ?');
+        $stmt->bind_param('s', $hookName);
+        $stmt->execute();
+        $active = array_map('intval', array_column($stmt->get_result()->fetch_all(MYSQLI_ASSOC), 'id'));
+        $stmt->close();
+        return array_diff($active, self::$loadedThisRequest) === [];
     }
 
     private function takeTurn(int $pluginId): bool
@@ -2583,6 +2607,13 @@ class PluginManager
             $hooksCacheHit = false;
         }
 
+        // One that is skipped answers nothing; one that fails to load has no
+        // way in open either, and must not stop whoever asks holdsAllFor().
+        self::$loadedThisRequest = array_values(array_diff(
+            array_map(static fn (array $p): int => (int) $p['id'], $activePlugins),
+            array_keys(self::$skipPluginIdsThisRequest)
+        ));
+
         if (empty($activePlugins)) {
             // Prevent HookManager from loading hooks from database
             $this->hookManager->setPluginsLoadedRuntime();
@@ -2693,6 +2724,14 @@ class PluginManager
 
                 $this->finalizePendingPluginUpdate($state);
                 @unlink($markerPath);
+            } catch (PluginBusyException) {
+                // Nothing has failed: the lifecycle has not begun. The marker
+                // stays for the next request, and until then the new code does
+                // not run without it.
+                self::$skipPluginIdsThisRequest[(int) ($state['plugin_id'] ?? 0)] = true;
+                SecureLogger::warning('[PluginManager] Plugin busy; its pending update will be completed by the next request', [
+                    'path' => $markerPath,
+                ]);
             } catch (\Throwable $e) {
                 if (is_array($state)) {
                     $this->rollbackPendingPluginUpdate($state, $e);

@@ -222,6 +222,11 @@ $check($powers($self3) === ['standard', $role, 0], 'what the form was given on p
 $db->query("UPDATE utenti SET accesso_digitale = 1 WHERE id = {$self3}");
 $apply($self3, ['residents']);
 $check($plugin->showPutAside($blank, $self3) === ['ruolo_id' => $role, 'accesso_digitale' => 1], 'the form of an administrator shows what was put aside');
+$check($plugin->keepPutAside(true, $self3, ['ruolo_id' => $role, 'accesso_digitale' => 0]) === true && $plugin->showPutAside($blank, $self3) === ['ruolo_id' => $role, 'accesso_digitale' => 0], 'changed there with the type left as it is, the change is kept');
+$check($apply($self3, []) === ['standard', null] && $powers($self3) === ['standard', $role, 0], 'and is what comes back when the group goes');
+$plugin->keepPutAside(true, $self3, ['ruolo_id' => null, 'accesso_digitale' => 1]);
+$check($plugin->showPutAside($blank, $self3) === $blank && $powers($self3) === ['standard', $role, 0], 'an account with nothing aside gets nothing aside');
+$apply($self3, ['residents']);
 $chooses($self3, 'standard', $blank);
 $check($powers($self3) === ['standard', 0, 0], 'and emptied there, it does not come back');
 $check($plugin->showPutAside($blank, $self3) === $blank, 'nothing aside: the form shows the account as it is');

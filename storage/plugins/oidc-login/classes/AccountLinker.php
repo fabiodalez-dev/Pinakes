@@ -310,6 +310,20 @@ final class AccountLinker
         return ['ruolo_id' => $this->existingRole($row['own_ruolo_id']), 'accesso_digitale' => (int) $row['own_digital']];
     }
 
+    /** An administrator has changed in the user form what putAside() shows. */
+    public function replaceAside(int $userId, ?int $roleId, int $digital): void
+    {
+        DbAtomic::run($this->db, function () use ($userId, $roleId, $digital): void {
+            if ($this->lock($userId) === null || $this->putAside($userId) === null) {
+                return;
+            }
+            $stmt = $this->db->prepare('UPDATE oidc_accounts SET own_ruolo_id = ?, own_digital = ? WHERE user_id = ?');
+            $stmt->bind_param('iii', $roleId, $digital, $userId);
+            $stmt->execute();
+            $stmt->close();
+        }, 'OidcLogin::replaceAside');
+    }
+
     /** The plugin is being turned off: remember which password each linked account has. */
     public function rememberPasswords(): void
     {

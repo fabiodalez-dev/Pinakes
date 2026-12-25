@@ -628,7 +628,12 @@ class UsersController
             [$customRoleId, $digitalAccess] = \App\Support\UserRoleAssignment::fromSubmission($data, $original, $db);
             // Administrator and Staff accounts hold every permission: a custom role or digital
             // grant left on them would silently come back if the account were ever demoted.
+            // What the form shows for them may be waiting in a plugin: it is
+            // the one to keep what was changed there.
+            $permissionsChosen = \App\Support\UserRoleAssignment::isSubmitted($data);
+            $waiting = null;
             if (in_array($role, ['admin', 'staff'], true)) {
+                $waiting = $permissionsChosen ? ['ruolo_id' => $customRoleId === null ? null : (int) $customRoleId, 'accesso_digitale' => $digitalAccess] : null;
                 [$customRoleId, $digitalAccess] = [null, 0];
             }
             $stmt = $db->prepare("UPDATE utenti SET
@@ -669,8 +674,7 @@ class UsersController
             // email reset do (CredentialRevoker). Only the browser of an operator
             // editing their own account keeps its session.
             $selfEdit = $currentUserId === $id;
-            $permissionsChosen = \App\Support\UserRoleAssignment::isSubmitted($data);
-            \App\Support\DbAtomic::run($db, static function () use ($stmt, $db, $id, $role, $patronTypeId, $originalPatronType, $passwordChanged, $selfEdit, $stato, $leavesAdminsSet, $permissionsChosen, &$customRoleId, &$digitalAccess): void {
+            \App\Support\DbAtomic::run($db, static function () use ($stmt, $db, $id, $role, $patronTypeId, $originalPatronType, $passwordChanged, $selfEdit, $stato, $leavesAdminsSet, $permissionsChosen, $waiting, &$customRoleId, &$digitalAccess): void {
                 // The row as it is now, under lock: the read at the start of
                 // the request can be stale (another request may have promoted,
                 // demoted, reactivated or suspended the account since). Both
@@ -702,6 +706,10 @@ class UsersController
                     // Bound by reference to $stmt.
                     $customRoleId = ($fields['ruolo_id'] ?? null) === null ? null : (int) $fields['ruolo_id'];
                     $digitalAccess = empty($fields['accesso_digitale']) ? 0 : 1;
+                }
+                if ($waiting !== null && (\App\Support\Hooks::apply('user.permissions.waiting', true, [$id, $waiting]) !== true
+                    || !\App\Support\DbAtomic::inTransaction($db))) {
+                    throw new \RuntimeException('a plugin could not keep the permissions that wait');
                 }
                 $stmt->execute();
                 if ($patronTypeId !== $originalPatronType) {

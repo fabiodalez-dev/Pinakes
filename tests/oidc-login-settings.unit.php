@@ -243,6 +243,50 @@ $check($linker->resolve($issuerOf($anna[0]), $subject($anna[0]), false, false)['
 $check($plugin->unlinkOnReset([], $anna[0], [], []) === false, 'a reset page that did not offer to unlink stops, when there is a link');
 $check($plugin->unlinkOnReset([], $anna[0], [], ['oidc-login']) === [], 'offered and left empty: the link stays');
 $check((int) $other->query("SELECT IS_FREE_LOCK({$lock})")->fetch_row()[0] === 1, 'and the lock is free again');
+
+echo "I. A password reset that began while the plugin was off\n";
+$loaded = new \ReflectionProperty(\App\Support\PluginManager::class, 'loadedThisRequest');
+$reset = static function (array $known) use ($db, $anna, $loaded): string {
+    $loaded->setValue(null, $known);
+    $token = bin2hex(random_bytes(16));
+    $db->query("UPDATE utenti SET token_reset_password = '" . hash('sha256', $token) . "', data_token_reset = UTC_TIMESTAMP() + INTERVAL 1 HOUR WHERE id = {$anna[0]}");
+    $request = (new \Slim\Psr7\Factory\ServerRequestFactory())->createServerRequest('POST', '/reset-password')
+        ->withParsedBody(['token' => $token, 'password' => 'Str0ngPassword', 'password_confirm' => 'Str0ngPassword']);
+    $location = (new \App\Controllers\PasswordController())->reset($request, (new \Slim\Psr7\Factory\ResponseFactory())->createResponse(), $db)->getHeaderLine('Location');
+    $loaded->setValue(null, null);
+    return $location;
+};
+$password = static fn (): string => (string) $db->query("SELECT password FROM utenti WHERE id = {$anna[0]}")->fetch_row()[0];
+$before = $password();
+$check(str_contains($reset([]), 'error=server') && $password() === $before, 'turned on in the meantime: the reset is undone, and the page asks again');
+$check(str_contains($reset([$pluginId]), 'reset=1') && $password() !== $before, 'with the plugin loaded it goes through');
+$manager->deactivatePlugin($pluginId);
+$check(str_contains($reset([]), 'reset=1'), 'and so it does with the plugin off');
+$db->begin_transaction();
+\App\Support\PluginManager::holdsAllFor($db, 'password.reset');
+$other->query('SET SESSION innodb_lock_wait_timeout = 1');
+$blocked = false;
+try {
+    $other->query("UPDATE plugins SET is_active = 1 WHERE id = {$pluginId}");
+} catch (\mysqli_sql_exception) {
+    $blocked = true;
+}
+$db->rollback();
+$check($blocked, 'until the reset has written, nobody turns the plugin on');
+
+echo "J. A setting saved just before the plugin is turned off\n";
+$manager->activatePlugin($pluginId);
+$save(A, ['on_group_loss' => 'keep']);
+$carla = $member('kept');
+$db->query("UPDATE utenti SET tipo_utente = 'staff' WHERE id = {$carla[0]}");
+$db->query("INSERT INTO oidc_accounts (user_id, granted_role, own_role) VALUES ({$carla[0]}, 'staff', 'standard') ON DUPLICATE KEY UPDATE granted_role = 'staff', own_role = 'standard'");
+// Fires when the row of the plugin is taken: what is read before that is too early.
+$db->query("CREATE TRIGGER saved_meanwhile BEFORE UPDATE ON plugins FOR EACH ROW UPDATE plugin_settings SET setting_value = 'revert' WHERE plugin_id = {$pluginId} AND setting_key = 'on_group_loss'");
+$manager->deactivatePlugin($pluginId);
+$db->query('DROP TRIGGER saved_meanwhile');
+$check($type($carla[0]) === 'standard', 'the last choice decides what happens to the types', $type($carla[0]));
+$source = (string) file_get_contents(dirname(__DIR__) . '/storage/plugins/oidc-login/OidcLoginPlugin.php');
+$check(preg_match('/function unlink\(Response.+?lockActive\(\).+?getSettings\(\)/s', $source) === 1, 'so it does when the owner unlinks');
 $other->close();
 
 echo "\nPassed: {$passed}  Failed: {$failed}\n";
