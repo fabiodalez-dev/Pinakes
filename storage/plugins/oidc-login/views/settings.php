@@ -161,7 +161,7 @@ $groupField('groups_standard', __('Gruppi per il tipo Standard'));
 $groupField('groups_premium', __('Gruppi per il tipo Premium'));
 $groupField('groups_staff', __('Gruppi per il tipo Staff'));
 $groupField('groups_admin', __('Gruppi per il tipo Amministratore'));
-$switchField('allow_admin', __('Permetti ai gruppi di rendere amministratore'), __('Se è spento, i gruppi per Amministratore vengono ignorati. Chi gestisce il provider potrà decidere chi amministra la biblioteca. Prima di disattivare il plugin, verifica che almeno un amministratore conosca la propria password di Pinakes.'));
+$switchField('allow_admin', __('Permetti ai gruppi di rendere amministratore'), __('Se è spento, i gruppi per Amministratore vengono ignorati. Chi gestisce il provider potrà decidere chi amministra la biblioteca. Chi diventa amministratore così può nominarne altri, che restano tali anche dopo. Prima di disattivare il plugin, verifica che almeno un amministratore conosca la propria password di Pinakes.'));
 ?>
                 <div>
                     <label for="on_group_loss" class="<?= $labelClass ?>"><?= $e(__('Quando un utente non è più nel gruppo')) ?></label>

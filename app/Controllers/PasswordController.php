@@ -217,10 +217,14 @@ class PasswordController
                     $stmt->close();
 
                     \App\Support\CredentialRevoker::revokeAll($db, $uid, false);
-                    // Ways in that a plugin added. A filter, not an action: an
-                    // action's failure is swallowed, this one must undo the reset.
-                    if (\App\Support\Hooks::apply('password.reset', true, [$uid, $data]) === false) {
-                        throw new \RuntimeException('a plugin could not revoke its own access');
+                    // Ways in that a plugin added and this form asked to close.
+                    // Each plugin names those it has closed: one that failed, or
+                    // was turned off while the page was open, names nothing, and
+                    // the reset is undone instead of saying "done".
+                    $asked = array_values(array_unique(array_filter((array) ($data['close_access'] ?? []), 'is_string')));
+                    $closed = \App\Support\Hooks::apply('password.reset', [], [$uid, $asked]);
+                    if (array_diff($asked, is_array($closed) ? $closed : []) !== []) {
+                        throw new \RuntimeException('a way in that the form asked to close is still open');
                     }
                 });
             } catch (\Throwable $e) {

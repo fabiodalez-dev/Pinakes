@@ -121,7 +121,84 @@ $check($thrown && $revision() === $before && $hooks > 0 && $type($anna[0]) === '
 $other->rollback();
 $plugin->onDeactivate();
 $check($type($anna[0]) === 'standard' && $type($bruno[0]) === 'standard', 'and the second try takes everything back');
+
+echo "D. Two at the same moment\n";
+$active = static fn (): int => (int) $db->query("SELECT is_active FROM plugins WHERE id = {$pluginId}")->fetch_row()[0];
+$check($active() === 0, 'turned off with the types and the hooks, in one act: nothing is left to PluginManager to finish');
+$check($save(B) === null && $revision() === '', 'saved while off: sign-ins stay closed');
+$plugin->onActivate();
+$check($active() === 1 && $revision() !== '', 'turned on: open');
+/** Something else happens right after the settings were read. */
+$meanwhile = static function (callable $then) use ($db, $pluginId): OidcLoginPlugin {
+    $late = new class($db, new HookManager($db)) extends OidcLoginPlugin {
+        public ?\Closure $then = null;
+        public function getSettings(): array
+        {
+            $settings = parent::getSettings();
+            [$then, $this->then] = [$this->then, null];
+            if ($then !== null) {
+                $then();
+            }
+            return $settings;
+        }
+    };
+    $late->setPluginId($pluginId);
+    $late->then = $then(...);
+    return $late;
+};
+$input = static fn (string $issuer): array => ['issuer' => $issuer, 'client_id' => 'pinakes', 'client_secret' => 'made-up', 'groups_staff' => 'residents', 'on_group_loss' => 'revert'];
+$save(A);
+$error = $meanwhile(static function () use ($save, $linker, $plugin, $revision, $enter, $bruno, &$carla): void {
+    $save(B);
+    $id = hardeningSeedUser($GLOBALS['db'], 'carla@example.invalid', 'Passw0rd!');
+    $linker->linkOwn($id, B, 's-carla', 0);
+    $carla = [$id, $linker->resolve(B, ['sub' => 's-carla'], false, false)['identity']];
+    $enter($plugin->linkerFor($revision()), $carla);
+})->saveSettings($input(A));
+$check($error !== null && $plugin->getSettings()['issuer'] === B && $type($carla[0]) === 'staff', 'the second of two saves is refused: it would keep the types of a provider it never saw', (string) $error);
+$check($save(A) === null && $type($carla[0]) === 'standard', 'saved again, they go');
+$error = $meanwhile(static fn () => $plugin->onDeactivate())->saveSettings($input(A));
+$check($error !== null && $revision() === '', 'a save that crosses the turning off does not open the sign-ins again');
+$plugin->onActivate();
+
+echo "E. The user form and the taking back of types\n";
+$enter($plugin->linkerFor($revision()), $anna);
+$db->begin_transaction();
+$linker->withdrawExcept(['staff']);
+$free = true;
+try {
+    $other->query("SELECT user_id FROM oidc_accounts WHERE user_id = {$anna[0]} FOR UPDATE")->free();
+} catch (\mysqli_sql_exception) {
+    $free = false;
+}
+$db->rollback();
+$check($free, 'reading the list of types locks nothing: the form locks the account first');
+$other->begin_transaction();
+$other->query("SELECT user_id FROM oidc_accounts WHERE user_id = {$anna[0]} FOR UPDATE")->free();
+$log = ini_set('error_log', '/dev/null');
+$answer = $plugin->typeChangedByHand(['ruolo_id' => null, 'accesso_digitale' => 0], $anna[0], 'premium', true);
+ini_set('error_log', (string) $log);
+$check($answer === false, 'a choice that cannot be recorded stops the form');
+$other->rollback();
 $other->close();
+
+echo "F. A sign-in that is still at the provider\n";
+$_SESSION = [];
+$_SERVER['HTTP_HOST'] = 'localhost';
+$return = static function (string $began) use ($plugin): string {
+    $settings = $plugin->getSettings();
+    $flow = \App\Plugins\OidcLogin\FlowStore::open(['mode' => 'login', 'provider' => hash('sha256', $settings['issuer'] . "\0" . $settings['client_id']), 'revision' => $began]);
+    // The provider says "cancelled": reached only by a flow that is accepted.
+    $request = (new \Slim\Psr7\Factory\ServerRequestFactory())->createServerRequest('GET', '/auth/oidc/callback')->withQueryParams(['state' => $flow['state']]);
+    return $plugin->callback($request, (new \Slim\Psr7\Factory\ResponseFactory())->createResponse())->getHeaderLine('Location');
+};
+$began = $revision();
+$check(!str_contains($return($began), 'oidc_state'), 'same settings: goes on', $return($began));
+$save(A, ['button_label' => 'Another label']);
+$check(str_contains($return($began), 'oidc_state'), 'any save refuses it, also with the same provider');
+
+$source = (string) file_get_contents(dirname(__DIR__) . '/storage/plugins/oidc-login/OidcLoginPlugin.php');
+$check(preg_match('/function link\\(.+?unlinkCount\\(.+?password_verify\\(/s', $source) === 1, 'the count of "unlink" is read before the password is checked');
 
 echo "\nPassed: {$passed}  Failed: {$failed}\n";
 exit($failed === 0 ? 0 : 1);

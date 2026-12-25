@@ -415,6 +415,23 @@ test('a password reset offers to unlink the external identity, and does it only 
   dbQuery(`INSERT INTO oidc_identities (user_id, issuer, subject, linked_by) VALUES (${link})`);
 });
 
+test('a password reset that cannot unlink any more changes nothing and says so', async ({ page }) => {
+  const token = crypto.randomBytes(32).toString('hex');
+  dbQuery(`UPDATE utenti SET token_reset_password=SHA2('${token}', 256), data_token_reset=UTC_TIMESTAMP() + INTERVAL 1 HOUR WHERE email='${reader}'`);
+  const before = dbQuery(`SELECT password FROM utenti WHERE email='${reader}'`);
+  await page.goto(`${BASE}/reset-password?token=${token}`);
+  await page.locator('#password').fill(READER_PASS);
+  await page.locator('#password_confirm').fill(READER_PASS);
+  await page.locator('#oidc_unlink').press('Space');
+  // The page was opened before the plugin was turned off: nobody answers.
+  await page.locator('#oidc_unlink').evaluate((box) => { box.value = 'no-longer-there'; });
+  await page.locator('#password_confirm').press('Enter');
+  await page.waitForURL(/error=server/);
+  expect(dbQuery(`SELECT password FROM utenti WHERE email='${reader}'`)).toBe(before);
+  expect(dbQuery(`SELECT COUNT(*) FROM utenti WHERE email='${reader}' AND token_reset_password IS NOT NULL`)).toBe('1');
+  dbQuery(`UPDATE utenti SET token_reset_password=NULL, data_token_reset=NULL WHERE email='${reader}'`);
+});
+
 test('the owner unlinks the account, and the address alone does not link it again', async ({ page }) => {
   await passwordLogin(page, reader, READER_PASS);
   await page.goto(`${BASE}/profile`);

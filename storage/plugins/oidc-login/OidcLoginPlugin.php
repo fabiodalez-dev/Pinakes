@@ -105,6 +105,7 @@ class OidcLoginPlugin
         $this->requireSchema($this->ensureSchema());
         $pluginId = $this->pluginId();
         \App\Support\DbAtomic::run($this->db, function () use ($pluginId): void {
+            $this->setActive(true);
             $this->deleteHooks($pluginId);
             $this->setRevision(true);
             $stmt = $this->db->prepare(
@@ -131,6 +132,7 @@ class OidcLoginPlugin
         $pluginId = $this->pluginId();
         $revert = $this->getSettings()['on_group_loss'] !== 'keep';
         \App\Support\DbAtomic::run($this->db, function () use ($pluginId, $revert): void {
+            $this->setActive(false);
             $this->setRevision(false);
             if ($revert) {
                 (new AccountLinker($this->db))->withdrawExcept([]);
@@ -272,10 +274,25 @@ class OidcLoginPlugin
         return $this->pluginId;
     }
 
-    private function isActive(): bool
+    /**
+     * Whether the plugin is on, and nobody turns it on or off or saves its
+     * settings until the end of the transaction. All three take this row first.
+     */
+    private function lockActive(): bool
     {
-        $row = $this->db->query("SELECT is_active FROM plugins WHERE name = '" . self::NAME . "' LIMIT 1")->fetch_assoc();
+        $row = $this->db->query('SELECT is_active FROM plugins WHERE id = ' . $this->pluginId() . ' FOR UPDATE')->fetch_assoc();
         return (int) ($row['is_active'] ?? 0) === 1;
+    }
+
+    /**
+     * PluginManager writes the same after onActivate() and onDeactivate().
+     * Here it is one act with the revision, the hooks and the user types: a
+     * request that dies in between leaves the plugin on or off, not half way.
+     */
+    private function setActive(bool $active): void
+    {
+        $this->lockActive();
+        $this->db->query('UPDATE plugins SET is_active = ' . ($active ? '1, activated_at = NOW()' : '0, activated_at = NULL') . ' WHERE id = ' . $this->pluginId());
     }
 
     // ─── Settings ───────────────────────────────────────────────────────────
@@ -306,6 +323,8 @@ class OidcLoginPlugin
     public function saveSettings(array $input): ?string
     {
         $text = static fn (string $key): string => is_string($input[$key] ?? null) ? trim($input[$key]) : '';
+        // Before the settings, as in authorizationUrl().
+        $seen = $this->revision();
         $old = $this->getSettings();
 
         $issuer = ProviderClient::issuerFromInput($text('issuer'));
@@ -367,8 +386,13 @@ class OidcLoginPlugin
         // One act: were the new settings stored while the old types stayed, the
         // next save would find nothing changed and leave them for good.
         try {
-            \App\Support\DbAtomic::run($this->db, function () use ($manager, $values, $issuer, $old): void {
-                $this->setRevision($this->isActive());
+            \App\Support\DbAtomic::run($this->db, function () use ($manager, $values, $issuer, $old, $seen): void {
+                $active = $this->lockActive();
+                // $old decides below which types go: it must be what is replaced.
+                if ($this->revision(true) !== $seen) {
+                    throw new OidcException(OidcException::STATE, 'the settings changed while these were being saved');
+                }
+                $this->setRevision($active);
                 if (!$manager->setSettingsAtomic($this->pluginId(), $values)) {
                     throw new \RuntimeException('settings not stored');
                 }
@@ -380,7 +404,9 @@ class OidcLoginPlugin
             }, 'OidcLogin::saveSettings');
         } catch (\Throwable $e) {
             SecureLogger::error('[OidcLogin] settings not saved: ' . $e->getMessage());
-            return __('Errore nel salvataggio delle impostazioni.');
+            return $e instanceof OidcException
+                ? __('Nel frattempo le impostazioni sono cambiate: ricontrollale e salva di nuovo.')
+                : __('Errore nel salvataggio delle impostazioni.');
         }
         return null;
     }
@@ -517,11 +543,12 @@ class OidcLoginPlugin
             $flow = FlowStore::take($query['state'] ?? null);
             $context = $flow['context'];
             $mode = (string) $context['mode'];
-            // Before the settings: read after them, it could be newer than they are.
-            $linker = $this->linkerFor($this->revision());
+            // The settings the browser left with, not those found on its return.
+            $revision = (string) ($context['revision'] ?? '');
+            $linker = $this->linkerFor($revision);
             $settings = $this->getSettings();
-            if (!self::isConfigured($settings) || !hash_equals((string) $context['provider'], self::fingerprint($settings))) {
-                throw new OidcException(OidcException::STATE, 'the provider was changed during the sign-in');
+            if ($revision !== $this->revision() || !self::isConfigured($settings) || !hash_equals((string) $context['provider'], self::fingerprint($settings))) {
+                throw new OidcException(OidcException::STATE, 'the settings were changed after the sign-in began');
             }
 
             $client = self::client($settings);
@@ -629,12 +656,15 @@ class OidcLoginPlugin
         $userId = (int) ($_SESSION['user']['id'] ?? 0);
         $body = (array) ($request->getParsedBody() ?? []);
         $password = $body['current_password'] ?? null;
+        // Before the password is checked: "unlink" pressed elsewhere from here
+        // on withdraws this request too.
+        $unlinks = (new AccountLinker($this->db))->unlinkCount($userId);
         if (!is_string($password) || !password_verify($password, (string) $this->account($userId)['password'])) {
             Log::security('login.oidc_link_wrong_password', ['user_id' => $userId]);
             return self::toProfile($response, false, 'wrong_password');
         }
         try {
-            $url = $this->authorizationUrl(['mode' => 'link', 'user_id' => $userId, 'unlinks' => (new AccountLinker($this->db))->unlinkCount($userId)]);
+            $url = $this->authorizationUrl(['mode' => 'link', 'user_id' => $userId, 'unlinks' => $unlinks]);
         } catch (\Throwable $e) {
             return $this->refuse($response, $e, 'link');
         }
@@ -653,13 +683,15 @@ class OidcLoginPlugin
     /** @param array<string, mixed> $context */
     private function authorizationUrl(array $context): string
     {
+        // Before the settings: read after them, it could be newer than they are.
+        $revision = $this->revision();
         $settings = $this->getSettings();
         if (!self::isConfigured($settings)) {
             throw new OidcException(OidcException::UNAVAILABLE, 'not configured');
         }
         $client = self::client($settings);
         $client->discovery(); // fails before a flow is opened
-        $flow = FlowStore::open($context + ['provider' => self::fingerprint($settings)]);
+        $flow = FlowStore::open($context + ['provider' => self::fingerprint($settings), 'revision' => $revision]);
         return $client->authorizationUrl($flow, self::redirectUri(), $settings['scopes']);
     }
 
@@ -810,11 +842,29 @@ class OidcLoginPlugin
         return $url === null ? $response : self::continueTo($response, $url);
     }
 
-    /** Hook user.type.changed: another type was saved in the user form. */
-    public function typeChangedByHand(int $userId, string $type, bool $byHolder): void
+    /**
+     * Hook user.type.changed: another type is about to be saved in the user
+     * form, in its transaction. The answer false stops the edit: the type and
+     * what is recorded about it are written together or not at all.
+     *
+     * @param mixed $fields ruolo_id and accesso_digitale as the form will save them
+     */
+    public function typeChangedByHand(mixed $fields, int $userId, string $type, bool $byHolder): mixed
     {
         $linker = new AccountLinker($this->db);
-        $byHolder ? $linker->chosenByHolder($userId, $type) : $linker->forgetGrant($userId);
+        try {
+            if (!$byHolder) {
+                $linker->forgetGrant($userId);
+                return $fields;
+            }
+            $own = $linker->chosenByHolder($userId, $type);
+        } catch (\Throwable $e) {
+            SecureLogger::error('[OidcLogin] type change not recorded: ' . $e->getMessage());
+            return false;
+        }
+        // The form showed neither: they were put aside. What an administrator
+        // has filled in on purpose wins.
+        return $own !== null && is_array($fields) && empty($fields['ruolo_id']) && empty($fields['accesso_digitale']) ? $own : $fields;
     }
 
     /** Hook password.reset.form: whoever recovers an account can close the external way in too. */
@@ -827,24 +877,25 @@ class OidcLoginPlugin
 
     /**
      * Hook password.reset, in the transaction that writes the new password.
-     * The answer false undoes it: a page that says "done" must not leave open
-     * a way in that its reader asked to close.
+     * Naming the plugin among the ways in that are closed lets the page say
+     * "done"; without it the reset is undone.
      *
-     * @param array<string, mixed> $form
+     * @param mixed $closed
+     * @param list<string> $asked
      */
-    public function unlinkOnReset(mixed $ok, int $userId, array $form): mixed
+    public function unlinkOnReset(mixed $closed, int $userId, array $asked): mixed
     {
-        if (empty($form['oidc_unlink'])) {
-            return $ok;
+        if (!is_array($closed) || !in_array(self::NAME, $asked, true)) {
+            return $closed;
         }
         try {
             (new AccountLinker($this->db))->unlink($userId, $this->getSettings()['on_group_loss'] !== 'keep');
         } catch (\Throwable $e) {
             SecureLogger::error('[OidcLogin] not unlinked during a password reset: ' . $e->getMessage());
-            return false;
+            return $closed;
         }
         Log::security('login.oidc_unlinked', ['user_id' => $userId, 'by' => 'password_reset']);
-        return $ok;
+        return [...$closed, self::NAME];
     }
 
     /** Hook profile.security.sections */

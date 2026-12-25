@@ -228,15 +228,19 @@ final class AccountLinker
      * Take back the types given by groups, except those in $stillGiven: the
      * administrator has closed the way they came from (list emptied, provider
      * changed, plugin turned off). All or none: called in the transaction that
-     * closes that way, so that a failure leaves both as they were.
+     * closes that way, so that a failure leaves both as they were. That
+     * transaction has already locked the revision, so no sign-in gives a type
+     * after this list is read.
      *
      * @param list<string> $stillGiven
      */
     public function withdrawExcept(array $stillGiven): void
     {
         DbAtomic::run($this->db, function () use ($stillGiven): void {
-            // A locking read, to see what was given up to this moment.
-            $rows = $this->db->query('SELECT user_id, granted_role FROM oidc_accounts WHERE granted_role IS NOT NULL ORDER BY user_id LOCK IN SHARE MODE')->fetch_all(MYSQLI_ASSOC);
+            // Not a locking read: the user form locks the account first and
+            // this table second, the other way round would be a deadlock.
+            // lock() reads each row again.
+            $rows = $this->db->query('SELECT user_id, granted_role FROM oidc_accounts WHERE granted_role IS NOT NULL ORDER BY user_id')->fetch_all(MYSQLI_ASSOC);
             foreach ($rows as $row) {
                 if (in_array($row['granted_role'], $stillGiven, true)) {
                     continue;
@@ -255,24 +259,49 @@ final class AccountLinker
      * user form, which staff may do. When the power to do so came from a
      * group, so does the choice: it goes away with the group. A choice within
      * what the account had on its own is a person's like any other.
+     *
+     * @return array{ruolo_id: ?int, accesso_digitale: int}|null the custom role
+     *         and the digital access put aside, to be saved with the type of a
+     *         reader; null when there is nothing to give back
      */
-    public function chosenByHolder(int $userId, string $type): void
+    public function chosenByHolder(int $userId, string $type): ?array
     {
-        DbAtomic::run($this->db, function () use ($userId, $type): void {
+        $aside = null;
+        DbAtomic::run($this->db, function () use ($userId, $type, &$aside): void {
             $account = $this->lock($userId);
             if ($account === null || $account['granted_role'] === null) {
                 return;
             }
             $own = (string) ($account['own_role'] ?? 'standard');
+            $backToReader = self::isReaderType($type) && !self::isReaderType($account['tipo_utente']);
+            if ($backToReader && self::isReaderType($own)) {
+                $aside = ['ruolo_id' => $this->existingRole($account['own_ruolo_id']), 'accesso_digitale' => (int) $account['own_digital']];
+            }
             if ((GroupRoles::RANK[$type] ?? 0) <= (GroupRoles::RANK[$own] ?? 0)) {
                 $this->forgetGrant($userId);
                 return;
             }
-            $stmt = $this->db->prepare('UPDATE oidc_accounts SET granted_role = ? WHERE user_id = ?');
+            $stmt = $this->db->prepare('UPDATE oidc_accounts SET granted_role = ?' . ($backToReader ? ', own_ruolo_id = NULL, own_digital = 0' : '') . ' WHERE user_id = ?');
             $stmt->bind_param('si', $type, $userId);
             $stmt->execute();
             $stmt->close();
         }, 'OidcLogin::chosenByHolder');
+        return $aside;
+    }
+
+    /** The custom role, unless it was deleted while it was put aside. */
+    private function existingRole(mixed $id): ?int
+    {
+        if ($id === null) {
+            return null;
+        }
+        $id = (int) $id;
+        $stmt = $this->db->prepare('SELECT id FROM ruoli WHERE id = ?');
+        $stmt->bind_param('i', $id);
+        $stmt->execute();
+        $row = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
+        return is_array($row) ? $id : null;
     }
 
     /** A librarian has set the type by hand: from now on it is theirs, whatever it is. */
