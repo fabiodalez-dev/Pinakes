@@ -5131,6 +5131,7 @@ class ArchivesPlugin
             ];
             $rawColor = $this->marcSub($fields, '300', 'b') ?? '';
             $color = $colorReverse[strtolower(trim($rawColor))] ?? null;
+            [$links, $photographer] = $this->importedNames($this->collectMarc21Datafields($rec), true);
 
             $records[] = [
                 'reference_code'       => $refCode,
@@ -5154,11 +5155,12 @@ class ArchivesPlugin
                 'specific_material'    => $specific,
                 'dimensions'           => $this->marcSub($fields, '300', 'c'),
                 'color_mode'           => $color,
-                'photographer'         => $this->marcSub($fields, '245', 'e'),
+                'photographer'         => $this->marcSub($fields, '245', 'e') ?? $photographer,
                 'publisher'            => $this->marcSub($fields, '245', 'f'),
                 'collection_name'      => $this->marcSub($fields, '096', 'c'),
                 'local_classification' => $this->marcSub($fields, '088', 'a')
                                          ?? $this->marcSub($fields, '096', 'a'),
+                'authority_links'      => $links,
             ];
         }
         return ['records' => $records, 'authorities' => $authorities];
@@ -5476,49 +5478,7 @@ class ArchivesPlugin
         $colorReverse = ['black-and-white' => 'bw', 'bw' => 'bw', 'colour' => 'color', 'color' => 'color', 'mixed' => 'mixed'];
         $rawColor = strtolower(trim((string) ($this->marcSub($fields, '300', 'b') ?? '')));
 
-        // Names. 1XX = creator; 6XX = subject; 7XX carry their role in $e
-        // (the photographer 700 $4 pht maps back to the photographer column).
-        $links = [];
-        $photographer = null;
-        $roles = array_keys(self::AUTHORITY_ROLES);
-        foreach ($datafields as $df) {
-            $tag = $df['tag'];
-            if (!in_array($tag, ['100', '110', '600', '610', '700', '710'], true)) {
-                continue;
-            }
-            $sub = [];
-            $relatorCode = '';
-            foreach ($df['subfields'] as [$code, $value]) {
-                if ($code === '4') {
-                    // A digit code would become an int array key: keep it apart.
-                    $relatorCode = $relatorCode !== '' ? $relatorCode : $value;
-                    continue;
-                }
-                $sub[$code] ??= $value;
-            }
-            $name = trim((string) ($sub['a'] ?? ''));
-            if ($name === '') {
-                continue;
-            }
-            $relator = strtolower(trim((string) ($sub['e'] ?? '')));
-            if ($tag === '700' && ($relatorCode === 'pht' || $relator === 'photographer')) {
-                $photographer ??= $name;
-                continue;
-            }
-            $role = match ($tag[0]) {
-                '1'     => 'creator',
-                '6'     => 'subject',
-                default => in_array($relator, $roles, true) ? $relator : 'associated',
-            };
-            // X10 = corporate body; X00 with ind1 3 = family name.
-            $type = str_ends_with($tag, '10') ? 'corporate' : ($df['ind1'] === '3' ? 'family' : 'person');
-            $links[] = [
-                'type'               => $type,
-                'authorised_form'    => $name,
-                'dates_of_existence' => isset($sub['d']) && $sub['d'] !== '' ? $sub['d'] : null,
-                'role'               => $role,
-            ];
-        }
+        [$links, $photographer] = $this->importedNames($datafields);
 
         $institution = trim($control['003'] ?? '');
         if ($institution === '') {
@@ -5551,6 +5511,66 @@ class ArchivesPlugin
             'local_classification' => $this->marcSub($fields, '090', 'a'),
             'authority_links'      => $links,
         ];
+    }
+
+    /**
+     * The names of an imported record as authority links, and the photographer
+     * when a 700 names one. Same tags in MARC21 and in the danMARC2 / ABA
+     * dialect.
+     *
+     * @param list<array{tag:string, ind1:string, subfields:list<array{0:string,1:string}>}> $datafields
+     * @return array{0: list<array{type:string, authorised_form:string, dates_of_existence:?string, role:string}>, 1: ?string}
+     */
+    private function importedNames(array $datafields, bool $forenameInH = false): array
+    {
+        // Names. 1XX = creator; 6XX = subject; 7XX carry their role in $e
+        // (the photographer 700 $4 pht maps back to the photographer column).
+        $links = [];
+        $photographer = null;
+        $roles = array_keys(self::AUTHORITY_ROLES);
+        foreach ($datafields as $df) {
+            $tag = $df['tag'];
+            if (!in_array($tag, ['100', '110', '600', '610', '700', '710'], true)) {
+                continue;
+            }
+            $sub = [];
+            $relatorCode = '';
+            foreach ($df['subfields'] as [$code, $value]) {
+                if ($code === '4') {
+                    // A digit code would become an int array key: keep it apart.
+                    $relatorCode = $relatorCode !== '' ? $relatorCode : $value;
+                    continue;
+                }
+                $sub[$code] ??= $value;
+            }
+            $name = trim((string) ($sub['a'] ?? ''));
+            if ($name === '') {
+                continue;
+            }
+            // danMARC2 keeps the forename apart; MARC21 has it all in $a.
+            if ($forenameInH && $tag[1] === '0' && trim((string) ($sub['h'] ?? '')) !== '') {
+                $name .= ', ' . trim((string) $sub['h']);
+            }
+            $relator = strtolower(trim((string) ($sub['e'] ?? '')));
+            if ($tag === '700' && ($relatorCode === 'pht' || $relator === 'photographer')) {
+                $photographer ??= $name;
+                continue;
+            }
+            $role = match ($tag[0]) {
+                '1'     => 'creator',
+                '6'     => 'subject',
+                default => in_array($relator, $roles, true) ? $relator : 'associated',
+            };
+            // X10 = corporate body; X00 with ind1 3 = family name.
+            $type = str_ends_with($tag, '10') ? 'corporate' : ($df['ind1'] === '3' ? 'family' : 'person');
+            $links[] = [
+                'type'               => $type,
+                'authorised_form'    => $name,
+                'dates_of_existence' => isset($sub['d']) && $sub['d'] !== '' ? $sub['d'] : null,
+                'role'               => $role,
+            ];
+        }
+        return [$links, $photographer];
     }
 
     private function decodeLevel(?string $code): ?string
@@ -5744,7 +5764,7 @@ class ArchivesPlugin
     }
 
     /**
-     * Link the names of an imported MARC21 record (1XX creator, 6XX subject,
+     * Link the names of an imported record (1XX creator, 6XX subject,
      * 7XX other roles) to the unit, reusing an authority with the same type
      * and authorised form or creating it. Idempotent: the link table's
      * primary key (unit, authority, role) makes a re-import a no-op.
