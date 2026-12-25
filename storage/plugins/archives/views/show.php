@@ -14,13 +14,7 @@ $e = static fn(mixed $v): string => htmlspecialchars((string) $v, ENT_QUOTES, 'U
 $v = static fn(string $k): string => $e((string) ($row[$k] ?? ''));
 
 
-$dateRange = '';
-if ($row['date_start'] !== null) {
-    $dateRange = (string) $row['date_start'];
-    if ($row['date_end'] !== null && $row['date_end'] !== $row['date_start']) {
-        $dateRange .= '–' . (string) $row['date_end'];
-    }
-}
+$dateRange = \App\Plugins\Archives\ArchivesPlugin::dateRange($row);
 
 $levelBadge = [
     'fonds'  => 'bg-blue-100 text-blue-800',
