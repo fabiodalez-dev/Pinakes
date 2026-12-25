@@ -13,6 +13,7 @@
  *     skipped: list<array<string, mixed>>,
  *     inserted_authorities: list<array<string, mixed>>,
  *     skipped_authorities: list<array<string, mixed>>,
+ *     updated_authorities?: list<array<string, mixed>>,
  *     xsd_errors?: list<string>,
  *     errors: list<string>
  * }|null $result
@@ -101,6 +102,11 @@ unset($workspaceHeader);
                         count($result['skipped_authorities'])
                     ) ?>
                 </p>
+                <?php if (!empty($result['updated_authorities'])): ?>
+                    <p class="text-sm text-green-800">
+                        <?= sprintf(__("Authority completati con i dati del file: %d."), count($result['updated_authorities'])) ?>
+                    </p>
+                <?php endif; ?>
             </div>
         <?php endif; ?>
 
@@ -172,6 +178,7 @@ unset($workspaceHeader);
                     <tbody class="bg-white divide-y divide-gray-200">
                         <?php
                         $authInsertedNames = array_column($result['inserted_authorities'], 'authorised_form');
+                        $authUpdatedNames  = array_column($result['updated_authorities'] ?? [], 'authorised_form');
                         $authSkippedNames  = array_column($result['skipped_authorities'], 'authorised_form');
                         foreach ($result['parsed_authorities'] as $a):
                             $name = (string) ($a['authorised_form'] ?? '');
@@ -179,6 +186,8 @@ unset($workspaceHeader);
                                 $status = __("preview");
                             } elseif (in_array($name, $authInsertedNames, true)) {
                                 $status = __("inserito");
+                            } elseif (in_array($name, $authUpdatedNames, true)) {
+                                $status = __("aggiornato");
                             } elseif (in_array($name, $authSkippedNames, true)) {
                                 $status = __("duplicato (saltato)");
                             } else {

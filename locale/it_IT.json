@@ -9486,5 +9486,6 @@
   "Prestiti sul proprio account permette a un operatore di registrare prestiti, prenotazioni, restituzioni, rinnovi e movimenti di cassa a proprio nome. Senza questo permesso deve chiederlo a un altro operatore o a un amministratore. Richiede Gestione prestiti; per lo Staff si attiva dalla sua riga.": "Prestiti sul proprio account permette a un operatore di registrare prestiti, prenotazioni, restituzioni, rinnovi e movimenti di cassa a proprio nome. Senza questo permesso deve chiederlo a un altro operatore o a un amministratore. Richiede Gestione prestiti; per lo Staff si attiva dalla sua riga.",
   "Solo in catalogo": "Solo in catalogo",
   "Solo desiderati": "Solo desiderati",
-  "Colonne predefinite": "Colonne predefinite"
+  "Colonne predefinite": "Colonne predefinite",
+  "Authority completati con i dati del file: %d.": "Authority completati con i dati del file: %d."
 }

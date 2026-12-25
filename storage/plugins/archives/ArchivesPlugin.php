@@ -4061,9 +4061,9 @@ class ArchivesPlugin
      * (phase 4b). Bibliographic records UPSERT by (institution_code, reference_code)
      * so re-importing an exported file is idempotent — already-present rows
      * report as "updated" and never trigger a duplicate-key error. Authorities
-     * INSERT only (no natural key to UPSERT against in ISAAR), so duplicate
-     * authority names from re-import are reported as "skipped" via a
-     * pre-check on (type, authorised_form).
+     * have no natural key to UPSERT against in ISAAR: one that is already
+     * there with the same (type, authorised_form) only has its empty fields
+     * filled, and is reported as "skipped" when there was nothing to fill.
      */
     public function importSubmitAction(
         ServerRequestInterface $request,
@@ -4085,6 +4085,7 @@ class ArchivesPlugin
             'updated'             => [],
             'skipped'             => [],
             'inserted_authorities'=> [],
+            'updated_authorities' => [],
             'skipped_authorities' => [],
             'xsd_errors'          => [],
             'errors'              => [],
@@ -4135,30 +4136,24 @@ class ArchivesPlugin
         }
 
         if (!$dryRun) {
-            foreach ($importable as $record) {
-                $upsert = $this->importArchivalUnitRecord($record);
-                if ($upsert['action'] === 'inserted') {
-                    $result['inserted'][] = ['id' => $upsert['id'], 'reference_code' => $record['reference_code'] ?? ''];
-                } elseif ($upsert['action'] === 'updated') {
-                    $result['updated'][] = ['id' => $upsert['id'], 'reference_code' => $record['reference_code'] ?? ''];
-                } else {
-                    $result['errors'][] = 'Failed to upsert: ' . ($record['reference_code'] ?? '(no ref)');
-                }
-            }
+            // Before the units: a name linked first would be created bare, and
+            // its full record then taken for a duplicate.
             foreach ($result['parsed_authorities'] as $auth) {
+                $completed = false;
                 try {
                     $existing = $this->findAuthorityByName(
                         (string) $auth['type'],
                         (string) $auth['authorised_form']
                     );
                     $newId = $existing === null ? $this->insertImportedAuthority($auth) : 0;
+                    $completed = $existing !== null && $this->completeImportedAuthority($existing, $auth);
                 } catch (\Throwable $e) {
                     SecureLogger::error('[Archives] authority import failed: ' . $e->getMessage());
                     $existing = null;
                     $newId = 0;
                 }
                 if ($existing !== null) {
-                    $result['skipped_authorities'][] = [
+                    $result[$completed ? 'updated_authorities' : 'skipped_authorities'][] = [
                         'id'              => $existing,
                         'authorised_form' => $auth['authorised_form'],
                     ];
@@ -4173,8 +4168,18 @@ class ArchivesPlugin
                     $result['errors'][] = 'Failed to insert authority: ' . ($auth['authorised_form'] ?? '(no name)');
                 }
             }
+            foreach ($importable as $record) {
+                $upsert = $this->importArchivalUnitRecord($record);
+                if ($upsert['action'] === 'inserted') {
+                    $result['inserted'][] = ['id' => $upsert['id'], 'reference_code' => $record['reference_code'] ?? ''];
+                } elseif ($upsert['action'] === 'updated') {
+                    $result['updated'][] = ['id' => $upsert['id'], 'reference_code' => $record['reference_code'] ?? ''];
+                } else {
+                    $result['errors'][] = 'Failed to upsert: ' . ($record['reference_code'] ?? '(no ref)');
+                }
+            }
             $result['success'] = (count($result['inserted']) + count($result['updated'])
-                                + count($result['inserted_authorities'])) > 0
+                                + count($result['inserted_authorities']) + count($result['updated_authorities'])) > 0
                               || empty($result['errors']);
         } else {
             $result['success'] = true;
@@ -5808,6 +5813,54 @@ class ArchivesPlugin
         }
         $stmt->close();
         return $id;
+    }
+
+    /**
+     * Fill the empty fields of an authority already on file from an imported
+     * one with the same name, typically the bare record left by linking a
+     * unit to it. What is written stays; other dates of existence mean a
+     * namesake, and nothing is taken. True when something was filled.
+     *
+     * @param array<string, mixed> $a
+     */
+    private function completeImportedAuthority(int $id, array $a): bool
+    {
+        $current = $this->findAuthorityById($id);
+        if ($current === null) {
+            return false;
+        }
+        $text = static fn(mixed $value): string => trim((string) ($value ?? ''));
+        $dates = $text($a['dates_of_existence'] ?? null);
+        $currentDates = $text($current['dates_of_existence'] ?? null);
+        if ($dates !== '' && $currentDates !== '' && $dates !== $currentDates) {
+            return false;
+        }
+        $fill = [];
+        foreach ([
+            'parallel_forms', 'other_forms', 'identifiers', 'dates_of_existence', 'history', 'places',
+            'legal_status', 'functions', 'mandates', 'internal_structure', 'general_context',
+        ] as $column) {
+            if ($text($current[$column] ?? null) === '' && $text($a[$column] ?? null) !== '') {
+                $fill[$column] = $text($a[$column]);
+            }
+        }
+        if ($fill === []) {
+            return false;
+        }
+        // Column names come from the list above.
+        $stmt = $this->db->prepare(
+            'UPDATE authority_records SET ' . implode(' = ?, ', array_keys($fill)) . ' = ? WHERE id = ? AND deleted_at IS NULL'
+        );
+        if ($stmt === false) {
+            SecureLogger::error('[Archives] authority completion prepare failed: ' . $this->db->error);
+            return false;
+        }
+        $values = array_values($fill);
+        $values[] = $id;
+        $stmt->bind_param(str_repeat('s', count($fill)) . 'i', ...$values);
+        $done = $stmt->execute();
+        $stmt->close();
+        return $done;
     }
 
     /**
