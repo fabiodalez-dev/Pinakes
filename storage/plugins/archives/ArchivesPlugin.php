@@ -1797,7 +1797,38 @@ class ArchivesPlugin
 
         $values = $this->extractArchivalUnitPayload($request);
         $errors = $this->validateArchivalUnit($values, $id);
+        if ($values['parent_id'] === null) {
+            return $this->saveArchivalUnit($response, $id, $existing, $values, $errors);
+        }
 
+        // Nobody else moves units between the check of the tree and the
+        // writing: see linkImportedParents().
+        $lock = null;
+        try {
+            $lock = $this->acquireTreeLock();
+        } catch (\Throwable $e) {
+            SecureLogger::error('[Archives] tree lock failed: ' . $e->getMessage());
+        }
+        if ($lock === null) {
+            $errors['parent_id'] = __("La gerarchia è in corso di modifica da un'altra operazione: riprova tra qualche secondo.");
+            return $this->renderArchivalForm($response, 'edit', $id, $values, $errors);
+        }
+        try {
+            return $this->saveArchivalUnit($response, $id, $existing, $values, $errors);
+        } finally {
+            $this->releaseTreeLock($lock);
+        }
+    }
+
+    /**
+     * The second half of updateAction(): the place in the tree, then the UPDATE.
+     *
+     * @param array<string, mixed> $existing
+     * @param array<string, mixed> $values
+     * @param array<string, string> $errors
+     */
+    private function saveArchivalUnit(ResponseInterface $response, int $id, array $existing, array $values, array $errors): ResponseInterface
+    {
         // Extra safeguard: prevent cycles in the hierarchy. Besides the
         // direct self-parent case, an editor could still pick a *descendant*
         // as parent — e.g. A→B→C then assign A.parent_id = C, producing a
@@ -5753,8 +5784,8 @@ class ArchivesPlugin
      * of the tree on record around), so what would close a loop is tried again
      * as long as something moves, from the other end each time (a branch turned
      * around is done in two passes), and not more than MAX_IMPORT_TREE_PASSES
-     * times. Two imports at once take turns: each could
-     * otherwise make one half of a loop. Returns what to tell the user.
+     * times. Two imports, or an import and the edit form, take turns: each
+     * could otherwise make one half of a loop. Returns what to tell the user.
      *
      * @param list<array{0:int, 1:string, 2:array{0:string, 1:string}}> $children
      * @return list<string>
@@ -5766,7 +5797,7 @@ class ArchivesPlugin
         }
         $lock = null;
         try {
-            $lock = $this->acquireImportTreeLock();
+            $lock = $this->acquireTreeLock();
         } catch (\Throwable $e) {
             SecureLogger::error('[Archives] import tree lock failed: ' . $e->getMessage());
         }
@@ -5798,13 +5829,13 @@ class ArchivesPlugin
                 $children = array_reverse($loops);
             }
         } finally {
-            $this->releaseImportTreeLock($lock);
+            $this->releaseTreeLock($lock);
         }
         return [...$warnings, ...$refused];
     }
 
-    /** The name of the lock taken, or null when another import kept it. GET_LOCK() is server-wide: the name carries the database. */
-    private function acquireImportTreeLock(): ?string
+    /** The name of the lock taken, or null when somebody else kept it. GET_LOCK() is server-wide: the name carries the database. */
+    private function acquireTreeLock(): ?string
     {
         $res = $this->db->query('SELECT DATABASE()');
         $name = 'pinakes-archives:' . md5($res instanceof \mysqli_result ? (string) ($res->fetch_row()[0] ?? '') : '');
@@ -5820,7 +5851,7 @@ class ArchivesPlugin
         return $taken ? $name : null;
     }
 
-    private function releaseImportTreeLock(string $name): void
+    private function releaseTreeLock(string $name): void
     {
         try {
             $stmt = $this->db->prepare('SELECT RELEASE_LOCK(?)');
@@ -5878,7 +5909,13 @@ class ArchivesPlugin
             }
             $upd->bind_param('ii', $parentId, $unitId);
             $upd->execute();
+            $moved = $upd->affected_rows > 0;
             $upd->close();
+            // Nothing written: it was there already, or it is gone.
+            if (!$moved && $this->findById($unitId) === null) {
+                return ['loop' => false, 'message' => $referenceCode . ': '
+                    . __("Unità eliminata durante l'import: il collegamento non è stato impostato.")];
+            }
             return null;
         } catch (\Throwable $e) {
             SecureLogger::error('[Archives] import parent link failed: ' . $e->getMessage());
@@ -6254,12 +6291,16 @@ class ArchivesPlugin
             'legal_status', 'functions', 'mandates', 'internal_structure', 'general_context',
         ];
         $sel = $this->db->prepare(
-            'SELECT ' . implode(', ', $columns) . ' FROM authority_records WHERE id = ? AND deleted_at IS NULL FOR UPDATE'
+            'SELECT ' . implode(', ', $columns) . ' FROM authority_records
+              WHERE id = ? AND type = ? AND authorised_form = ? AND deleted_at IS NULL FOR UPDATE'
         );
         if ($sel === false) {
             throw new \RuntimeException('authority completion prepare failed: ' . $this->db->error);
         }
-        $sel->bind_param('i', $id);
+        // Chosen by type and name before the row was locked: still the same?
+        $type = (string) $a['type'];
+        $name = (string) $a['authorised_form'];
+        $sel->bind_param('iss', $id, $type, $name);
         $sel->execute();
         $res = $sel->get_result();
         $current = $res instanceof \mysqli_result ? $res->fetch_assoc() : null;

@@ -9489,6 +9489,8 @@
   "Colonne predefinite": "Standardspalten",
   "Authority completati con i dati del file: %d.": "Mit den Daten der Datei ergänzte Normdaten: %d.",
   "Le unità sono state importate, ma un altro import sta modificando la gerarchia: ripeti l'import per collegarle alle unità superiori.": "Die Einheiten wurden importiert, aber ein anderer Import ändert gerade die Hierarchie: Wiederholen Sie den Import, um sie mit den übergeordneten Einheiten zu verknüpfen.",
+  "La gerarchia è in corso di modifica da un'altra operazione: riprova tra qualche secondo.": "Ein anderer Vorgang ändert gerade die Hierarchie: Versuchen Sie es in einigen Sekunden erneut.",
+  "Unità eliminata durante l'import: il collegamento non è stato impostato.": "Einheit während des Imports gelöscht: Die Verknüpfung wurde nicht gesetzt.",
   "Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.": "Übergeordnete Einheit %1$s für %2$s nicht gefunden: Die Verknüpfung wurde nicht gesetzt.",
   "Avvisi sull'importazione": "Hinweise zum Import"
 }

@@ -9489,6 +9489,8 @@
   "Colonne predefinite": "Colonnes par défaut",
   "Authority completati con i dati del file: %d.": "Autorités complétées avec les données du fichier : %d.",
   "Le unità sono state importate, ma un altro import sta modificando la gerarchia: ripeti l'import per collegarle alle unità superiori.": "Les unités ont été importées, mais un autre import modifie la hiérarchie : relancez l'import pour les rattacher aux unités supérieures.",
+  "La gerarchia è in corso di modifica da un'altra operazione: riprova tra qualche secondo.": "Une autre opération modifie la hiérarchie : réessayez dans quelques secondes.",
+  "Unità eliminata durante l'import: il collegamento non è stato impostato.": "Unité supprimée pendant l'import : le lien n'a pas été défini.",
   "Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.": "Unité supérieure %1$s introuvable pour %2$s : le lien n'a pas été défini.",
   "Avvisi sull'importazione": "Avis sur l'importation"
 }

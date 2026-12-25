@@ -15,13 +15,13 @@ $t = require __DIR__ . '/helpers/archives-roundtrip.php';
 if (($argv[1] ?? '') === 'complete') {
     echo "ready\n";
     fgets(STDIN);
-    $t->call('completeImportedAuthority', (int) $argv[2], ['type' => 'person', 'history' => 'Dal file', 'places' => 'Dal file']);
+    $t->call('completeImportedAuthority', (int) $argv[2], ['type' => 'person', 'authorised_form' => $argv[3], 'history' => 'Dal file', 'places' => 'Dal file']);
     exit(0);
 }
 
 $name = "Rossi {$t->tag}";
 $id = $t->insert('authority_records', ['type' => 'person', 'authorised_form' => $name]);
-$process = proc_open([PHP_BINARY, __FILE__, 'complete', (string) $id], [['pipe', 'r'], ['pipe', 'w'], STDERR], $pipes);
+$process = proc_open([PHP_BINARY, __FILE__, 'complete', (string) $id, $name], [['pipe', 'r'], ['pipe', 'w'], STDERR], $pipes);
 fgets($pipes[1]); // connected, and past the check of the schema
 $t->db->begin_transaction();
 $t->db->query("UPDATE authority_records SET history = 'Del redattore' WHERE id = {$id}");
