@@ -9486,5 +9486,11 @@
   "Prestiti sul proprio account permette a un operatore di registrare prestiti, prenotazioni, restituzioni, rinnovi e movimenti di cassa a proprio nome. Senza questo permesso deve chiederlo a un altro operatore o a un amministratore. Richiede Gestione prestiti; per lo Staff si attiva dalla sua riga.": "Prestiti sul proprio account permette a un operatore di registrare prestiti, prenotazioni, restituzioni, rinnovi e movimenti di cassa a proprio nome. Senza questo permesso deve chiederlo a un altro operatore o a un amministratore. Richiede Gestione prestiti; per lo Staff si attiva dalla sua riga.",
   "Solo in catalogo": "Solo in catalogo",
   "Solo desiderati": "Solo desiderati",
-  "Colonne predefinite": "Colonne predefinite"
+  "Colonne predefinite": "Colonne predefinite",
+  "Authority completati con i dati del file: %d.": "Authority completati con i dati del file: %d.",
+  "Le unità sono state importate, ma un altro import sta modificando la gerarchia: ripeti l'import per collegarle alle unità superiori.": "Le unità sono state importate, ma un altro import sta modificando la gerarchia: ripeti l'import per collegarle alle unità superiori.",
+  "La gerarchia è in corso di modifica da un'altra operazione: riprova tra qualche secondo.": "La gerarchia è in corso di modifica da un'altra operazione: riprova tra qualche secondo.",
+  "Unità eliminata durante l'import: il collegamento non è stato impostato.": "Unità eliminata durante l'import: il collegamento non è stato impostato.",
+  "Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.": "Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.",
+  "Avvisi sull'importazione": "Avvisi sull'importazione"
 }

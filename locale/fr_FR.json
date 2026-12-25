@@ -9486,5 +9486,11 @@
   "Prestiti sul proprio account permette a un operatore di registrare prestiti, prenotazioni, restituzioni, rinnovi e movimenti di cassa a proprio nome. Senza questo permesso deve chiederlo a un altro operatore o a un amministratore. Richiede Gestione prestiti; per lo Staff si attiva dalla sua riga.": "Emprunts sur son propre compte permet à un opérateur d’enregistrer à son propre nom des emprunts, des réservations, des retours, des prolongations et des mouvements de caisse. Sans ce droit, il doit le demander à un autre opérateur ou à un administrateur. Il nécessite Gestion des emprunts ; pour l’Équipe, il s’active depuis sa ligne.",
   "Solo in catalogo": "Catalogue uniquement",
   "Solo desiderati": "Livres recherchés uniquement",
-  "Colonne predefinite": "Colonnes par défaut"
+  "Colonne predefinite": "Colonnes par défaut",
+  "Authority completati con i dati del file: %d.": "Autorités complétées avec les données du fichier : %d.",
+  "Le unità sono state importate, ma un altro import sta modificando la gerarchia: ripeti l'import per collegarle alle unità superiori.": "Les unités ont été importées, mais un autre import modifie la hiérarchie : relancez l'import pour les rattacher aux unités supérieures.",
+  "La gerarchia è in corso di modifica da un'altra operazione: riprova tra qualche secondo.": "Une autre opération modifie la hiérarchie : réessayez dans quelques secondes.",
+  "Unità eliminata durante l'import: il collegamento non è stato impostato.": "Unité supprimée pendant l'import : le lien n'a pas été défini.",
+  "Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.": "Unité supérieure %1$s introuvable pour %2$s : le lien n'a pas été défini.",
+  "Avvisi sull'importazione": "Avis sur l'importation"
 }

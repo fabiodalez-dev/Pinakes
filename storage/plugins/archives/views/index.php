@@ -82,13 +82,7 @@ $renderRow = function (array $row, int $depth, array $visited = []) use (&$rende
     $renderedIds[$rowId] = true;
     $indent = str_repeat('&nbsp;&nbsp;&nbsp;&nbsp;', $depth);
     $levelText   = $levelLabel[$row['level']] ?? $e((string) $row['level']);
-    $dateRange = '';
-    if ($row['date_start'] !== null) {
-        $dateRange = (string) $row['date_start'];
-        if ($row['date_end'] !== null && $row['date_end'] !== $row['date_start']) {
-            $dateRange .= '–' . (string) $row['date_end'];
-        }
-    }
+    $dateRange = \App\Plugins\Archives\ArchivesPlugin::dateRange($row);
     $viewUrl = $e(url('/admin/archives/' . $rowId));
     $editUrl = $e(url('/admin/archives/' . $rowId . '/edit'));
     $html  = '<tr class="hover:bg-gray-50 border-b">';

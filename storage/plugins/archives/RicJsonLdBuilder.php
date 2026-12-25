@@ -455,10 +455,11 @@ final class RicJsonLdBuilder
             $doc['ric:isOrWasPartOf'] = ['@id' => $this->activityIri($parentId)];
         }
 
-        // ric:resultsOrResultedIn — units the activity produced /
-        // touched. Inverse of the buildUnit emission above; both
-        // directions must converge on the same relation IRI when the
-        // two documents are merged into a graph.
+        // Units the activity produced / touched. The stored predicate
+        // (default ric:resultsOrResultedFrom) reads unit → activity, and
+        // the relation shares its IRI with the one buildUnit emits, so
+        // the unit is the source here too: with the ends swapped, a merged
+        // graph would say each resulted from the other.
         if (!empty($unitLinks)) {
             $relations = [];
             foreach ($unitLinks as $link) {
@@ -471,24 +472,20 @@ final class RicJsonLdBuilder
                     $predicate = 'ric:resultsOrResultedFrom';
                 }
                 $ulevel = (string) ($link['level'] ?? 'file');
-                $target = [
+                $unitNode = [
                     '@id'   => $this->unitIri($uid),
                     '@type' => self::LEVEL_TO_TYPE[$ulevel] ?? 'ric:Record',
                 ];
                 $label = $this->preferTitle($link);
                 if ($label !== '') {
-                    $target['rdfs:label'] = $label;
+                    $unitNode['rdfs:label'] = $label;
                 }
                 $relations[] = [
                     '@id'                   => $this->unitActivityRelationIri($uid, $id, $predicate),
                     '@type'                 => 'ric:Relation',
-                    // Activity side: the activity is the source, the
-                    // unit is the target. Predicate stays the same as
-                    // the buildUnit side so the merged graph is
-                    // internally consistent.
                     'ric:relationType'      => $predicate,
-                    'ric:relationHasSource' => ['@id' => $entityId],
-                    'ric:relationHasTarget' => $target,
+                    'ric:relationHasSource' => $unitNode,
+                    'ric:relationHasTarget' => ['@id' => $entityId],
                 ];
             }
             if (!empty($relations)) {

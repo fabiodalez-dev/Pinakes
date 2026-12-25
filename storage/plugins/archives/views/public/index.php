@@ -55,16 +55,7 @@ $stateUrl = static function (array $changes = []) use ($state, $archiveHome): st
     $query = array_filter($changes + $state, static fn(mixed $v): bool => (string) $v !== '');
     return $archiveHome . ($query ? '?' . http_build_query($query) : '');
 };
-$dateLabel = static function (array $r): string {
-    if (empty($r['date_start'])) {
-        return '';
-    }
-    $label = (string) $r['date_start'];
-    if (!empty($r['date_end']) && $r['date_end'] !== $r['date_start']) {
-        $label .= '–' . (string) $r['date_end'];
-    }
-    return $label;
-};
+$dateLabel = static fn(array $r): string => \App\Plugins\Archives\ArchivesPlugin::dateRange($r);
 
 $catalogPageStyles = true;
 ?>

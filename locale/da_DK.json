@@ -9486,5 +9486,11 @@
   "Prestiti sul proprio account permette a un operatore di registrare prestiti, prenotazioni, restituzioni, rinnovi e movimenti di cassa a proprio nome. Senza questo permesso deve chiederlo a un altro operatore o a un amministratore. Richiede Gestione prestiti; per lo Staff si attiva dalla sua riga.": "Udlån på egen konto lader en medarbejder registrere udlån, reservationer, afleveringer, fornyelser og kassebevægelser i eget navn. Uden denne rettighed skal medarbejderen bede en anden medarbejder eller en administrator om det. Den kræver Udlånsadministration; for Personale slås den til i rækken Personale.",
   "Solo in catalogo": "Kun katalog",
   "Solo desiderati": "Kun ønskede bøger",
-  "Colonne predefinite": "Standardkolonner"
+  "Colonne predefinite": "Standardkolonner",
+  "Authority completati con i dati del file: %d.": "Normposter suppleret med data fra filen: %d.",
+  "Le unità sono state importate, ma un altro import sta modificando la gerarchia: ripeti l'import per collegarle alle unità superiori.": "Enhederne er importeret, men en anden import ændrer hierarkiet: gentag importen for at knytte dem til de overordnede enheder.",
+  "La gerarchia è in corso di modifica da un'altra operazione: riprova tra qualche secondo.": "En anden handling ændrer hierarkiet: prøv igen om et par sekunder.",
+  "Unità eliminata durante l'import: il collegamento non è stato impostato.": "Enheden blev slettet under importen: linket blev ikke oprettet.",
+  "Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.": "Overordnet enhed %1$s blev ikke fundet for %2$s: tilknytningen blev ikke oprettet.",
+  "Avvisi sull'importazione": "Bemærkninger til importen"
 }
