@@ -4456,7 +4456,12 @@ class ArchivesPlugin
             ?? gmdate('ymd');
         $date1 = $this->marc21Year($row['date_start'] ?? null);
         $date2 = $this->marc21Year($row['date_end'] ?? null);
-        if ($date1 === null) {
+        $startUnknown = ($row['date_start'] ?? null) === null || $row['date_start'] === '';
+        if ($startUnknown && $date2 !== null) {
+            // Only the end is known.
+            $dateType = 'i';
+            $date1 = 'uuuu';
+        } elseif ($date1 === null) {
             // Dates unknown.
             $dateType = 'n';
             $date1 = 'uuuu';
@@ -4514,6 +4519,9 @@ class ArchivesPlugin
             if ($rawEnd !== null && $rawEnd !== '' && (string) $rawEnd !== (string) $rawStart) {
                 $dateText .= '-' . (string) $rawEnd;
             }
+        } elseif ($rawEnd !== null && $rawEnd !== '') {
+            // "?" keeps an open start apart from a year before the common era.
+            $dateText = '?-' . (string) $rawEnd;
         }
         $this->writeMarc21Datafield($xw, '245', $mainCreator !== null ? '1' : '0', '0', [
             ['a', (string) ($row['constructed_title'] ?? '')],
@@ -5365,7 +5373,9 @@ class ArchivesPlugin
         }
         if ($dateStart === null) {
             $f = (string) ($this->marcSub($fields, '245', 'f') ?? '');
-            if (preg_match('/^\s*(-?\d{1,5})(?:\s*-\s*(-?\d{1,5}))?/', $f, $m) === 1) {
+            if (preg_match('/^\s*\?\s*-\s*(-?\d{1,5})/', $f, $m) === 1) {
+                $dateEnd = (int) $m[1];
+            } elseif (preg_match('/^\s*(-?\d{1,5})(?:\s*-\s*(-?\d{1,5}))?/', $f, $m) === 1) {
                 $dateStart = (int) $m[1];
                 // The optional trailing group is absent (not '') when unmatched.
                 $dateEnd = isset($m[2]) ? (int) $m[2] : null;
@@ -10364,13 +10374,13 @@ class ArchivesPlugin
         // (ISO 8601 basic years), and omits it otherwise.
         $rawStart = $row['date_start'] ?? null;
         $rawEnd   = $row['date_end'] ?? null;
-        if ($rawStart !== null && $rawStart !== '') {
-            $startText = (string) $rawStart;
-            $endText = ($rawEnd !== null && $rawEnd !== '' && (string) $rawEnd !== (string) $rawStart)
-                ? (string) $rawEnd : null;
+        $startText = $rawStart !== null ? (string) $rawStart : '';
+        $endText = ($rawEnd !== null && $rawEnd !== '' && (string) $rawEnd !== $startText)
+            ? (string) $rawEnd : null;
+        if ($startText !== '' || $endText !== null) {
             $xw->startElement('unitdate');
             $xw->writeAttribute('unitdatetype', 'inclusive');
-            $xw->text($endText !== null ? $startText . '-' . $endText : $startText);
+            $xw->text(($startText !== '' ? $startText : '?') . ($endText !== null ? '-' . $endText : ''));
             $xw->endElement();
 
             $xw->startElement('unitdatestructured');
@@ -10379,17 +10389,19 @@ class ArchivesPlugin
             // a range across the two eras carries none.
             $eras = array_unique(array_map(
                 static fn(string $year): string => (int) $year < 0 ? 'bce' : 'ce',
-                $endText !== null ? [$startText, $endText] : [$startText]
+                array_filter([$startText, (string) $endText], static fn(string $year): bool => $year !== '')
             ));
             if (count($eras) === 1) {
-                $xw->writeAttribute('era', $eras[0]);
+                $xw->writeAttribute('era', reset($eras));
             }
             if ($endText !== null) {
                 $xw->startElement('daterange');
-                $xw->startElement('fromdate');
-                $this->writeEad3StandardDate($xw, $rawStart);
-                $xw->text($startText);
-                $xw->endElement();
+                if ($startText !== '') {
+                    $xw->startElement('fromdate');
+                    $this->writeEad3StandardDate($xw, $rawStart);
+                    $xw->text($startText);
+                    $xw->endElement();
+                }
                 $xw->startElement('todate');
                 $this->writeEad3StandardDate($xw, $rawEnd);
                 $xw->text($endText);
