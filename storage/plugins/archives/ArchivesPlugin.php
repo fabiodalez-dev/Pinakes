@@ -5429,7 +5429,12 @@ class ArchivesPlugin
     {
         $refCode = trim($control['001'] ?? '');
         $constructed = $this->marcSub($fields, '245', 'a');
-        $constructed = $constructed !== null ? rtrim($constructed, " /:;,.") : null;
+        // Other catalogues end 245 $a with an ISBD separator ("Papers /"); in a
+        // file of this plugin the title is the title. A final full stop is
+        // never removed: it may belong to an abbreviation ("ecc.").
+        if ($constructed !== null && !$this->isOwnMarc21Record($control, $fields)) {
+            $constructed = rtrim($constructed, ' /:;,');
+        }
 
         // Level: 351 $c, else Leader/07 (c collection → fonds, d subunit → item).
         $levelText = strtolower(trim((string) ($this->marcSub($fields, '351', 'c') ?? '')));
@@ -5599,6 +5604,23 @@ class ArchivesPlugin
             ];
         }
         return [$links, $photographer];
+    }
+
+    /**
+     * True for a record written by writeArchivalUnitMarc21Record(): its 524
+     * citation is made of the title, the reference code and the institution.
+     *
+     * @param array<string, string> $control
+     * @param array<string, list<array<string, string>>> $fields
+     */
+    private function isOwnMarc21Record(array $control, array $fields): bool
+    {
+        $citation = implode(', ', array_filter([
+            $this->marcSub($fields, '245', 'a') ?? '',
+            trim($control['001'] ?? ''),
+            trim($control['003'] ?? ''),
+        ], static fn(string $v): bool => $v !== ''));
+        return $citation !== '' && $this->marcSub($fields, '524', 'a') === $citation;
     }
 
     private function decodeLevel(?string $code): ?string
