@@ -156,7 +156,7 @@ final class StatisticsSections
     }
 
     /**
-     * Fines over the last 12 months (charged, collected, waived, reversed)
+     * Fines over the last 12 calendar months, up to today (charged, collected, waived, reversed)
      * and what readers owe today, from the patron ledger (movimenti_lettore).
      * A filter on statistics.section.fines still wins. Hidden (NULL) before
      * the ledger table exists and on an install that has never configured a
@@ -182,8 +182,8 @@ final class StatisticsSections
         if (!$hasRows && !self::anyFineConfigured($db)) {
             return null;
         }
-        $to = DateHelper::today();
-        $from = (new \DateTimeImmutable($to))->modify('-12 months')->modify('+1 day')->format('Y-m-d');
+        // The period the fines report below opens with: same totals.
+        [$from, $to] = LoanStatistics::finesPeriod([]);
         $sum = ['addebitato' => 0, 'incassato' => 0, 'condonato' => 0, 'stornato' => 0];
         foreach (\App\Services\PatronLedger::forDb($db)->periodTotals($from, $to) as $month) {
             foreach ($sum as $k => $v) {

@@ -18,6 +18,9 @@ test.skip(!h.configured, 'E2E credentials not configured');
 const STAMP = Date.now().toString(36);
 const CARD = `E2ES${STAMP}`.slice(0, 20);
 const DVD_TITLE = `E2E Statistiche DVD ${STAMP}`;
+// Calendar months, this one included, like LoanStatistics::withinYear().
+const THIS_MONTH = "DATE_FORMAT(CURDATE(), '%Y-%m-01')";
+const lastTwelveMonths = (column) => `${column} >= DATE_SUB(${THIS_MONTH}, INTERVAL 11 MONTH) AND ${column} < DATE_ADD(${THIS_MONTH}, INTERVAL 1 MONTH)`;
 
 test.describe.serial('Statistics 0.9.0 sections', () => {
   let context;
@@ -29,7 +32,7 @@ test.describe.serial('Statistics 0.9.0 sections', () => {
     `SELECT COUNT(*) FROM prestiti p JOIN libri l ON l.id = p.libro_id AND l.deleted_at IS NULL
      WHERE COALESCE(NULLIF(l.tipo_media, ''), 'libro') = '${media}'
        AND p.stato IN ('in_corso','in_ritardo','restituito','perso','danneggiato')
-       AND p.data_prestito >= DATE_SUB(CURDATE(), INTERVAL 12 MONTH)`), 10);
+       AND ${lastTwelveMonths('p.data_prestito')}`), 10);
   const shownCount = (media) => page.locator(`#stats-loans-by-media tr[data-media="${media}"] [data-count]`);
 
   test.beforeAll(async ({ browser }) => {
@@ -120,7 +123,7 @@ test.describe.serial('Statistics 0.9.0 sections', () => {
     // A late fine of 3.50 and a payment of 1.00 for the test reader (ledger setup only).
     h.dbQuery(`INSERT INTO movimenti_lettore (utente_id, tipo, importo, descrizione) VALUES (${userId}, 'multa_ritardo', 3.50, 'E2E statistiche'), (${userId}, 'pagamento', -1.00, 'E2E statistiche')`);
     try {
-      const period = "created_at >= DATE_ADD(DATE_SUB(CURDATE(), INTERVAL 12 MONTH), INTERVAL 1 DAY)";
+      const period = `${lastTwelveMonths('created_at')} AND created_at < DATE_ADD(CURDATE(), INTERVAL 1 DAY)`;
       const charged = cents(`SELECT COALESCE(SUM(importo), 0) FROM movimenti_lettore WHERE tipo IN ('multa_ritardo','addebito_perdita','addebito_danno','addebito_manuale') AND ${period}`);
       const collected = cents(`SELECT COALESCE(-SUM(importo), 0) FROM movimenti_lettore WHERE tipo = 'pagamento' AND ${period}`);
       const owed = cents('SELECT COALESCE(SUM(s), 0) FROM (SELECT SUM(importo) AS s FROM movimenti_lettore GROUP BY utente_id HAVING SUM(importo) > 0) d');
@@ -144,7 +147,7 @@ test.describe.serial('Statistics 0.9.0 sections', () => {
       `SELECT COUNT(*) FROM prestiti p JOIN libri l ON l.id = p.libro_id AND l.deleted_at IS NULL
        LEFT JOIN utenti u ON u.id = p.utente_id
        WHERE p.stato IN ('in_corso','in_ritardo','restituito','perso','danneggiato')
-         AND p.data_prestito >= DATE_SUB(CURDATE(), INTERVAL 12 MONTH)
+         AND ${lastTwelveMonths('p.data_prestito')}
          AND ${sqlTypeCond}`), 10);
     const defaultId = parseInt(h.dbQuery(`SELECT id FROM tipologie_lettore WHERE predefinita = 1 ORDER BY id LIMIT 1`), 10);
     const defaultName = h.dbQuery(`SELECT nome FROM tipologie_lettore WHERE id = ${defaultId}`);

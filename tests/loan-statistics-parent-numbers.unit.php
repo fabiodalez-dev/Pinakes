@@ -79,6 +79,16 @@ $media = array_sum(array_column(StatisticsSections::loansByMediaType($db), 'tota
 $t->check($media === 2, 'the loans per material cover the same months, at both ends', (string) $media);
 $patrons = StatisticsSections::loansByPatronType($db);
 $t->check($patrons === null || array_sum(array_column($patrons['rows'], 'value')) === 2, 'and so do those per patron type', json_encode($patrons));
+
+(new ReflectionProperty(\App\Support\Features::class, 'overrides'))->setValue(null, ['fines' => true]);
+$db->query('DELETE FROM movimenti_lettore');
+foreach ([[LoanStatistics::yearStart(), '1.00'], [$first->modify('-11 months')->modify('-1 day')->format('Y-m-d'), '20.00'], [DateHelper::today(), '4.00']] as [$day, $amount]) {
+    $db->query("INSERT INTO movimenti_lettore (utente_id, tipo, importo, created_at) VALUES ({$reader}, 'multa_ritardo', {$amount}, '{$day} 12:00:00')");
+}
+$fines = StatisticsSections::fines($db);
+$report = array_sum(array_column(\App\Services\PatronLedger::forDb($db)->periodTotals(...LoanStatistics::finesPeriod([])), 'addebitato'));
+$t->check($report === 500 && ($fines['rows'][0]['value'] ?? null) === \App\Services\FineParameters::format(500), 'the fines section covers the months of the fines report, with the same total', json_encode([$report, $fines]));
+(new ReflectionProperty(\App\Support\Features::class, 'overrides'))->setValue(null, []);
 $db->rollback();
 
 $t->section('parent work from a series');
