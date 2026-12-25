@@ -266,18 +266,41 @@ final class UnifiedCatalogService
     }
 
     /** Confirmed article authors for the shared catalogue's remove-self facet.
-     * @param array<string,mixed> $filters @return list<array<string,mixed>>
+     * @param array<string,mixed> $filters @param list<int> $ids only these authors, when given
+     * @return list<array<string,mixed>>
      */
-    public function authorFacets(array $filters): array
+    public function authorFacets(array $filters, string $name = '', int $limit = 100, array $ids = []): array
     {
-        if (!(new ArticleAuthorService($this->db))->available()) { return []; }
-        $filters['autore_id'] = 0;
-        $query = $this->articleQuery($filters);
+        $query = $this->authorQuery($filters, $name);
         if ($query === null) { return []; }
         [$from, $types, $params] = $query;
-        $from = str_replace(' FROM emeroteca_contributi c WHERE ', ' FROM emeroteca_contributi c JOIN emeroteca_contributi_autori credited ON credited.contributo_id=c.id JOIN autori identity_author ON identity_author.id=credited.autore_id WHERE ', $from);
+        if ($ids !== []) { $from .= ' AND identity_author.id IN (' . implode(',', array_map('intval', $ids)) . ')'; }
         $display = \App\Support\AuthorName::displaySql('identity_author');
-        return $this->rows("SELECT identity_author.id, $display nome, COUNT(DISTINCT c.id) cnt $from GROUP BY identity_author.id,identity_author.nome,identity_author.pseudonimo ORDER BY nome LIMIT 100", $types, $params);
+        $order = \App\Support\AuthorName::preferredSql('identity_author');
+        return $this->rows("SELECT identity_author.id, $display nome, COUNT(DISTINCT c.id) cnt $from GROUP BY identity_author.id,identity_author.nome,identity_author.pseudonimo ORDER BY $order, identity_author.id LIMIT " . max(1, $limit), $types, $params);
+    }
+
+    /** Every author authorFacets() would return without its limit. @return list<int> */
+    public function authorFacetIds(array $filters, string $name = ''): array
+    {
+        $query = $this->authorQuery($filters, $name);
+        if ($query === null) { return []; }
+        [$from, $types, $params] = $query;
+        return array_map(static fn(array $row): int => (int) $row['id'], $this->rows("SELECT DISTINCT identity_author.id $from", $types, $params));
+    }
+
+    /** @return array{string, string, list<mixed>}|null */
+    private function authorQuery(array $filters, string $name): ?array
+    {
+        if (!(new ArticleAuthorService($this->db))->available()) { return null; }
+        $filters['autore_id'] = 0;
+        $query = $this->articleQuery($filters);
+        if ($query === null) { return null; }
+        [$from, $types, $params] = $query;
+        $from = str_replace(' FROM emeroteca_contributi c WHERE ', ' FROM emeroteca_contributi c JOIN emeroteca_contributi_autori credited ON credited.contributo_id=c.id JOIN autori identity_author ON identity_author.id=credited.autore_id WHERE ', $from);
+        $search = \App\Support\AuthorName::searchSql($name, 'identity_author');
+        foreach ($search['conditions'] as $condition) { $from .= " AND $condition"; }
+        return [$from, $types . str_repeat('s', count($search['params'])), array_merge($params, $search['params'])];
     }
 
     /** @param list<mixed> $params @return list<array<string,mixed>> */

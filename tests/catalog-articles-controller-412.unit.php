@@ -11,6 +11,8 @@ final class ArticleControllerDb extends mysqli
     public string $prefix;
     public int $failArticleCountAt = 0;
     public bool $throwOnFailure = false;
+    /** The text of a query that has to fail. */
+    public string $failOn = '';
     private function mapped(string $sql): string
     {
         return str_replace('fk_contributo_autori_record', $this->prefix.'fk_contributo_autori_record', (string)preg_replace('/\b(emeroteca_contributi_autori|emeroteca_contributi|emeroteca_testate)\b/', $this->prefix . '$1', $sql));
@@ -19,6 +21,7 @@ final class ArticleControllerDb extends mysqli
     { return parent::query($this->mapped($query), $result_mode); }
     public function prepare(string $query): mysqli_stmt|false
     {
+        if ($this->failOn !== '' && str_contains($query, $this->failOn)) { throw new mysqli_sql_exception('Injected failure'); }
         if (str_starts_with($query, 'SELECT COUNT(*) n FROM emeroteca_contributi') && $this->failArticleCountAt > 0 && --$this->failArticleCountAt === 0) {
             if ($this->throwOnFailure) { throw new mysqli_sql_exception('Injected article failure'); }
             return false;
@@ -148,6 +151,35 @@ try {
     $db->query("UPDATE libri SET deleted_at=NOW() WHERE id=$homonymBookA");
     $homonymArchive=(string)$controller->authorArchive($homonymRequest,new Response(),$db,$homonym)->getBody();
     $check(!str_contains($homonymArchive, 'Homonym A book '.$suffix) && str_contains($homonymArchive, 'Homonym B book '.$suffix), 'aggregated name archive still hides soft-deleted books');
+
+    // #569: the author who comes after the first hundred of the books, but among
+    // those of the articles, still counts both.
+    $values = [];
+    for ($i = 1; $i <= 100; $i++) { $values[] = sprintf("('Z%03d %s','Penna%s')", $i, $suffix, $suffix); }
+    $db->query('INSERT INTO autori(nome,pseudonimo) VALUES ' . implode(',', $values));
+    $db->query("INSERT INTO autori(nome,pseudonimo) VALUES ('A $suffix','Penna$suffix')"); $cutId=(int)$db->insert_id;
+    $db->query("INSERT INTO libri(titolo,copie_totali,copie_disponibili) SELECT CONCAT('Cut ',nome),1,1 FROM autori WHERE pseudonimo='Penna$suffix'");
+    $db->query("INSERT INTO libri_autori(libro_id,autore_id,ruolo) SELECT l.id,a.id,'principale' FROM autori a JOIN libri l ON l.titolo=CONCAT('Cut ',a.nome) WHERE a.pseudonimo='Penna$suffix'");
+    $db->query("INSERT INTO emeroteca_contributi(reference_key,titolo,autori,pubblico) VALUES ('cut$suffix','Cut article $suffix','Penna$suffix',1)"); $cutArticle=(int)$db->insert_id;
+    $db->query("INSERT INTO emeroteca_contributi_autori(contributo_id,ordine_credito,autore_id,nome_credito,ruolo) VALUES ($cutArticle,0,$cutId,'Penna$suffix','principale')");
+    $facet=$call(['facet'=>'autori','facet_q'=>"Penna$suffix"]);
+    $cut=array_values(array_filter($facet['autori'],static fn($a)=>(int)$a['id']===$cutId));
+    $check(count($facet['autori'])===100 && $facet['autori_total']===101,'the search of the author box is cut at one hundred of 101');
+    $check(count($cut)===1 && (int)$cut[0]['cnt']===2,'an author beyond the hundred of the books keeps the books in the count');
+
+    foreach (['SELECT a.id, COUNT(DISTINCT l.id) AS cnt' => 'counts again', 'SELECT DISTINCT a.id' => 'counts them all'] as $second => $does) {
+        $db->failOn = $second;
+        $facet=$call(['facet'=>'autori','facet_q'=>"Penna$suffix"]);
+        $check(count($facet['autori'])===100,"the list stands when the query that $does fails");
+        $check($facet['autori_total']===($second === 'SELECT DISTINCT a.id' ? null : 101),"the total is given only when it is known: the query that $does");
+    }
+    $db->failOn = '';
+
+    // Sixty authors of books and sixty of articles: neither list is cut, their sum is.
+    $db->query("DELETE la FROM libri_autori la JOIN autori a ON a.id=la.autore_id WHERE a.pseudonimo='Penna$suffix' AND a.nome>='Z060'");
+    $db->query("INSERT INTO emeroteca_contributi_autori(contributo_id,ordine_credito,autore_id,nome_credito,ruolo) SELECT $cutArticle,ROW_NUMBER() OVER (ORDER BY a.id),a.id,a.nome,'principale' FROM autori a WHERE a.pseudonimo='Penna$suffix' AND a.nome>='Z060'");
+    $facet=$call(['facet'=>'autori','facet_q'=>"Penna$suffix"]);
+    $check(count($facet['autori'])===100 && $facet['autori_total']===101,'two short lists that add up to more than one hundred still say how many');
 
     $db->query("UPDATE plugins SET is_active=0 WHERE name='emeroteca'");
     $data=$call(['autore'=>$credit]);

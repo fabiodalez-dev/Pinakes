@@ -14,6 +14,8 @@ namespace Plugins\Z39Server\Classes;
  */
 class SbnClient
 {
+    private const USER_AGENT = 'Pinakes Library System/1.0 (+https://github.com/fabiodalez-dev/Pinakes)';
+
     private const BASE_URL = 'https://opac.sbn.it/opacmobilegw';
     private const SEARCH_ENDPOINT = '/search.json';
     private const FULL_ENDPOINT = '/full.json';
@@ -249,7 +251,7 @@ class SbnClient
                 CURLOPT_MAXREDIRS => 3,
                 CURLOPT_SSL_VERIFYPEER => true,
                 CURLOPT_SSL_VERIFYHOST => 2,
-                CURLOPT_USERAGENT => 'Pinakes Library System/1.0',
+                CURLOPT_USERAGENT => self::USER_AGENT,
                 CURLOPT_HTTPHEADER => [
                     'Accept: application/json',
                     'Accept-Language: it-IT,it;q=0.9'
@@ -998,7 +1000,7 @@ class SbnClient
             CURLOPT_MAXREDIRS => 3,
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_USERAGENT => 'Pinakes Library System/1.0 (+https://github.com/biblioteche)',
+            CURLOPT_USERAGENT => self::USER_AGENT,
             CURLOPT_HTTPHEADER => [
                 'Accept: application/json',
                 'Accept-Language: it-IT,it;q=0.9'

@@ -514,6 +514,19 @@ class FrontendController
 
         // Filtri
         $filters = $this->getFilters($params);
+
+        // The sidebar's "Search author…" box: the authors of the current
+        // filters by name, without the page of books around them.
+        if (($params['facet'] ?? '') === 'autori') {
+            $name = $params['facet_q'] ?? '';
+            $response->getBody()->write((string) json_encode(
+                $this->authorFacet($db, $filters, is_string($name) ? trim($name) : ''),
+                JSON_INVALID_UTF8_SUBSTITUTE
+            ));
+            return $response->withHeader('Content-Type', 'application/json')
+                ->withHeader('Cache-Control', 'private, no-store');
+        }
+
         $where_conditions = $this->buildWhereConditions($filters, $db);
         $query_params = $where_conditions['params'];
         $param_types = $where_conditions['types'];
@@ -1990,6 +2003,120 @@ private function hasBoundedCatalogCacheKey(array $filters): bool
         && in_array($availability, ['', 'disponibile', 'prenotato', 'prestato'], true);
 }
 
+/** How many authors the sidebar receives at once; the rest is a search away. */
+private const AUTHOR_FACET_LIMIT = 100;
+
+/**
+ * The authors the active filters reach, the author filter itself excluded, and
+ * how many they are in all: the sidebar carries the first ones, its search box
+ * asks here for the others (#569).
+ *
+ * @return array{autori: list<array<string, mixed>>, autori_total: int|null}
+ */
+private function authorFacet(mysqli $db, array $filters, string $name = ''): array
+{
+    $filters['autore_id'] = 0;
+    $visibility = trim((string) ($filters['search'] ?? '')) !== ''
+        ? \App\Support\BookVisibility::discoverable($db, 'l')
+        : \App\Support\BookVisibility::catalogue($db, 'l');
+    $where = $this->buildWhereConditions($filters, $db);
+    $search = \App\Support\AuthorName::searchSql($name);
+    $conditions = array_merge(["la.ruolo IN ('principale', 'co-autore')"], $where['conditions'], $search['conditions']);
+    $params = array_merge($where['params'], $search['params']);
+    $types = $where['types'] . str_repeat('s', count($search['params']));
+    $from = "
+        FROM autori a
+        JOIN libri_autori la ON la.autore_id = a.id
+        JOIN libri l ON l.id = la.libro_id AND l.deleted_at IS NULL AND " . $visibility . "
+        LEFT JOIN editori e ON l.editore_id = e.id
+        LEFT JOIN generi g ON l.genere_id = g.id
+        LEFT JOIN generi gp ON g.parent_id = gp.id
+        LEFT JOIN generi gpp ON gp.parent_id = gpp.id
+        LEFT JOIN generi sg ON l.sottogenere_id = sg.id
+        WHERE " . implode(' AND ', $conditions);
+    $rows = static function (string $sql) use ($db, $types, $params): array {
+        $stmt = $db->prepare($sql);
+        if ($stmt === false) {
+            \App\Support\SecureLogger::error('Author facet prepare failed', ['db_error' => $db->error]);
+            return [];
+        }
+        if ($params !== []) {
+            $stmt->bind_param($types, ...$params);
+        }
+        $stmt->execute();
+        $found = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+        $stmt->close();
+        return $found;
+    };
+
+    $limit = self::AUTHOR_FACET_LIMIT;
+    $authors = $rows('SELECT a.id, ' . \App\Support\AuthorName::displaySql('a') . ' AS nome, COUNT(DISTINCT l.id) AS cnt'
+        . $from . ' GROUP BY a.id, a.nome, a.pseudonimo ORDER BY '
+        . \App\Support\AuthorName::preferredSql('a') . ', a.id LIMIT ' . $limit);
+    $cut = count($authors) >= $limit;
+
+    // Article-only authors belong to the same named facet as book authors.
+    $unified = new \App\Services\UnifiedCatalogService($db);
+    $articleAuthors = [];
+    try {
+        $articleAuthors = $unified->authorFacets($filters, $name, $limit);
+    } catch (\Throwable $e) {
+        \App\Support\SecureLogger::error('Article author facet unavailable: ' . $e->getMessage());
+    }
+    if ($articleAuthors !== []) {
+        $cut = $cut || count($articleAuthors) >= $limit;
+        $byAuthor = [];
+        foreach (array_merge($authors, $articleAuthors) as $author) {
+            $id = (int) $author['id'];
+            if (isset($byAuthor[$id])) {
+                $byAuthor[$id]['cnt'] = (int) $byAuthor[$id]['cnt'] + (int) $author['cnt'];
+            } else {
+                $byAuthor[$id] = $author;
+            }
+        }
+        $authors = array_values($byAuthor);
+        usort($authors, static fn ($a, $b) => strcasecmp((string) $a['nome'], (string) $b['nome']));
+    }
+
+    $total = count($authors);
+    $authors = array_slice($authors, 0, $limit);
+    // Each source was cut on its own: an author can have come from one of them
+    // and been left out of the other. Counted again, by id.
+    if ($cut && $articleAuthors !== []) {
+        $ids = array_map(static fn (array $row): int => (int) $row['id'], $authors);
+        try {
+            $counts = array_column($rows('SELECT a.id, COUNT(DISTINCT l.id) AS cnt' . $from
+                . ' AND a.id IN (' . implode(',', $ids) . ') GROUP BY a.id'), 'cnt', 'id');
+            foreach ($unified->authorFacets($filters, $name, $limit, $ids) as $row) {
+                $counts[(int) $row['id']] = (int) ($counts[(int) $row['id']] ?? 0) + (int) $row['cnt'];
+            }
+            foreach ($authors as &$author) {
+                $author['cnt'] = (int) ($counts[(int) $author['id']] ?? $author['cnt']);
+            }
+            unset($author);
+        } catch (\Throwable $e) {
+            \App\Support\SecureLogger::error('Author facet counts unavailable: ' . $e->getMessage());
+        }
+    }
+
+    // The exact number costs a second scan: only when something was left out.
+    // When it cannot be had the total is null: unknown, not the length of the list.
+    if ($cut) {
+        try {
+            $ids = array_fill_keys(array_map(static fn (array $row): int => (int) $row['id'], $rows('SELECT DISTINCT a.id' . $from)), true);
+            if ($articleAuthors !== []) {
+                $ids += array_fill_keys($unified->authorFacetIds($filters, $name), true);
+            }
+            $total = max($total, count($ids));
+        } catch (\Throwable $e) {
+            \App\Support\SecureLogger::error('Author facet total unavailable: ' . $e->getMessage());
+            $total = null;
+        }
+    }
+
+    return ['autori' => $authors, 'autori_total' => $total];
+}
+
 private function computeFilterOptions(mysqli $db, array $filters = []): array
 {
     // The SAME rule catalog() applies to the grid, for the same reason: a
@@ -2172,47 +2299,9 @@ private function computeFilterOptions(mysqli $db, array $filters = []): array
     ";
 
     // ---------- Autori (remove-self: count excluding the autore_id filter) ----------
-    $options['autori'] = [];
-    $filtersForAutori = $filters;
-    $filtersForAutori['autore_id'] = 0;
-    $whereAu = $this->buildWhereConditions($filtersForAutori, $db);
-    $queryAutori = "
-        SELECT a.id, " . \App\Support\AuthorName::displaySql('a') . " AS nome, COUNT(DISTINCT l.id) AS cnt
-        FROM autori a
-        JOIN libri_autori la ON la.autore_id = a.id
-        JOIN libri l ON l.id = la.libro_id AND l.deleted_at IS NULL AND " . $visibility . "
-        {$facetJoins}
-        WHERE la.ruolo IN ('principale', 'co-autore')
-    ";
-    if (!empty($whereAu['conditions'])) {
-        $queryAutori .= " AND " . implode(' AND ', $whereAu['conditions']);
-    }
-    $queryAutori .= " GROUP BY a.id, a.nome, a.pseudonimo HAVING cnt > 0 ORDER BY "
-        . \App\Support\AuthorName::preferredSql('a') . " LIMIT 100";
-    $stmt = $db->prepare($queryAutori);
-    if ($stmt !== false) {
-        if (!empty($whereAu['params'])) {
-            $stmt->bind_param($whereAu['types'], ...$whereAu['params']);
-        }
-        $stmt->execute();
-        $options['autori'] = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
-    }
-
-    // Article-only authors belong to the same named facet as book authors.
-    try {
-        $articleAuthors = (new \App\Services\UnifiedCatalogService($db))->authorFacets($filters);
-        $byAuthor = [];
-        foreach (array_merge($options['autori'], $articleAuthors) as $authorOption) {
-            $id = (int)$authorOption['id'];
-            if (isset($byAuthor[$id])) { $byAuthor[$id]['cnt'] = (int)$byAuthor[$id]['cnt'] + (int)$authorOption['cnt']; }
-            else { $byAuthor[$id] = $authorOption; }
-        }
-        $options['autori'] = array_values($byAuthor);
-        usort($options['autori'], static fn($a, $b) => strcasecmp($a['nome'], $b['nome']));
-        $options['autori'] = array_slice($options['autori'], 0, 100);
-    } catch (\Throwable $e) {
-        \App\Support\SecureLogger::error('Article author facet unavailable: '.$e->getMessage());
-    }
+    $authorFacet = $this->authorFacet($db, $filters);
+    $options['autori'] = $authorFacet['autori'];
+    $options['autori_total'] = $authorFacet['autori_total'];
     $selectedAuthor = (int)($filters['autore_id'] ?? 0);
     if ($selectedAuthor > 0 && !in_array($selectedAuthor, array_map(static fn($a) => (int)$a['id'], $options['autori']), true)) {
         $stmt = $db->prepare('SELECT id, '.\App\Support\AuthorName::displaySql('a')." nome, 0 cnt FROM autori a WHERE id=?");

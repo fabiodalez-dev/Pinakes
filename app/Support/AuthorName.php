@@ -104,6 +104,28 @@ final class AuthorName
     }
 
     /**
+     * Conditions for an author whose name or pseudonym holds every typed word,
+     * in any order ("Eco Umberto" finds Umberto Eco). Each word is one LIKE.
+     *
+     * @return array{conditions: list<string>, params: list<string>}
+     */
+    public static function searchSql(string $search, string $alias = 'a'): array
+    {
+        if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $alias) !== 1) {
+            $alias = 'a';
+        }
+        $words = preg_split('/[\s,]+/u', mb_substr($search, 0, 200, 'UTF-8'), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $conditions = [];
+        $params = [];
+        foreach (array_slice($words, 0, 20) as $word) {
+            $conditions[] = "CONCAT_WS(' ', `{$alias}`.`nome`, `{$alias}`.`pseudonimo`) LIKE ? ESCAPE '='";
+            $params[] = '%' . strtr($word, ['=' => '==', '%' => '=%', '_' => '=_']) . '%';
+        }
+
+        return ['conditions' => $conditions, 'params' => $params];
+    }
+
+    /**
      * SQL expression for the name readers use to alphabetize an author.
      * Unlike displaySql(), this intentionally omits the real-name suffix so
      * an author displayed as "Lewis Carroll (Charles Dodgson)" sorts under
