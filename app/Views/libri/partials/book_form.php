@@ -4079,6 +4079,7 @@ function initializeIsbnImport() {
             }
 
             // Handle series (collana)
+            const previousSeries = document.getElementById('scraped_series')?.value || '';
             try {
                 if (data.series) {
                     // collana is now a Choices autocomplete (#179) — set it via the
@@ -4106,6 +4107,15 @@ function initializeIsbnImport() {
                     if (input) input.value = data.numero_serie;
                     const scraped = document.getElementById('scraped_numero_serie');
                     if (scraped) scraped.value = data.numero_serie;
+                } else if (data.series && data.series !== previousSeries) {
+                    // Another series, without a number: the one of the previous import goes,
+                    // a number typed by hand stays.
+                    const input = document.querySelector('input[name="numero_serie"]');
+                    const scraped = document.getElementById('scraped_numero_serie');
+                    if (scraped && scraped.value) {
+                        if (input && input.value === scraped.value) input.value = '';
+                        scraped.value = '';
+                    }
                 }
             } catch (err) { }
 

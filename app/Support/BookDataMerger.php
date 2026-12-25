@@ -111,8 +111,9 @@ class BookDataMerger
 
             $existingValue = $merged[$key] ?? null;
 
-            // The volume number belongs to the series it came with
-            if ($key === 'numero_serie' && !self::sameSeries($merged, $new)) {
+            // The volume number belongs to the series it came with. $merged may already
+            // hold the new series at this point: the comparison is with $existing.
+            if ($key === 'numero_serie' && !self::sameSeries($existing, $new)) {
                 continue;
             }
 

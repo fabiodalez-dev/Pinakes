@@ -252,4 +252,33 @@ test.describe('#173 — external covers download & save as a local file', () => 
     expect(cover(id)).toBe(current);
     expect(fs.existsSync(coverFile(current))).toBe(true);
   });
+
+  test('8. A second import with another series does not keep the number of the first', async () => {
+    await page.goto(`${BASE}/admin/books/create`);
+    const answers = [];
+    await page.route('**/api/scrape/isbn**', (route) => route.fulfill({ json: { title: 'T', isbn: '9780306406157', ...answers.shift() } }));
+    const number = page.locator('#numero_serie');
+    const importing = async (answer) => {
+      answers.push(answer);
+      await page.fill('#importIsbn', '9780306406157');
+      await page.locator('#btnImportIsbn').click();
+      await expect(page.locator('#scraped_series')).toHaveValue(answer.series);
+      await expect(page.locator('#btnImportIsbn')).toBeEnabled();
+      await page.evaluate(() => window.Swal?.close());
+    };
+    try {
+      await importing({ series: 'Series A', numero_serie: '3' });
+      await expect(number).toHaveValue('3');
+      await importing({ series: 'Series A' });
+      await expect(number).toHaveValue('3');             // same series: the number still belongs to it
+      await importing({ series: 'Series B' });
+      await expect(number).toHaveValue('');
+      await expect(page.locator('#scraped_numero_serie')).toHaveValue('');
+      await number.fill('7');
+      await importing({ series: 'Series C' });
+      await expect(number).toHaveValue('7');             // typed by hand: never removed
+    } finally {
+      await page.unroute('**/api/scrape/isbn**');
+    }
+  });
 });

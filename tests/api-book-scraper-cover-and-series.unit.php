@@ -102,6 +102,7 @@ $merge = static fn(array $before, array $sent): array => App\Support\BookDataMer
 $both = $normalize->invoke($scrape, $merge(['authors' => ['Primo Levi']], ['authors' => ['Primo Levi', ['name' => 'Italo Calvino'], 'Elsa Morante']]));
 $check(($both['authors'] ?? null) === ['Primo Levi', 'Italo Calvino', 'Elsa Morante'], 'every author of the server is kept after another source sent names');
 $check(!isset($merge(['series' => 'Series A'], ['series' => 'Series B', 'series_number' => 3])['numero_serie']), 'the number of one series is not given to another');
+$check(!isset($merge(['collana' => 'Series A'], ['series' => 'Series B', 'series_number' => 3])['numero_serie']), 'nor when the other source used the Italian field');
 $check(($merge(['series' => 'Series A'], ['series' => ' series a ', 'series_number' => 3])['numero_serie'] ?? null) === '3', 'the number of the same series is');
 $check(($merge(['series' => 'Oscar Moderni'], ['series' => "Oscar \u{a0} Moderni", 'series_number' => 12])['numero_serie'] ?? null) === '12', 'spaces inside the name do not make it another series');
 $check(($merge(['publisher' => 'E'], ['series' => 'Series B', 'series_number' => 3])['numero_serie'] ?? null) === '3', 'and that of a series nobody else named');
