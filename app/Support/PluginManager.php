@@ -1411,6 +1411,47 @@ class PluginManager
      */
     public function activatePlugin(int $pluginId): array
     {
+        // onActivate() runs schema DDL (FRBR adds a foreign key on libri),
+        // which a web request's statement time limit would cut short on
+        // MariaDB, where max_statement_time also bounds writes and the wait
+        // for the lock.
+        DbStatementTimeout::lift($this->db);
+
+        return $this->oneAtATime($pluginId, fn (): array => $this->activateLocked($pluginId));
+    }
+
+    /**
+     * Turning a plugin on or off is the plugin's own hook and then the flag,
+     * two steps: were an activation to fit between the two steps of a
+     * deactivation, the plugin would end up flagged off with its set-up done.
+     * Not a transaction, because activation runs DDL.
+     *
+     * @param callable(): array{success: bool, message: string} $work
+     * @return array{success: bool, message: string}
+     */
+    private function oneAtATime(int $pluginId, callable $work): array
+    {
+        // Server-wide and at most 64 characters: the name carries a hash of the database.
+        $name = "CONCAT('pinakes_plugin_', LEFT(SHA2(CONCAT(DATABASE(), ':{$pluginId}'), 256), 40))";
+        $taken = $this->db->query("SELECT GET_LOCK({$name}, 5)");
+        if (!$taken instanceof \mysqli_result || (int) ($taken->fetch_row()[0] ?? 0) !== 1) {
+            return ['success' => false, 'message' => __('Il plugin è già in corso di attivazione o disattivazione: riprova tra poco.')];
+        }
+        try {
+            return $work();
+        } finally {
+            try {
+                $this->db->query("SELECT RELEASE_LOCK({$name})");
+            } catch (\Throwable $e) {
+                // It ends with the connection anyway.
+                SecureLogger::warning('[PluginManager] lock not released', ['error' => $e->getMessage()]);
+            }
+        }
+    }
+
+    /** @return array{success: bool, message: string} */
+    private function activateLocked(int $pluginId): array
+    {
         $plugin = $this->getPlugin($pluginId);
 
         if (!$plugin) {
@@ -1420,11 +1461,6 @@ class PluginManager
         if ($plugin['is_active']) {
             return ['success' => false, 'message' => __('Plugin già attivo.')];
         }
-
-        // onActivate() runs schema DDL (FRBR adds a foreign key on libri),
-        // which a web request's statement time limit would cut short on
-        // MariaDB, where max_statement_time also bounds writes.
-        DbStatementTimeout::lift($this->db);
 
         // The DB column may contain metadata from an older bundled copy. Read
         // the on-disk manifest that will actually be loaded and enforce its
@@ -1488,6 +1524,12 @@ class PluginManager
      * @return array ['success' => bool, 'message' => string]
      */
     public function deactivatePlugin(int $pluginId): array
+    {
+        return $this->oneAtATime($pluginId, fn (): array => $this->deactivateLocked($pluginId));
+    }
+
+    /** @return array{success: bool, message: string} */
+    private function deactivateLocked(int $pluginId): array
     {
         $plugin = $this->getPlugin($pluginId);
 

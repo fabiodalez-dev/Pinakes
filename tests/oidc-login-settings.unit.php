@@ -200,5 +200,21 @@ $check(str_contains($return($began), 'oidc_state'), 'any save refuses it, also w
 $source = (string) file_get_contents(dirname(__DIR__) . '/storage/plugins/oidc-login/OidcLoginPlugin.php');
 $check(preg_match('/function link\\(.+?unlinkCount\\(.+?password_verify\\(/s', $source) === 1, 'the count of "unlink" is read before the password is checked');
 
+echo "G. Turning on and off through the plugin manager\n";
+$manager = new \App\Support\PluginManager($db, new HookManager($db));
+$other = hardeningSandboxConnect($sandbox['name']);
+$lock = "CONCAT('pinakes_plugin_', LEFT(SHA2(CONCAT(DATABASE(), ':{$pluginId}'), 256), 40))";
+$held = $other->query("SELECT GET_LOCK({$lock}, 0)")->fetch_row()[0];
+$began = $revision();
+$check((int) $held === 1 && $manager->deactivatePlugin($pluginId)['success'] === false && $active() === 1 && $revision() === $began, 'another request is at it: refused, nothing changed');
+$other->query("SELECT RELEASE_LOCK({$lock})");
+$check($manager->deactivatePlugin($pluginId)['success'] === true && $active() === 0 && $revision() === '', 'then turned off');
+$other->query("SELECT GET_LOCK({$lock}, 0)");
+$check($manager->activatePlugin($pluginId)['success'] === false && $active() === 0 && $revision() === '', 'an activation waits for its turn too: it cannot fit inside a deactivation');
+$other->query("SELECT RELEASE_LOCK({$lock})");
+$check($manager->activatePlugin($pluginId)['success'] === true && $active() === 1 && $revision() !== '', 'then turned on');
+$check((int) $other->query("SELECT IS_FREE_LOCK({$lock})")->fetch_row()[0] === 1, 'and the lock is free again');
+$other->close();
+
 echo "\nPassed: {$passed}  Failed: {$failed}\n";
 exit($failed === 0 ? 0 : 1);
