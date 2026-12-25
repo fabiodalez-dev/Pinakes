@@ -4188,6 +4188,28 @@ class ArchivesPlugin
     }
 
     /**
+     * specific_material → danMARC2 / ABA 009 *a *g, read back by *g. The
+     * codes are the ones SPECIFIC_MATERIALS names; xx is "other".
+     */
+    private const DANMARC2_MATERIALS = [
+        'text'       => ['a' => 'b', 'g' => 'bf'],
+        'photograph' => ['a' => 'g', 'g' => 'hf'],
+        'poster'     => ['a' => 'g', 'g' => 'hp'],
+        'postcard'   => ['a' => 'g', 'g' => 'hm'],
+        'drawing'    => ['a' => 'g', 'g' => 'hd'],
+        'audio'      => ['a' => 'l', 'g' => 'lm'],
+        'video'      => ['a' => 'v', 'g' => 'vm'],
+        'other'      => ['a' => 'x', 'g' => 'xx'],
+        'map'        => ['a' => 'g', 'g' => 'hk'],
+        'picture'    => ['a' => 'g', 'g' => 'hb'],
+        'object'     => ['a' => 'x', 'g' => 'ho'],
+        'film'       => ['a' => 'v', 'g' => 'lf'],
+        'microform'  => ['a' => 'b', 'g' => 'bm'],
+        'electronic' => ['a' => 'x', 'g' => 'le'],
+        'mixed'      => ['a' => 'x', 'g' => 'zz'],
+    ];
+
+    /**
      * Emit one <record type="Bibliographic"> for an archival_unit in the
      * danMARC2 / ABA dialect (Arbejderbevægelsens Bibliotek og Arkiv): 001,
      * 008 and 009 as datafields with subfields, no leader, the ABA-only tags
@@ -4214,19 +4236,9 @@ class ArchivesPlugin
 
         // 009 — material designation. 'b' = bibliographic archival text,
         // 'g' = two-dimensional image (ABA billedmarc 009*a convention).
-        // Subfield *g carries the granular type: hf/hp/hm/hd/lm/vm per ABA.
-        $materialMap = [
-            'text'       => ['a' => 'b', 'g' => 'bf'],
-            'photograph' => ['a' => 'g', 'g' => 'hf'],
-            'poster'     => ['a' => 'g', 'g' => 'hp'],
-            'postcard'   => ['a' => 'g', 'g' => 'hm'],
-            'drawing'    => ['a' => 'g', 'g' => 'hd'],
-            'audio'      => ['a' => 'l', 'g' => 'lm'],
-            'video'      => ['a' => 'v', 'g' => 'vm'],
-            'other'      => ['a' => 'x', 'g' => 'xx'],
-        ];
+        // Subfield *g carries the granular type (DANMARC2_MATERIALS).
         $spec = (string) ($row['specific_material'] ?? 'text');
-        $this->writeMarcDatafield($xw, '009', $materialMap[$spec] ?? $materialMap['text']);
+        $this->writeMarcDatafield($xw, '009', self::DANMARC2_MATERIALS[$spec] ?? self::DANMARC2_MATERIALS['text']);
 
         $this->writeMarcDatafield($xw, '001', [
             'a' => (string) ($row['reference_code'] ?? ''),
@@ -5127,17 +5139,16 @@ class ArchivesPlugin
             $dateStartRaw = $this->marcSub($fields, '008', 'a');
             $dateEndRaw   = $this->marcSub($fields, '008', 'z');
             // Phase 5: material designation mapping (009*g → specific_material).
-            $materialReverse = [
-                'bf' => 'text',
-                'hf' => 'photograph',
-                'hp' => 'poster',
-                'hm' => 'postcard',
-                'hd' => 'drawing',
-                'lm' => 'audio',
-                'vm' => 'video',
-            ];
+            $materialReverse = array_flip(array_column(self::DANMARC2_MATERIALS, 'g'));
+            $materials = array_keys(self::DANMARC2_MATERIALS);
             $rawMat = $this->marcSub($fields, '009', 'g') ?? '';
-            $specific = $materialReverse[$rawMat] ?? 'text';
+            $specific = isset($materialReverse[$rawMat]) ? $materials[$materialReverse[$rawMat]] : 'text';
+            // Files up to 1.5.2 wrote maps, objects, films… as 'bf' and named
+            // the material only in 245 *m, as "[map]".
+            $named = trim($this->marcSub($fields, '245', 'm') ?? '', '[] ');
+            if ($specific === 'text' && isset(self::DANMARC2_MATERIALS[$named])) {
+                $specific = $named;
+            }
 
             // 300*b reverse lookup.
             $colorReverse = [
