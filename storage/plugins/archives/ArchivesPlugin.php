@@ -4080,6 +4080,8 @@ class ArchivesPlugin
             'dry_run'             => $dryRun,
             'strict_xsd'          => $strictXsd,
             'parsed'              => [],
+            'unit_status'         => [], // index in parsed => inserted | updated
+            'authority_status'    => [], // index in parsed_authorities => inserted | updated | skipped
             'parsed_authorities'  => [],
             'inserted'            => [],
             'updated'             => [],
@@ -4127,10 +4129,10 @@ class ArchivesPlugin
 
         // Told apart before anything is written, so the dry run shows it too.
         $importable = [];
-        foreach ($result['parsed'] as $record) {
+        foreach ($result['parsed'] as $index => $record) {
             $dateError = $this->importedDateError($record);
             if ($dateError === null) {
-                $importable[] = $record;
+                $importable[$index] = $record;
             } else {
                 $result['errors'][] = ($record['reference_code'] ?? '(no ref)') . ': ' . $dateError;
             }
@@ -4139,7 +4141,7 @@ class ArchivesPlugin
         if (!$dryRun) {
             // Before the units: a name linked first would be created bare, and
             // its full record then taken for a duplicate.
-            foreach ($result['parsed_authorities'] as $auth) {
+            foreach ($result['parsed_authorities'] as $index => $auth) {
                 $completed = false;
                 try {
                     $existing = $this->findAuthorityByName(
@@ -4154,6 +4156,7 @@ class ArchivesPlugin
                     $newId = 0;
                 }
                 if ($existing !== null) {
+                    $result['authority_status'][$index] = $completed ? 'updated' : 'skipped';
                     $result[$completed ? 'updated_authorities' : 'skipped_authorities'][] = [
                         'id'              => $existing,
                         'authorised_form' => $auth['authorised_form'],
@@ -4161,6 +4164,7 @@ class ArchivesPlugin
                     continue;
                 }
                 if ($newId > 0) {
+                    $result['authority_status'][$index] = 'inserted';
                     $result['inserted_authorities'][] = [
                         'id'              => $newId,
                         'authorised_form' => $auth['authorised_form'],
@@ -4170,13 +4174,15 @@ class ArchivesPlugin
                 }
             }
             $children = [];
-            foreach ($importable as $record) {
-                if ($this->importedArkInUse($record)) {
-                    $record['ark_identifier'] = null;
+            foreach ($importable as $index => $record) {
+                $upsert = $this->importArchivalUnitRecord($record);
+                if ($upsert['ark_in_use']) {
                     $result['warnings'][] = $record['reference_code'] . ': '
                         . __('Identificatore ARK già utilizzato da un altro record.');
                 }
-                $upsert = $this->importArchivalUnitRecord($record);
+                if ($upsert['action'] !== 'failed') {
+                    $result['unit_status'][$index] = $upsert['action'];
+                }
                 if ($upsert['id'] > 0 && ($record['parent_ref'] ?? null) !== null) {
                     $children[] = [$upsert['id'], (string) $record['reference_code'], $record['parent_ref']];
                 }
@@ -4189,12 +4195,7 @@ class ArchivesPlugin
                 }
             }
             // Once every unit is in: a file may list a child before its parent.
-            foreach ($children as [$unitId, $referenceCode, $parentRef]) {
-                $problem = $this->linkImportedParent($unitId, $referenceCode, $parentRef);
-                if ($problem !== null) {
-                    $result['warnings'][] = $problem;
-                }
-            }
+            array_push($result['warnings'], ...$this->linkImportedParents($children));
             $result['success'] = (count($result['inserted']) + count($result['updated'])
                                 + count($result['inserted_authorities']) + count($result['updated_authorities'])) > 0
                               || empty($result['errors']);
@@ -5748,19 +5749,103 @@ class ArchivesPlugin
     }
 
     /**
+     * Put the imported units under the parents their records name. A move can
+     * be impossible only until another one is made (the file turns two levels
+     * of the tree on record around), so what would close a loop is tried again
+     * as long as something moves. Two imports at once take turns: each could
+     * otherwise make one half of a loop. Returns what to tell the user.
+     *
+     * @param list<array{0:int, 1:string, 2:array{0:string, 1:string}}> $children
+     * @return list<string>
+     */
+    private function linkImportedParents(array $children): array
+    {
+        if ($children === []) {
+            return [];
+        }
+        $lock = null;
+        try {
+            $lock = $this->acquireImportTreeLock();
+        } catch (\Throwable $e) {
+            SecureLogger::error('[Archives] import tree lock failed: ' . $e->getMessage());
+        }
+        if ($lock === null) {
+            return [__('Le unità sono state importate, ma un altro import sta modificando la gerarchia: ripeti l\'import per collegarle alle unità superiori.')];
+        }
+        $warnings = [];
+        try {
+            do {
+                $before = count($children);
+                $loops = [];
+                $refused = [];
+                foreach ($children as $child) {
+                    $problem = $this->linkImportedParent(...$child);
+                    if ($problem === null) {
+                        continue;
+                    }
+                    if ($problem['loop']) {
+                        $loops[] = $child;
+                        $refused[] = $problem['message'];
+                    } else {
+                        $warnings[] = $problem['message'];
+                    }
+                }
+                $children = $loops;
+            } while ($children !== [] && count($children) < $before);
+        } finally {
+            $this->releaseImportTreeLock($lock);
+        }
+        return [...$warnings, ...$refused];
+    }
+
+    /** The name of the lock taken, or null when another import kept it. GET_LOCK() is server-wide: the name carries the database. */
+    private function acquireImportTreeLock(): ?string
+    {
+        $res = $this->db->query('SELECT DATABASE()');
+        $name = 'pinakes-archives:' . md5($res instanceof \mysqli_result ? (string) ($res->fetch_row()[0] ?? '') : '');
+        $stmt = $this->db->prepare('SELECT GET_LOCK(?, 10)');
+        if ($stmt === false) {
+            throw new \RuntimeException($this->db->error);
+        }
+        $stmt->bind_param('s', $name);
+        $stmt->execute();
+        $res = $stmt->get_result();
+        $taken = $res instanceof \mysqli_result && (int) ($res->fetch_row()[0] ?? 0) === 1;
+        $stmt->close();
+        return $taken ? $name : null;
+    }
+
+    private function releaseImportTreeLock(string $name): void
+    {
+        try {
+            $stmt = $this->db->prepare('SELECT RELEASE_LOCK(?)');
+            if ($stmt !== false) {
+                $stmt->bind_param('s', $name);
+                $stmt->execute();
+                $stmt->close();
+            }
+        } catch (\Throwable $e) {
+            // A connection that broke has released its locks already.
+            SecureLogger::warning('[Archives] import tree lock not released: ' . $e->getMessage());
+        }
+    }
+
+    /**
      * Put an imported unit under the parent its record names. Returns what to
-     * tell the user when that is not possible, null when it is done.
+     * tell the user when that is not possible, and whether it is because the
+     * unit would sit below itself; null when it is done.
      *
      * @param array{0:string, 1:string} $parentRef institution and reference code
+     * @return array{message: string, loop: bool}|null
      */
-    private function linkImportedParent(int $unitId, string $referenceCode, array $parentRef): ?string
+    private function linkImportedParent(int $unitId, string $referenceCode, array $parentRef): ?array
     {
         [$institution, $parentCode] = $parentRef;
-        $problem = sprintf(
+        $problem = ['loop' => false, 'message' => sprintf(
             __('Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.'),
             $parentCode,
             $referenceCode
-        );
+        )];
         try {
             $stmt = $this->db->prepare(
                 'SELECT id FROM archival_units
@@ -5779,8 +5864,8 @@ class ArchivesPlugin
             }
             $parentId = (int) $row['id'];
             if ($parentId === $unitId || $this->parentWouldCreateCycle($unitId, $parentId)) {
-                return $referenceCode . ': '
-                    . __("Un'unità archivistica non può essere spostata sotto uno dei propri discendenti.");
+                return ['loop' => true, 'message' => $referenceCode . ': '
+                    . __("Un'unità archivistica non può essere spostata sotto uno dei propri discendenti.")];
             }
             $upd = $this->db->prepare('UPDATE archival_units SET parent_id = ? WHERE id = ? AND deleted_at IS NULL');
             if ($upd === false) {
@@ -5797,29 +5882,29 @@ class ArchivesPlugin
     }
 
     /**
-     * True when another unit, deleted ones included, already has this ARK. The
-     * column is unique: an upsert would take that unit for the one to update.
-     *
-     * @param array<string, mixed> $r
+     * Give an imported unit its ARK. False when another unit, deleted ones
+     * included, has it: the column is unique. Written by id and apart from the
+     * upsert, which would take the unit that has the ARK for the one to update.
      */
-    private function importedArkInUse(array $r): bool
+    private function writeImportedArk(int $unitId, string $ark): bool
     {
-        if (($r['ark_identifier'] ?? null) === null) {
-            return false;
-        }
-        $stmt = $this->db->prepare(
-            'SELECT 1 FROM archival_units
-              WHERE ark_identifier = ? AND NOT (institution_code = ? AND reference_code = ?) LIMIT 1'
-        );
+        $stmt = $this->db->prepare('UPDATE archival_units SET ark_identifier = ? WHERE id = ?');
         if ($stmt === false) {
-            return true;
+            throw new \RuntimeException('ARK prepare failed: ' . $this->db->error);
         }
-        $stmt->bind_param('sss', $r['ark_identifier'], $r['institution_code'], $r['reference_code']);
-        $stmt->execute();
-        $res = $stmt->get_result();
-        $inUse = $res instanceof \mysqli_result && $res->num_rows > 0;
+        $stmt->bind_param('si', $ark, $unitId);
+        try {
+            $done = $stmt->execute();
+            $errno = $stmt->errno;
+        } catch (\mysqli_sql_exception $e) {
+            $done = false;
+            $errno = (int) $e->getCode();
+        }
         $stmt->close();
-        return $inUse;
+        if (!$done && $errno !== 1062) {
+            throw new \RuntimeException('ARK update failed with error ' . $errno);
+        }
+        return $done;
     }
 
     /**
@@ -5858,14 +5943,18 @@ class ArchivesPlugin
      * 'failed' and the caller goes on with the next one.
      *
      * @param array<string, mixed> $record
-     * @return array{action: string, id: int}
+     * @return array{action: string, id: int, ark_in_use: bool}
      */
     private function importArchivalUnitRecord(array $record): array
     {
         $upsert = ['action' => 'failed', 'id' => 0];
+        $arkInUse = false;
         try {
-            DbAtomic::run($this->db, function () use ($record, &$upsert): void {
+            DbAtomic::run($this->db, function () use ($record, &$upsert, &$arkInUse): void {
                 $upsert = $this->upsertImportedArchivalUnit($record);
+                if ($upsert['id'] > 0 && ($record['ark_identifier'] ?? null) !== null) {
+                    $arkInUse = !$this->writeImportedArk($upsert['id'], (string) $record['ark_identifier']);
+                }
                 $links = $record['authority_links'] ?? null;
                 if ($upsert['id'] > 0 && is_array($links) && $links !== []) {
                     $this->linkImportedAuthorities($upsert['id'], $links);
@@ -5875,9 +5964,9 @@ class ArchivesPlugin
             SecureLogger::error(
                 '[Archives] import of ' . (string) ($record['reference_code'] ?? '') . ' failed: ' . $e->getMessage()
             );
-            return ['action' => 'failed', 'id' => 0];
+            return ['action' => 'failed', 'id' => 0, 'ark_in_use' => false];
         }
-        return $upsert;
+        return $upsert + ['ark_in_use' => $arkInUse];
     }
 
     /**
@@ -5918,7 +6007,7 @@ class ArchivesPlugin
         foreach ([
             'published', 'predominant_dates', 'date_gaps', 'arrangement_system', 'originals_location',
             'copies_location', 'physical_location', 'material_status', 'registration_date', 'appraisal',
-            'ark_identifier', 'rights_statement_url',
+            'rights_statement_url',
         ] as $column) {
             if (($r[$column] ?? null) !== null) {
                 $optional[$column] = (string) $r[$column];
@@ -6058,18 +6147,20 @@ class ArchivesPlugin
      * Link the names of an imported record (1XX creator, 6XX subject,
      * 7XX other roles) to the unit, reusing an authority with the same type
      * and authorised form or creating it. Idempotent: the link table's
-     * primary key (unit, authority, role) makes a re-import a no-op.
+     * primary key (unit, authority, role) makes a re-import a no-op. Any other
+     * failure is thrown: the caller's transaction takes the record back.
      *
      * @param list<array{type:string, authorised_form:string, dates_of_existence:?string, role:string}> $links
      */
     private function linkImportedAuthorities(int $unitId, array $links): void
     {
         $stmt = $this->db->prepare(
-            'INSERT IGNORE INTO archival_unit_authority (archival_unit_id, authority_id, role) VALUES (?, ?, ?)'
+            // Not INSERT IGNORE, which also hides a broken foreign key.
+            'INSERT INTO archival_unit_authority (archival_unit_id, authority_id, role) VALUES (?, ?, ?)
+             ON DUPLICATE KEY UPDATE role = VALUES(role)'
         );
         if ($stmt === false) {
-            SecureLogger::error('[Archives] import link prepare failed: ' . $this->db->error);
-            return;
+            throw new \RuntimeException('import link prepare failed: ' . $this->db->error);
         }
         foreach ($links as $link) {
             $type = in_array($link['type'], ['person', 'corporate', 'family'], true) ? $link['type'] : 'person';
@@ -6085,13 +6176,11 @@ class ArchivesPlugin
                     'dates_of_existence' => $link['dates_of_existence'],
                 ]);
             if ($authorityId <= 0) {
-                continue;
+                throw new \RuntimeException('import link: the authority could not be created');
             }
-            try {
-                $stmt->bind_param('iis', $unitId, $authorityId, $role);
-                $stmt->execute();
-            } catch (\Throwable $e) {
-                SecureLogger::error('[Archives] import link failed: ' . $e->getMessage());
+            $stmt->bind_param('iis', $unitId, $authorityId, $role);
+            if (!$stmt->execute()) {
+                throw new \RuntimeException('import link failed: ' . $stmt->error);
             }
         }
         $stmt->close();
@@ -6130,14 +6219,40 @@ class ArchivesPlugin
      * Fill the empty fields of an authority already on file from an imported
      * one with the same name, typically the bare record left by linking a
      * unit to it. What is written stays; other dates of existence mean a
-     * namesake, and nothing is taken. True when something was filled.
+     * namesake, and nothing is taken. True when something was filled. The row
+     * is locked from the reading to the writing: what somebody saves in the
+     * meantime is not empty any more.
      *
      * @param array<string, mixed> $a
      */
     private function completeImportedAuthority(int $id, array $a): bool
     {
-        $current = $this->findAuthorityById($id);
-        if ($current === null) {
+        $done = false;
+        DbAtomic::run($this->db, function () use ($id, $a, &$done): void {
+            $done = $this->fillImportedAuthority($id, $a);
+        }, 'Archives import');
+        return $done;
+    }
+
+    /** @param array<string, mixed> $a */
+    private function fillImportedAuthority(int $id, array $a): bool
+    {
+        $columns = [
+            'parallel_forms', 'other_forms', 'identifiers', 'dates_of_existence', 'history', 'places',
+            'legal_status', 'functions', 'mandates', 'internal_structure', 'general_context',
+        ];
+        $sel = $this->db->prepare(
+            'SELECT ' . implode(', ', $columns) . ' FROM authority_records WHERE id = ? AND deleted_at IS NULL FOR UPDATE'
+        );
+        if ($sel === false) {
+            throw new \RuntimeException('authority completion prepare failed: ' . $this->db->error);
+        }
+        $sel->bind_param('i', $id);
+        $sel->execute();
+        $res = $sel->get_result();
+        $current = $res instanceof \mysqli_result ? $res->fetch_assoc() : null;
+        $sel->close();
+        if (!is_array($current)) {
             return false;
         }
         $text = static fn(mixed $value): string => trim((string) ($value ?? ''));
@@ -6147,10 +6262,7 @@ class ArchivesPlugin
             return false;
         }
         $fill = [];
-        foreach ([
-            'parallel_forms', 'other_forms', 'identifiers', 'dates_of_existence', 'history', 'places',
-            'legal_status', 'functions', 'mandates', 'internal_structure', 'general_context',
-        ] as $column) {
+        foreach ($columns as $column) {
             if ($text($current[$column] ?? null) === '' && $text($a[$column] ?? null) !== '') {
                 $fill[$column] = $text($a[$column]);
             }

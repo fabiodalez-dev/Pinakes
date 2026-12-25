@@ -9488,6 +9488,7 @@
   "Solo desiderati": "Livres recherchés uniquement",
   "Colonne predefinite": "Colonnes par défaut",
   "Authority completati con i dati del file: %d.": "Autorités complétées avec les données du fichier : %d.",
+  "Le unità sono state importate, ma un altro import sta modificando la gerarchia: ripeti l'import per collegarle alle unità superiori.": "Les unités ont été importées, mais un autre import modifie la hiérarchie : relancez l'import pour les rattacher aux unités supérieures.",
   "Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.": "Unité supérieure %1$s introuvable pour %2$s : le lien n'a pas été défini.",
   "Avvisi sull'importazione": "Avis sur l'importation"
 }

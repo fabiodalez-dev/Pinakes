@@ -9488,6 +9488,7 @@
   "Solo desiderati": "Wanted only",
   "Colonne predefinite": "Default columns",
   "Authority completati con i dati del file: %d.": "Authorities completed with the data in the file: %d.",
+  "Le unità sono state importate, ma un altro import sta modificando la gerarchia: ripeti l'import per collegarle alle unità superiori.": "The units were imported, but another import is changing the hierarchy: repeat the import to link them to their parent units.",
   "Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.": "Parent unit %1$s not found for %2$s: the link was not set.",
   "Avvisi sull'importazione": "Import notices"
 }

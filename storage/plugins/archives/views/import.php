@@ -8,6 +8,8 @@
  *     strict_xsd?: bool,
  *     parsed: list<array<string, mixed>>,
  *     parsed_authorities: list<array<string, mixed>>,
+ *   unit_status: array<int, string>,
+ *   authority_status: array<int, string>,
  *     inserted: list<array<string, mixed>>,
  *     updated: list<array<string, mixed>>,
  *     skipped: list<array<string, mixed>>,
@@ -139,9 +141,7 @@ unset($workspaceHeader);
                     </thead>
                     <tbody class="bg-white divide-y divide-gray-200">
                         <?php
-                        $insertedRefs = array_column($result['inserted'], 'reference_code');
-                        $updatedRefs  = array_column($result['updated'], 'reference_code');
-                        foreach ($result['parsed'] as $rec):
+                        foreach ($result['parsed'] as $index => $rec):
                             $ref = (string) ($rec['reference_code'] ?? '');
                             $dateRange = '';
                             if (!empty($rec['date_start'])) {
@@ -150,15 +150,11 @@ unset($workspaceHeader);
                                     $dateRange .= '–' . (string) $rec['date_end'];
                                 }
                             }
-                            if ($result['dry_run']) {
-                                $status = __("preview");
-                            } elseif (in_array($ref, $insertedRefs, true)) {
-                                $status = __("inserito");
-                            } elseif (in_array($ref, $updatedRefs, true)) {
-                                $status = __("aggiornato");
-                            } else {
-                                $status = __("saltato");
-                            }
+                            $status = $result['dry_run'] ? __("preview") : match ($result['unit_status'][$index] ?? null) {
+                                'inserted' => __("inserito"),
+                                'updated'  => __("aggiornato"),
+                                default    => __("saltato"),
+                            };
                         ?>
                             <tr>
                                 <td class="px-4 py-2 font-mono text-xs text-gray-600"><?= $e($ref) ?></td>
@@ -189,22 +185,14 @@ unset($workspaceHeader);
                     </thead>
                     <tbody class="bg-white divide-y divide-gray-200">
                         <?php
-                        $authInsertedNames = array_column($result['inserted_authorities'], 'authorised_form');
-                        $authUpdatedNames  = array_column($result['updated_authorities'] ?? [], 'authorised_form');
-                        $authSkippedNames  = array_column($result['skipped_authorities'], 'authorised_form');
-                        foreach ($result['parsed_authorities'] as $a):
+                        foreach ($result['parsed_authorities'] as $index => $a):
                             $name = (string) ($a['authorised_form'] ?? '');
-                            if ($result['dry_run']) {
-                                $status = __("preview");
-                            } elseif (in_array($name, $authInsertedNames, true)) {
-                                $status = __("inserito");
-                            } elseif (in_array($name, $authUpdatedNames, true)) {
-                                $status = __("aggiornato");
-                            } elseif (in_array($name, $authSkippedNames, true)) {
-                                $status = __("duplicato (saltato)");
-                            } else {
-                                $status = __("saltato");
-                            }
+                            $status = $result['dry_run'] ? __("preview") : match ($result['authority_status'][$index] ?? null) {
+                                'inserted' => __("inserito"),
+                                'updated'  => __("aggiornato"),
+                                'skipped'  => __("duplicato (saltato)"),
+                                default    => __("saltato"),
+                            };
                         ?>
                             <tr>
                                 <td class="px-4 py-2 text-xs"><?= $e((string) ($a['type'] ?? '')) ?></td>

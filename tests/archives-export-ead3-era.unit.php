@@ -20,8 +20,9 @@ foreach ([
     $xw = new XMLWriter();
     $xw->openMemory();
     $t->call('writeEad3Document', $xw, ['id' => 0, 'reference_code' => 'X', 'level' => 'fonds', 'constructed_title' => 'X', 'date_start' => $start, 'date_end' => $end], [], []);
-    preg_match('#<unitdatestructured[^>]*>#', $xw->outputMemory(), $m);
+    $label = json_encode([$start, $end]);
+    $t->same(1, preg_match('#<unitdatestructured[^>]*>#', $xw->outputMemory(), $m), "{$label} → the dates are there");
     $actual = preg_match('#era="(\w+)"#', $m[0] ?? '', $e) === 1 ? $e[1] : null;
-    $t->same($era, $actual, json_encode([$start, $end]) . ' → era ' . ($era ?? 'omitted'));
+    $t->same($era, $actual, $label . ' → era ' . ($era ?? 'omitted'));
 }
 $t->finish();

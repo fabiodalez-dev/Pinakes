@@ -9488,6 +9488,7 @@
   "Solo desiderati": "Kun ønskede bøger",
   "Colonne predefinite": "Standardkolonner",
   "Authority completati con i dati del file: %d.": "Normposter suppleret med data fra filen: %d.",
+  "Le unità sono state importate, ma un altro import sta modificando la gerarchia: ripeti l'import per collegarle alle unità superiori.": "Enhederne er importeret, men en anden import ændrer hierarkiet: gentag importen for at knytte dem til de overordnede enheder.",
   "Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.": "Overordnet enhed %1$s blev ikke fundet for %2$s: tilknytningen blev ikke oprettet.",
   "Avvisi sull'importazione": "Bemærkninger til importen"
 }
