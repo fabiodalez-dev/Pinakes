@@ -12,18 +12,11 @@ declare(strict_types=1);
 $root = dirname(__DIR__);
 require_once $root . '/vendor/autoload.php';
 require_once $root . '/storage/plugins/goodlib/GoodLibPlugin.php';
+require_once __DIR__ . '/helpers/hardening-sandbox-db.php';
 
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
-$socket = getenv('E2E_DB_SOCKET') ?: null;
-$db = new mysqli(
-    $socket === null ? (getenv('E2E_DB_HOST') ?: '127.0.0.1') : null,
-    (string) getenv('E2E_DB_USER'),
-    (string) getenv('E2E_DB_PASS'),
-    (string) getenv('E2E_DB_NAME'),
-    (int) (getenv('E2E_DB_PORT') ?: 3306),
-    $socket
-);
-$db->set_charset('utf8mb4');
+$s = hardeningDbSettings();
+$db = hardeningSandboxConnect($s['base']);
 
 $failed = 0;
 $passed = 0;
@@ -60,8 +53,25 @@ try {
         $check(str_contains($html, 'https://z-lib.fm/s/9788845247408') && str_contains($html, 'www.gutenberg.org'), "{$method}: the other sources stay");
         $check(!str_contains($html, 'archive.org'), "{$method}: the Internet Archive waits to be chosen");
     }
+    $stored = static function () use ($db, $id): array {
+        $rows = $db->query("SELECT setting_key, setting_value FROM plugin_settings WHERE plugin_id = {$id}")->fetch_all(MYSQLI_ASSOC);
+        return array_column($rows, 'setting_value', 'setting_key');
+    };
+    $before = $stored();
     $fresh()->onActivate();
-    $check(str_contains($render($fresh(), 'renderAdminBadges'), 'https://z-lib.fm/s/'), 'activated again, what was set is not written over');
+    $after = $stored();
+    $check(array_diff_assoc($before, $after) === [], 'activated again, nothing that was set is written over');
+    $check(($after['archive_enabled'] ?? null) === '0', 'and the new source is written down as off');
+    $html = $render($fresh(), 'renderFrontendBadges');
+    $check(str_contains($html, 'https://z-lib.fm/s/') && str_contains($html, 'www.gutenberg.org'), 'the public page still shows what it showed');
+
+    // A first activation cut short: any one key may be the one that is missing.
+    foreach (['gutenberg_enabled' => '1', 'archive_enabled' => '0', 'show_admin' => '1'] as $missing => $default) {
+        $db->query("DELETE FROM plugin_settings WHERE plugin_id = {$id} AND setting_key = '{$missing}'");
+        $kept = $stored();
+        $fresh()->onActivate();
+        $check(array_diff_assoc($kept, $stored()) === [] && ($stored()[$missing] ?? null) === $default, "without {$missing}, only that one is filled in");
+    }
 
     $check($fresh()->saveSettings(['archive_enabled' => '1', 'show_admin' => '1']), 'the settings are saved');
     $html = $render($fresh(), 'renderAdminBadges');

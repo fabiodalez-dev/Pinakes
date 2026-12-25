@@ -140,16 +140,48 @@ class GoodLibPlugin
         // Defaults on first activation: Project Gutenberg only, and the links
         // only in the admin. Z-Library is a shadow library: linking it from a
         // public library site is the operator's explicit choice.
-        if ($this->db && $this->pluginId > 0) {
-            if ($this->dbGetSetting('gutenberg_enabled') === null) {
-                $this->dbSetSetting('archive_enabled', '0');
-                $this->dbSetSetting('zlib_enabled', '0');
-                $this->dbSetSetting('gutenberg_enabled', '1');
-                $this->dbSetSetting('show_frontend', '0');
-                $this->dbSetSetting('show_admin', '1');
-                $this->dbSetSetting('zlib_domain', self::SOURCES['zlib']['default_domain']);
+        // Only what is not there yet is written: an installation that has part
+        // of its settings, or that comes from an older version, keeps them.
+        $defaults = [
+            'archive_enabled' => '0',
+            'zlib_enabled' => '0',
+            'gutenberg_enabled' => '1',
+            'show_frontend' => '0',
+            'show_admin' => '1',
+            'zlib_domain' => self::SOURCES['zlib']['default_domain'],
+        ];
+        $present = $this->storedSettingKeys();
+        if ($present === null) {
+            return;
+        }
+        foreach (array_diff_key($defaults, array_flip($present)) as $key => $value) {
+            if (!$this->dbSetSetting($key, $value)) {
+                \App\Support\SecureLogger::error('[GoodLib] Default setting not saved', ['key' => $key]);
             }
         }
+    }
+
+    /**
+     * The keys that have a row, whether or not their value can be read (a value
+     * encrypted with a lost key is still the operator's). Null when the
+     * database does not say.
+     *
+     * @return list<string>|null
+     */
+    private function storedSettingKeys(): ?array
+    {
+        if (!$this->db || $this->pluginId === 0) {
+            return null;
+        }
+        $stmt = $this->db->prepare('SELECT setting_key FROM plugin_settings WHERE plugin_id = ?');
+        if (!$stmt) {
+            return null;
+        }
+        $stmt->bind_param('i', $this->pluginId);
+        $result = $stmt->execute() ? $stmt->get_result() : false;
+        $keys = $result ? array_map('strval', array_column($result->fetch_all(MYSQLI_ASSOC), 'setting_key')) : null;
+        $stmt->close();
+        return $keys;
     }
 
     public function onDeactivate(): void
@@ -185,34 +217,6 @@ class GoodLibPlugin
     }
 
     // ─── Direct DB helpers for plugin_settings ──────────────────────────
-
-    private function dbGetSetting(string $key): ?string
-    {
-        if (!$this->db || $this->pluginId === 0) {
-            return null;
-        }
-
-        if ($this->hookManager !== null) {
-            try {
-                $pm = new \App\Support\PluginManager($this->db, $this->hookManager);
-                $value = $pm->getSetting($this->pluginId, $key);
-                return $value !== null ? (string) $value : null;
-            } catch (\Throwable $e) {
-                // Fall back to direct DB access
-            }
-        }
-
-        $stmt = $this->db->prepare("SELECT setting_value FROM plugin_settings WHERE plugin_id = ? AND setting_key = ?");
-        if (!$stmt) {
-            return null;
-        }
-        $stmt->bind_param('is', $this->pluginId, $key);
-        $stmt->execute();
-        $result = $stmt->get_result();
-        $row = $result ? $result->fetch_assoc() : null;
-        $stmt->close();
-        return $row ? (string) $row['setting_value'] : null;
-    }
 
     private function dbGetAllSettings(): array
     {

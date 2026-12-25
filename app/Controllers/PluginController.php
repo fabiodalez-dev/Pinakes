@@ -505,7 +505,11 @@ class PluginController
             // key used to leave the flags written before it in place.
             $toSave = [];
             foreach ($boolKeys as $key) {
-                $toSave[$key] = isset($settings[$key]) && $settings[$key] === '1' ? '1' : '0';
+                // The form sends every switch, on or off. One it does not send
+                // is one it does not show (a page opened before an update).
+                if (isset($settings[$key])) {
+                    $toSave[$key] = $settings[$key] === '1' ? '1' : '0';
+                }
             }
             foreach ($normalizedDomains as $domainKey => $domain) {
                 $toSave[$domainKey] = $domain;

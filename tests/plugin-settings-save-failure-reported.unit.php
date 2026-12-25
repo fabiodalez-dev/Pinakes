@@ -220,6 +220,17 @@ try {
     }
     $check($allStored, 'goodlib: all six values are stored');
 
+    // A page opened before an update does not know the source added since: what
+    // it does not send is left alone, not switched off.
+    $save('goodlib', ['archive_enabled' => '1'] + $goodlibForm);
+    $olderForm = $goodlibForm;
+    unset($olderForm['archive_enabled']);
+    $r = $save('goodlib', ['anna_enabled' => '1', 'zlib_enabled' => '0'] + $olderForm);
+    $check(($r['json']['success'] ?? null) === true && $stored('goodlib', 'zlib_enabled') === '0', 'goodlib: a form without the new source is saved');
+    $check($stored('goodlib', 'archive_enabled') === '1', 'goodlib: and the source it does not show keeps its value');
+    $check($stored('goodlib', 'anna_enabled') === null, 'goodlib: a source that is gone is not stored');
+    $save('goodlib', $goodlibForm);
+
     $r = $save('open-library', ['google_books_api_key' => 'AIzaTestKey123']);
     $check(($r['json']['success'] ?? null) === true && $stored('open-library', 'google_books_api_key') === 'AIzaTestKey123', 'open-library: success and the key is stored');
     $r = $save('discogs', ['api_token' => 'discogs-test-token']);
