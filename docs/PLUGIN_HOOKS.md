@@ -298,23 +298,29 @@ Risposta finale del logout, quando la sessione è già stata chiusa. Serve a pro
 
 La policy `form-action 'self'` impedisce un redirect verso un altro sito come risposta a un form: `oidc-login` risponde con una pagina che prosegue da sola.
 
+### `user.form.permissions` (Filter)
+
+The custom role and the digital access the user form is about to show. A plugin that keeps them aside for a while returns those: what the form shows is what it saves.
+
+**Parameters:** `array $fields` (`ruolo_id`, `accesso_digitale`), `int $userId`
+
 ### `user.type.changed` (Filter)
 
 A person has chosen another user type for an account in the user form. Runs inside the transaction of the edit, on the locked row and before the write. Return the custom role and the digital access to save with the new type, usually as received. Returning `false` stops the edit and undoes it; what a callback throws is logged and does not, so catch it and return `false`.
 
-**Parameters:** `array $fields` (`ruolo_id`: `?int`, `accesso_digitale`: `int`), `int $userId`, `string $newType`, `bool $byHolder` (the holder of the account changed it on their own)
+**Parameters:** `array $fields` (`ruolo_id`: `?int`, `accesso_digitale`: `int`), `int $userId`, `string $newType`, `bool $byHolder` (the holder of the account changed it on their own), `bool $chosen` (the form had those two fields, which only administrators see)
 
 ### `password.reset.form` (Action)
 
-Extra fields inside the form of the password reset page (`app/Views/auth/reset-password.php`), before its button. The page is reached with a valid token only. A plugin that added a way into accounts can offer to close it with a checkbox `close_access[]` whose value is the name of the plugin.
+Extra fields inside the form of the password reset page (`app/Views/auth/reset-password.php`), before its button. The page is reached with a valid token only. A plugin that added a way into accounts can offer to close it with a checkbox `close_access[]` whose value is the name of the plugin, and says that it did with a hidden `close_access_offered[]` of the same value.
 
 **Parameters:** `int $userId`
 
 ### `password.reset` (Filter)
 
-Runs inside the transaction that writes the new password, after the sessions and tokens of the account were revoked. A plugin named in `$asked` closes its way in and adds its name to `$closed`. When a name in `$asked` is missing from the result, because the plugin failed or is off by now, the reset is undone and the token stays valid.
+Runs inside the transaction that writes the new password, after the sessions and tokens of the account were revoked. A plugin named in `$asked` closes its way in and adds its name to `$closed`. When a name in `$asked` is missing from the result, because the plugin failed or is off by now, the reset is undone and the token stays valid. Returning `false` undoes it too: the account has a way in that is not in `$offered`, because it was added after the page was opened.
 
-**Parameters:** `list<string> $closed`, `int $userId`, `list<string> $asked`
+**Parameters:** `list<string> $closed`, `int $userId`, `list<string> $asked`, `list<string> $offered`
 
 ### `profile.security.sections` (Action)
 **Status:** Implementato

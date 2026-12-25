@@ -8,7 +8,7 @@ final class UserRoleAssignment
     /** Return values to bind in the SAME user INSERT/UPDATE, after validation. */
     public static function fromSubmission(array $data, ?array $original, \mysqli $db): array
     {
-        if (($_SESSION['user']['tipo_utente'] ?? '') !== 'admin' || !isset($data['permissions_present'])) {
+        if (!self::isSubmitted($data)) {
             return [$original['ruolo_id'] ?? null, (int) ($original['accesso_digitale'] ?? 0)];
         }
         $value = $data['ruolo_id'] ?? '';
@@ -25,6 +25,12 @@ final class UserRoleAssignment
             if (!$exists) { throw new \InvalidArgumentException(__('Ruolo non valido.')); }
         }
         return [$id > 0 ? $id : null, ($data['accesso_digitale'] ?? '') === '1' ? 1 : 0];
+    }
+
+    /** Whether the form had the custom role and the digital access, which only administrators see. */
+    public static function isSubmitted(array $data): bool
+    {
+        return ($_SESSION['user']['tipo_utente'] ?? '') === 'admin' && isset($data['permissions_present']);
     }
 
     /** A user manager cannot reset operator passwords or edit their own privileges. */

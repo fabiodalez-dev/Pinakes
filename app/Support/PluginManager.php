@@ -481,8 +481,8 @@ class PluginManager
                                 'path'      => $pluginName,
                                 'main_file' => $pluginMeta['main_file'] ?? 'wrapper.php',
                             ]);
-                            if (method_exists($upgradeInstance, 'onActivate')) {
-                                $upgradeInstance->onActivate();
+                            if (!$this->reactivate((int) $row['id'], $upgradeInstance)) {
+                                $this->syncInactivePluginSchema((int) $row['id'], $pluginName, $pluginMeta);
                             }
                         } catch (\Throwable $e) {
                             $revertStmt = $this->db->prepare(
@@ -576,8 +576,7 @@ class PluginManager
                         // missing table is a real, repairable fault, and the
                         // marker must never suppress it.
                         $needsSync = ($hookCount === 0 && !$hooklessIsKnownSteady) || $schemaIncomplete;
-                        if ($needsSync && method_exists($syncInstance, 'onActivate')) {
-                            $syncInstance->onActivate();
+                        if ($needsSync && method_exists($syncInstance, 'onActivate') && $this->reactivate($pluginIdInt, $syncInstance)) {
                             // Only a self-heal that ACHIEVED something counts as
                             // a mutation. A plugin that registers no hooks and
                             // declares no schema keeps $needsSync true on every
@@ -709,7 +708,7 @@ class PluginManager
                     // Register hooks only for active (non-optional) plugins
                     if (!$isOptional && method_exists($instance, 'onActivate')) {
                         try {
-                            $instance->onActivate();
+                            $this->reactivate((int) $pluginId, $instance);
                         } catch (\Throwable $e) {
                             SecureLogger::warning("[PluginManager] Note: onActivate failed for $pluginName: " . $e->getMessage());
                         }
@@ -1411,12 +1410,6 @@ class PluginManager
      */
     public function activatePlugin(int $pluginId): array
     {
-        // onActivate() runs schema DDL (FRBR adds a foreign key on libri),
-        // which a web request's statement time limit would cut short on
-        // MariaDB, where max_statement_time also bounds writes and the wait
-        // for the lock.
-        DbStatementTimeout::lift($this->db);
-
         return $this->oneAtATime($pluginId, fn (): array => $this->activateLocked($pluginId));
     }
 
@@ -1431,22 +1424,65 @@ class PluginManager
      */
     private function oneAtATime(int $pluginId, callable $work): array
     {
-        // Server-wide and at most 64 characters: the name carries a hash of the database.
-        $name = "CONCAT('pinakes_plugin_', LEFT(SHA2(CONCAT(DATABASE(), ':{$pluginId}'), 256), 40))";
-        $taken = $this->db->query("SELECT GET_LOCK({$name}, 5)");
-        if (!$taken instanceof \mysqli_result || (int) ($taken->fetch_row()[0] ?? 0) !== 1) {
+        if (!$this->takeTurn($pluginId)) {
             return ['success' => false, 'message' => __('Il plugin è già in corso di attivazione o disattivazione: riprova tra poco.')];
         }
         try {
             return $work();
         } finally {
-            try {
-                $this->db->query("SELECT RELEASE_LOCK({$name})");
-            } catch (\Throwable $e) {
-                // It ends with the connection anyway.
-                SecureLogger::warning('[PluginManager] lock not released', ['error' => $e->getMessage()]);
-            }
+            $this->endTurn($pluginId);
         }
+    }
+
+    /**
+     * Run onActivate() again on a plugin that was read as active: after an
+     * upgrade, or to repair it. Whoever has turned it off since then wins.
+     *
+     * @return bool false when the plugin is off by now
+     */
+    private function reactivate(int $pluginId, object $instance): bool
+    {
+        if (!$this->takeTurn($pluginId)) {
+            throw new \RuntimeException('the plugin is being turned on or off');
+        }
+        try {
+            if ((int) ($this->getPlugin($pluginId)['is_active'] ?? 0) !== 1) {
+                return false;
+            }
+            if (method_exists($instance, 'onActivate')) {
+                $instance->onActivate();
+            }
+            return true;
+        } finally {
+            $this->endTurn($pluginId);
+        }
+    }
+
+    private function takeTurn(int $pluginId): bool
+    {
+        // onActivate() runs schema DDL (FRBR adds a foreign key on libri),
+        // which a web request's statement time limit would cut short on
+        // MariaDB, where max_statement_time also bounds writes and the wait
+        // for the lock.
+        DbStatementTimeout::lift($this->db);
+        $taken = $this->db->query('SELECT GET_LOCK(' . self::turnName($pluginId) . ', 5)');
+        return $taken instanceof \mysqli_result && (int) ($taken->fetch_row()[0] ?? 0) === 1;
+    }
+
+    private function endTurn(int $pluginId): void
+    {
+        try {
+            $this->db->query('SELECT RELEASE_LOCK(' . self::turnName($pluginId) . ')');
+        } catch (\Throwable $e) {
+            // It ends with the connection anyway.
+            SecureLogger::warning('[PluginManager] lock not released', ['error' => $e->getMessage()]);
+        }
+    }
+
+    /** Server-wide and at most 64 characters: the name carries a hash of the database. */
+    private static function turnName(int $pluginId): string
+    {
+        return "CONCAT('pinakes_plugin_', LEFT(SHA2(CONCAT(DATABASE(), ':{$pluginId}'), 256), 40))";
     }
 
     /** @return array{success: bool, message: string} */
@@ -2712,10 +2748,7 @@ class PluginManager
             return;
         }
 
-        $instance = $this->instantiatePlugin($plugin);
-        if (method_exists($instance, 'onActivate')) {
-            $instance->onActivate();
-        }
+        $this->reactivate($pluginId, $this->instantiatePlugin($plugin));
 
         self::clearPluginCache();
         SecureLogger::info('[PluginManager] Pending plugin update lifecycle completed', [

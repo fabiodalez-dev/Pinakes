@@ -285,6 +285,21 @@ test('groups: a type chosen in the user form stays; one from a group goes when i
   await choose('standard');
 });
 
+test('groups: the user form shows the digital access that waits for the type of a reader', async ({ page }) => {
+  const digital = () => userField(reader, 'accesso_digitale');
+  dbQuery(`UPDATE utenti SET accesso_digitale=1 WHERE email='${reader}'`);
+  await configure({ groups_staff: 'residents' });
+  provider.person.groups = ['residents'];
+  await externalLogin(page);
+  expect([userField(reader, 'tipo_utente'), digital()]).toEqual(['staff', '0']);
+  await admin.goto(`${BASE}/admin/users/edit/${userField(reader, 'id')}`);
+  await expect(admin.locator('input[name="accesso_digitale"]')).toBeChecked();
+  await admin.locator('#tipo_utente').selectOption('standard');
+  await admin.locator('#user-form button[type="submit"]').click();
+  await expect.poll(() => [userField(reader, 'tipo_utente'), digital()]).toEqual(['standard', '1']);
+  dbQuery(`UPDATE utenti SET accesso_digitale=0 WHERE email='${reader}'`);
+});
+
 test('a suspended account is refused like with the password', async ({ page }) => {
   dbQuery(`UPDATE utenti SET stato='sospeso' WHERE email='${reader}'`);
   try {
@@ -430,6 +445,42 @@ test('a password reset that cannot unlink any more changes nothing and says so',
   expect(dbQuery(`SELECT password FROM utenti WHERE email='${reader}'`)).toBe(before);
   expect(dbQuery(`SELECT COUNT(*) FROM utenti WHERE email='${reader}' AND token_reset_password IS NOT NULL`)).toBe('1');
   dbQuery(`UPDATE utenti SET token_reset_password=NULL, data_token_reset=NULL WHERE email='${reader}'`);
+});
+
+test('a password reset while the plugin is off: turned on again, the link waits for its owner', async ({ page }) => {
+  const turn = async (action) => {
+    await admin.goto(`${BASE}/admin/plugins`);
+    const csrf = await admin.locator('meta[name="csrf-token"]').getAttribute('content');
+    const response = await admin.request.post(`${BASE}/admin/plugins/${pluginId}/${action}`, { headers: { 'X-CSRF-Token': csrf || '' } });
+    expect((await response.json()).success).toBe(true);
+  };
+  await externalLogin(page);
+  expect(await signedIn(page)).toBe(true);
+  await page.context().clearCookies();
+
+  await turn('deactivate');
+  const token = crypto.randomBytes(32).toString('hex');
+  dbQuery(`UPDATE utenti SET token_reset_password=SHA2('${token}', 256), data_token_reset=UTC_TIMESTAMP() + INTERVAL 1 HOUR WHERE email='${reader}'`);
+  await page.goto(`${BASE}/reset-password?token=${token}`);
+  await expect(page.locator('#oidc_unlink')).toHaveCount(0);
+  await page.locator('#password').fill(READER_PASS);
+  await page.locator('#password_confirm').fill(READER_PASS);
+  await page.locator('#password_confirm').press('Enter');
+  await page.waitForURL(/reset=1/);
+  await turn('activate');
+
+  await externalLogin(page);
+  expect(page.url()).toContain('error=oidc_link_required');
+  expect(await signedIn(page)).toBe(false);
+  await passwordLogin(page, reader, READER_PASS);
+  await page.goto(`${BASE}/profile`);
+  await page.locator('#oidc-current-password').fill(READER_PASS);
+  await page.locator('#oidc-login form[action$="/link"] button').click();
+  await page.locator('#approve').click();
+  await expect(page.locator('#oidc-login').getByRole('alert')).toHaveClass(/alert-success/);
+  await page.context().clearCookies();
+  await externalLogin(page);
+  expect(await signedIn(page)).toBe(true);
 });
 
 test('the owner unlinks the account, and the address alone does not link it again', async ({ page }) => {

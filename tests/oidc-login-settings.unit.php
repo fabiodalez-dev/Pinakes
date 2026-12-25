@@ -176,7 +176,7 @@ $check($free, 'reading the list of types locks nothing: the form locks the accou
 $other->begin_transaction();
 $other->query("SELECT user_id FROM oidc_accounts WHERE user_id = {$anna[0]} FOR UPDATE")->free();
 $log = ini_set('error_log', '/dev/null');
-$answer = $plugin->typeChangedByHand(['ruolo_id' => null, 'accesso_digitale' => 0], $anna[0], 'premium', true);
+$answer = $plugin->typeChangedByHand(['ruolo_id' => null, 'accesso_digitale' => 0], $anna[0], 'premium', true, false);
 ini_set('error_log', (string) $log);
 $check($answer === false, 'a choice that cannot be recorded stops the form');
 $other->rollback();
@@ -213,6 +213,35 @@ $other->query("SELECT GET_LOCK({$lock}, 0)");
 $check($manager->activatePlugin($pluginId)['success'] === false && $active() === 0 && $revision() === '', 'an activation waits for its turn too: it cannot fit inside a deactivation');
 $other->query("SELECT RELEASE_LOCK({$lock})");
 $check($manager->activatePlugin($pluginId)['success'] === true && $active() === 1 && $revision() !== '', 'then turned on');
+$repair = new \ReflectionMethod($manager, 'reactivate');
+$began = $revision();
+$check($repair->invoke($manager, $pluginId, $plugin) === true && $revision() !== $began, 'the upkeep of an active plugin runs its set-up again');
+$manager->deactivatePlugin($pluginId);
+$check($repair->invoke($manager, $pluginId, $plugin) === false && $active() === 0 && $revision() === '', 'upkeep that read the plugin as active before it was turned off does not turn it on again');
+$source = (string) file_get_contents(dirname(__DIR__) . '/app/Support/PluginManager.php');
+$check(substr_count($source, '->onActivate()') === 2, 'nothing else runs onActivate() without waiting for its turn');
+
+echo "H. A password reset while the plugin is off\n";
+$manager->activatePlugin($pluginId);
+$link = static fn (int $id): string => (string) $db->query("SELECT linked_by FROM oidc_identities WHERE user_id = {$id}")->fetch_row()[0];
+$check($link($anna[0]) !== 'unconfirmed', 'turning off and on changes no link by itself');
+$manager->deactivatePlugin($pluginId);
+$db->query("UPDATE utenti SET password = 'another hash' WHERE id = {$anna[0]}");
+$manager->activatePlugin($pluginId);
+$check($link($anna[0]) === 'unconfirmed' && $link($bruno[0]) !== 'unconfirmed', 'a new password in the meantime: that link alone is not trusted any more');
+$subject = static fn (int $id): array => ['sub' => (string) $db->query("SELECT subject FROM oidc_identities WHERE user_id = {$id}")->fetch_row()[0]];
+$issuerOf = static fn (int $id): string => (string) $db->query("SELECT issuer FROM oidc_identities WHERE user_id = {$id}")->fetch_row()[0];
+$refused = '';
+try {
+    $linker->resolve($issuerOf($anna[0]), $subject($anna[0]), true, true);
+} catch (OidcException $e) {
+    $refused = $e->getMessage();
+}
+$check($refused !== '' && $linker->linkState($anna[0], $issuerOf($anna[0])) === 'confirm', 'it opens nothing, and the profile offers to confirm it', $refused);
+$linker->linkOwn($anna[0], $issuerOf($anna[0]), $subject($anna[0])['sub'], $linker->unlinkCount($anna[0]));
+$check($linker->resolve($issuerOf($anna[0]), $subject($anna[0]), false, false)['user_id'] === $anna[0], 'confirmed by the owner, it works again');
+$check($plugin->unlinkOnReset([], $anna[0], [], []) === false, 'a reset page that did not offer to unlink stops, when there is a link');
+$check($plugin->unlinkOnReset([], $anna[0], [], ['oidc-login']) === [], 'offered and left empty: the link stays');
 $check((int) $other->query("SELECT IS_FREE_LOCK({$lock})")->fetch_row()[0] === 1, 'and the lock is free again');
 $other->close();
 

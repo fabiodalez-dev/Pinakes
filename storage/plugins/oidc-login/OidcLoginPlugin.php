@@ -59,6 +59,7 @@ class OidcLoginPlugin
         'login.success' => 'forgetProviderSession',
         'logout.response' => 'logoutResponse',
         'profile.security.sections' => 'renderProfileCard',
+        'user.form.permissions' => 'showPutAside',
         'user.type.changed' => 'typeChangedByHand',
         'password.reset.form' => 'renderResetOption',
         'password.reset' => 'unlinkOnReset',
@@ -108,6 +109,7 @@ class OidcLoginPlugin
             $this->setActive(true);
             $this->deleteHooks($pluginId);
             $this->setRevision(true);
+            (new AccountLinker($this->db))->distrustRecovered();
             $stmt = $this->db->prepare(
                 'INSERT INTO plugin_hooks (plugin_id, hook_name, callback_class, callback_method, priority, is_active, created_at)
                  VALUES (?, ?, ?, ?, 10, 1, NOW())'
@@ -126,6 +128,9 @@ class OidcLoginPlugin
      * user types given by the groups do not, unless the setting says to keep
      * them: nobody would take them back any more. A sign-in still on its way
      * is refused, or it would give them again.
+     *
+     * While the plugin is off, a password reset cannot offer to unlink:
+     * distrustRecovered() makes up for it when the plugin is turned on again.
      */
     public function onDeactivate(): void
     {
@@ -137,6 +142,7 @@ class OidcLoginPlugin
             if ($revert) {
                 (new AccountLinker($this->db))->withdrawExcept([]);
             }
+            (new AccountLinker($this->db))->rememberPasswords();
             $this->deleteHooks($pluginId);
         }, 'OidcLogin::onDeactivate');
     }
@@ -175,7 +181,8 @@ class OidcLoginPlugin
                 user_id INT NOT NULL,
                 issuer VARBINARY(255) NOT NULL,
                 subject VARBINARY(255) NOT NULL,
-                linked_by ENUM('owner','email','created') NOT NULL,
+                linked_by ENUM('owner','email','created','unconfirmed') NOT NULL COMMENT 'unconfirmed: opens nothing until the owner links again',
+                password_mark CHAR(64) DEFAULT NULL COMMENT 'digest of the password hash when the plugin was turned off',
                 created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 last_login_at DATETIME DEFAULT NULL,
                 PRIMARY KEY (id),
@@ -292,7 +299,7 @@ class OidcLoginPlugin
     private function setActive(bool $active): void
     {
         $this->lockActive();
-        $this->db->query('UPDATE plugins SET is_active = ' . ($active ? '1, activated_at = NOW()' : '0, activated_at = NULL') . ' WHERE id = ' . $this->pluginId());
+        $this->db->query('UPDATE plugins SET activated_at = ' . ($active ? 'IF(is_active = 1, activated_at, NOW())' : 'NULL') . ', is_active = ' . ($active ? '1' : '0') . ' WHERE id = ' . $this->pluginId());
     }
 
     // ─── Settings ───────────────────────────────────────────────────────────
@@ -848,8 +855,9 @@ class OidcLoginPlugin
      * what is recorded about it are written together or not at all.
      *
      * @param mixed $fields ruolo_id and accesso_digitale as the form will save them
+     * @param bool $chosen the form had those two fields
      */
-    public function typeChangedByHand(mixed $fields, int $userId, string $type, bool $byHolder): mixed
+    public function typeChangedByHand(mixed $fields, int $userId, string $type, bool $byHolder, bool $chosen): mixed
     {
         $linker = new AccountLinker($this->db);
         try {
@@ -862,9 +870,18 @@ class OidcLoginPlugin
             SecureLogger::error('[OidcLogin] type change not recorded: ' . $e->getMessage());
             return false;
         }
-        // The form showed neither: they were put aside. What an administrator
-        // has filled in on purpose wins.
-        return $own !== null && is_array($fields) && empty($fields['ruolo_id']) && empty($fields['accesso_digitale']) ? $own : $fields;
+        // Staff do not see the two fields. An administrator does, with what was
+        // put aside already in them: what they send is what they want.
+        return $own !== null && !$chosen ? $own : $fields;
+    }
+
+    /**
+     * Hook user.form.permissions: a custom role and a digital access that wait
+     * for the type of a reader are shown as such, not as if there were none.
+     */
+    public function showPutAside(mixed $fields, int $userId): mixed
+    {
+        return (new AccountLinker($this->db))->putAside($userId) ?? $fields;
     }
 
     /** Hook password.reset.form: whoever recovers an account can close the external way in too. */
@@ -878,13 +895,23 @@ class OidcLoginPlugin
     /**
      * Hook password.reset, in the transaction that writes the new password.
      * Naming the plugin among the ways in that are closed lets the page say
-     * "done"; without it the reset is undone.
+     * "done"; without it the reset is undone. So it is with false: the account
+     * has a link that the page, opened before, did not offer to remove.
      *
      * @param mixed $closed
      * @param list<string> $asked
+     * @param list<string> $offered
      */
-    public function unlinkOnReset(mixed $closed, int $userId, array $asked): mixed
+    public function unlinkOnReset(mixed $closed, int $userId, array $asked, array $offered): mixed
     {
+        try {
+            if (!in_array(self::NAME, $offered, true) && (new AccountLinker($this->db))->linkState($userId, '') !== 'none') {
+                return false;
+            }
+        } catch (\Throwable $e) {
+            SecureLogger::error('[OidcLogin] link not read during a password reset: ' . $e->getMessage());
+            return false;
+        }
         if (!is_array($closed) || !in_array(self::NAME, $asked, true)) {
             return $closed;
         }

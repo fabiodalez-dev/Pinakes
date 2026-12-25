@@ -162,8 +162,9 @@ final class AccountLinker
     /**
      * What the profile page has to offer: 'confirm' when a link exists but
      * does not open the account until its owner makes it again (a link by
-     * address on an account that has powers now, or one with a provider that is
-     * no longer the configured one).
+     * address on an account that has powers now, one that outlived a password
+     * reset while the plugin was off, or one with a provider that is no longer
+     * the configured one).
      *
      * @return 'none'|'linked'|'confirm'
      */
@@ -287,6 +288,46 @@ final class AccountLinker
             $stmt->close();
         }, 'OidcLogin::chosenByHolder');
         return $aside;
+    }
+
+    /**
+     * The custom role and the digital access that come back with the type of a
+     * reader; null for an account that has nothing put aside.
+     *
+     * @return array{ruolo_id: ?int, accesso_digitale: int}|null
+     */
+    public function putAside(int $userId): ?array
+    {
+        $stmt = $this->db->prepare('SELECT u.tipo_utente, a.granted_role, a.own_role, a.own_ruolo_id, a.own_digital
+            FROM oidc_accounts a JOIN utenti u ON u.id = a.user_id WHERE a.user_id = ?');
+        $stmt->bind_param('i', $userId);
+        $stmt->execute();
+        $row = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
+        if (!is_array($row) || $row['granted_role'] === null || self::isReaderType($row['tipo_utente']) || !self::isReaderType($row['own_role'] ?? 'standard')) {
+            return null;
+        }
+        return ['ruolo_id' => $this->existingRole($row['own_ruolo_id']), 'accesso_digitale' => (int) $row['own_digital']];
+    }
+
+    /** The plugin is being turned off: remember which password each linked account has. */
+    public function rememberPasswords(): void
+    {
+        $this->db->query('UPDATE oidc_identities i JOIN utenti u ON u.id = i.user_id SET i.password_mark = SHA2(u.password, 256)');
+    }
+
+    /**
+     * The plugin is being turned on again. An account whose password changed
+     * in the meantime may have been recovered from somebody who had linked an
+     * identity of their own, and nobody could offer to remove it: that link
+     * opens nothing until the owner confirms it. Whoever simply changed the
+     * password knows it, and confirms from the profile.
+     */
+    public function distrustRecovered(): void
+    {
+        $this->db->query("UPDATE oidc_identities i JOIN utenti u ON u.id = i.user_id SET i.linked_by = 'unconfirmed'
+            WHERE i.password_mark IS NOT NULL AND i.password_mark <> SHA2(u.password, 256)");
+        $this->db->query('UPDATE oidc_identities SET password_mark = NULL WHERE password_mark IS NOT NULL');
     }
 
     /** The custom role, unless it was deleted while it was put aside. */
@@ -430,22 +471,23 @@ final class AccountLinker
      * ordinary reader's. If a librarian has given it powers since, the link is
      * no longer enough: the owner must confirm it while signed in. A type that
      * came from the provider's own groups is not affected; a custom role never
-     * comes from there.
+     * comes from there. Neither is one that outlived a new password set while
+     * the plugin was off, see distrustRecovered().
      *
      * @param array<string, mixed> $identity
      */
     private function refuseWeakLink(array $identity): void
     {
         if (self::isWeakLink($identity)) {
-            throw new OidcException(OidcException::LINK_REQUIRED, 'linked by address, the account has powers since');
+            throw new OidcException(OidcException::LINK_REQUIRED, 'the owner has to confirm this link');
         }
     }
 
     /** @param array<string, mixed> $identity */
     private static function isWeakLink(array $identity): bool
     {
-        return $identity['linked_by'] === 'email' && self::isPrivileged($identity)
-            && ($identity['ruolo_id'] !== null || $identity['granted_role'] !== $identity['tipo_utente']);
+        return $identity['linked_by'] === 'unconfirmed' || ($identity['linked_by'] === 'email' && self::isPrivileged($identity)
+            && ($identity['ruolo_id'] !== null || $identity['granted_role'] !== $identity['tipo_utente']));
     }
 
     private static function isReaderType(mixed $type): bool

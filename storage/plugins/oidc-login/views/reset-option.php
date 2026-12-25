@@ -3,6 +3,7 @@ declare(strict_types=1);
 /** On the password reset page, for an account that an external identity opens too. */
 ?>
 <div>
+  <input type="hidden" name="close_access_offered[]" value="oidc-login">
   <label for="oidc_unlink" class="auth-check">
     <input id="oidc_unlink" name="close_access[]" type="checkbox" value="oidc-login" aria-describedby="oidc_unlink-help" />
     <span><?= htmlspecialchars(__('Scollega anche il servizio di accesso esterno'), ENT_QUOTES, 'UTF-8') ?></span>

@@ -221,9 +221,11 @@ class PasswordController
                     // Each plugin names those it has closed: one that failed, or
                     // was turned off while the page was open, names nothing, and
                     // the reset is undone instead of saying "done".
-                    $asked = array_values(array_unique(array_filter((array) ($data['close_access'] ?? []), 'is_string')));
-                    $closed = \App\Support\Hooks::apply('password.reset', [], [$uid, $asked]);
-                    if (array_diff($asked, is_array($closed) ? $closed : []) !== []) {
+                    // One that the form did not offer to close answers false.
+                    $names = static fn (string $field): array => array_values(array_unique(array_filter((array) ($data[$field] ?? []), 'is_string')));
+                    $asked = $names('close_access');
+                    $closed = \App\Support\Hooks::apply('password.reset', [], [$uid, $asked, $names('close_access_offered')]);
+                    if (!is_array($closed) || array_diff($asked, $closed) !== []) {
                         throw new \RuntimeException('a way in that the form asked to close is still open');
                     }
                 });

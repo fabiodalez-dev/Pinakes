@@ -183,7 +183,7 @@ $check($apply($vip, ['residents']) === ['staff', 'staff'] && $apply($vip, []) ==
 $clerk2 = $linked('clerk2', 'staff');
 $check($apply($clerk2, ['bosses'], true) === ['admin', 'admin'] && $apply($clerk2, [], true) === ['staff', null], 'staff by hand, administrator by group: back to staff');
 $apply($vip, ['residents']);
-$plugin->typeChangedByHand($blank, $vip, 'staff', false);
+$plugin->typeChangedByHand($blank, $vip, 'staff', false, true);
 $check($apply($vip, []) === ['staff', null], 'the same type chosen again by a person stays when the group goes');
 $form = (string) file_get_contents(dirname(__DIR__) . '/app/Controllers/UsersController.php');
 $check(preg_match("/Hooks::apply\\('user\\.type\\.changed'.+?!is_array\\(\\\$fields\\).+?throw new.+?\\\$stmt->execute\\(\\);/s", $form) === 1, 'the user form says so in the transaction of the edit, and stops when it is not recorded');
@@ -193,7 +193,7 @@ $self = $linked('self');
 $apply($self, ['residents']);
 // As the user form does: the fields that come back go into the same write.
 $chooses = static function (int $id, string $type, ?array $sent = null) use ($plugin, $db, $blank): void {
-    $fields = $plugin->typeChangedByHand($sent ?? $blank, $id, $type, true);
+    $fields = $plugin->typeChangedByHand($sent ?? $blank, $id, $type, true, $sent !== null);
     $db->query("UPDATE utenti SET tipo_utente = '{$type}', ruolo_id = " . ($fields['ruolo_id'] ?? 'NULL') . ", accesso_digitale = {$fields['accesso_digitale']} WHERE id = {$id}");
 };
 $chooses($self, 'premium');
@@ -219,6 +219,12 @@ $db->query("UPDATE utenti SET ruolo_id = NULL WHERE id = {$self3}");
 $apply($self3, ['residents']);
 $chooses($self3, 'standard', ['ruolo_id' => $role, 'accesso_digitale' => 0]);
 $check($powers($self3) === ['standard', $role, 0], 'what the form was given on purpose wins');
+$db->query("UPDATE utenti SET accesso_digitale = 1 WHERE id = {$self3}");
+$apply($self3, ['residents']);
+$check($plugin->showPutAside($blank, $self3) === ['ruolo_id' => $role, 'accesso_digitale' => 1], 'the form of an administrator shows what was put aside');
+$chooses($self3, 'standard', $blank);
+$check($powers($self3) === ['standard', 0, 0], 'and emptied there, it does not come back');
+$check($plugin->showPutAside($blank, $self3) === $blank, 'nothing aside: the form shows the account as it is');
 
 echo "G3. Closing the way the types came from\n";
 [$a, $b, $c] = [$linked('wa'), $linked('wb'), $linked('wc', 'staff')];
@@ -242,8 +248,8 @@ $check($row($gone)['tipo_utente'] === 'standard', 'and it gives no type');
 $link($gone, ISSUER, 's-gone' . $run);
 $check($linker->resolve(ISSUER, $claims('s-gone', 'gone'), false, false)['user_id'] === $gone, 'the owner can link it again');
 $refused(fn () => $linker->admit($gone, $oldLink, ['residents'], $map, false, true), OidcException::NOT_LINKED, 'which does not revive a sign-in that began with the link removed');
-$check($plugin->unlinkOnReset([], $gone, ['another']) === [] && $linker->linkState($gone, ISSUER) === 'linked', 'password reset: the link stays when its holder does not ask');
-$check($plugin->unlinkOnReset(['another'], $gone, ['oidc-login']) === ['another', 'oidc-login'] && $linker->linkState($gone, ISSUER) === 'none', 'and goes when they do');
+$check($plugin->unlinkOnReset([], $gone, ['another'], ['oidc-login']) === [] && $linker->linkState($gone, ISSUER) === 'linked', 'password reset: the link stays when its holder does not ask');
+$check($plugin->unlinkOnReset(['another'], $gone, ['oidc-login'], ['oidc-login']) === ['another', 'oidc-login'] && $linker->linkState($gone, ISSUER) === 'none', 'and goes when they do');
 
 echo "G5. A link by address and a custom role\n";
 $weak = $user('weak');

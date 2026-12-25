@@ -360,6 +360,11 @@ class UsersController
         if (!\App\Support\UserRoleAssignment::canEdit($utente)) { return $response->withStatus(403); }
 
         $roleChoices = ($_SESSION['user']['tipo_utente'] ?? '') === 'admin' ? (new \App\Models\CustomRoleRepository($db))->all() : [];
+        $shownPermissions = \App\Support\Hooks::apply('user.form.permissions', ['ruolo_id' => $utente['ruolo_id'], 'accesso_digitale' => $utente['accesso_digitale']], [$id]);
+        if (is_array($shownPermissions)) {
+            $utente['ruolo_id'] = $shownPermissions['ruolo_id'] ?? null;
+            $utente['accesso_digitale'] = $shownPermissions['accesso_digitale'] ?? 0;
+        }
         $availableLocales = \App\Support\I18n::getAvailableLocales();
         $selectedLocale = $this->localeFromInput(
             $utente['locale'] ?? null,
@@ -664,7 +669,8 @@ class UsersController
             // email reset do (CredentialRevoker). Only the browser of an operator
             // editing their own account keeps its session.
             $selfEdit = $currentUserId === $id;
-            \App\Support\DbAtomic::run($db, static function () use ($stmt, $db, $id, $role, $patronTypeId, $originalPatronType, $passwordChanged, $selfEdit, $stato, $leavesAdminsSet, &$customRoleId, &$digitalAccess): void {
+            $permissionsChosen = \App\Support\UserRoleAssignment::isSubmitted($data);
+            \App\Support\DbAtomic::run($db, static function () use ($stmt, $db, $id, $role, $patronTypeId, $originalPatronType, $passwordChanged, $selfEdit, $stato, $leavesAdminsSet, $permissionsChosen, &$customRoleId, &$digitalAccess): void {
                 // The row as it is now, under lock: the read at the start of
                 // the request can be stale (another request may have promoted,
                 // demoted, reactivated or suspended the account since). Both
@@ -689,7 +695,7 @@ class UsersController
                 // what a plugin throws: false stops the edit, and so does a
                 // transaction that a deadlock has already undone.
                 if (is_array($current) && ($current['tipo_utente'] ?? '') !== $role) {
-                    $fields = \App\Support\Hooks::apply('user.type.changed', ['ruolo_id' => $customRoleId, 'accesso_digitale' => $digitalAccess], [$id, $role, $selfEdit]);
+                    $fields = \App\Support\Hooks::apply('user.type.changed', ['ruolo_id' => $customRoleId, 'accesso_digitale' => $digitalAccess], [$id, $role, $selfEdit, $permissionsChosen]);
                     if (!is_array($fields) || !\App\Support\DbAtomic::inTransaction($db)) {
                         throw new \RuntimeException('a plugin could not record the change of type');
                     }
