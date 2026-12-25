@@ -165,6 +165,23 @@ final class SharedIsbn
      */
     public static function volumes(\mysqli $db, string $code, bool $public = false): array
     {
+        $rows = self::records($db, $code, $public);
+        foreach ($rows as $row) {
+            if (!empty($row['isbn_set']) && self::canonical((string) $row['isbn_set']) === self::canonical($code)) {
+                return $rows;
+            }
+        }
+        return [];
+    }
+
+    /**
+     * The live books with this code, as their own or as the ISBN of the set,
+     * whether or not it is the code of a set yet.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function records(\mysqli $db, string $code, bool $public = false): array
+    {
         $forms = self::forms($code);
         if ($forms === [] || !self::available($db)) {
             return [];
@@ -186,12 +203,7 @@ final class SharedIsbn
         $stmt->execute();
         $rows = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
         $stmt->close();
-        foreach ($rows as $row) {
-            if (in_array((string) $row['isbn_set'], $forms, true)) {
-                return $rows;
-            }
-        }
-        return [];
+        return $rows;
     }
 
     /**

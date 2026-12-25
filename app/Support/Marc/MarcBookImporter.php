@@ -276,6 +276,16 @@ final class MarcBookImporter
      */
     public function findExisting(array $parsed): ?int
     {
+        // The ISBN of a multi-volume set does not say which volume it is (#427).
+        $setCode = \App\Support\SetVolumeRow::code($this->db, $parsed);
+        if ($setCode !== null) {
+            $own = $parsed;
+            foreach (\App\Support\SharedIsbn::ownColumnsWith($parsed, $setCode) as $column) {
+                $own[$column] = null;
+            }
+            return $this->identifierMatches($own, 1)[0]
+                ?? \App\Support\SetVolumeRow::volume($this->db, $parsed, $setCode);
+        }
         $byIdentifier = $this->identifierMatches($parsed, 1);
         if ($byIdentifier !== null) {
             return $byIdentifier[0] ?? null;

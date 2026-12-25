@@ -3751,6 +3751,10 @@ class LibriController
         // Probed once: the column only exists where the desiderata plugin has
         // run its schema step.
         $exportsDesiderata = $format !== 'librarything' && \App\Support\BookVisibility::hasDesiderata($db);
+        $exportsIsbnSet = array_filter(array_column($libri, 'isbn_set')) !== [];
+        if ($format === 'librarything') {
+            $libri = \App\Support\SetVolumeRow::forLibraryThing($db, $libri);
+        }
 
         // CSV headers based on format
         if ($format === 'librarything') {
@@ -3791,6 +3795,10 @@ class LibriController
             // and any consumer positioning by index keeps working.
             if ($exportsDesiderata) {
                 $headers[] = 'is_desiderata';
+            }
+            // Same reason: only a file that has volumes of a set carries it.
+            if ($exportsIsbnSet) {
+                $headers[] = 'isbn_set';
             }
         }
 
@@ -3846,6 +3854,9 @@ class LibriController
                 ];
                 if ($exportsDesiderata) {
                     $row[] = (int) ($libro['is_desiderata'] ?? 0);
+                }
+                if ($exportsIsbnSet) {
+                    $row[] = $libro['isbn_set'] ?? '';
                 }
             }
 

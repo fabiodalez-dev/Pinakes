@@ -11,6 +11,9 @@ namespace App\Support;
  */
 trait ImportBookIdentity
 {
+    /** @param array<string, mixed> $data */
+    abstract private function findExistingBook(\mysqli $db, array $data): ?int;
+
     /**
      * Whether the row and the catalogue book both carry identifiers and none
      * of them is shared: another edition, which an id found in the file
@@ -162,6 +165,54 @@ trait ImportBookIdentity
             }
         }
         return $identifiedToo && count($withIdentifier) === 1 && !isset($exclude[$withIdentifier[0]]) ? $withIdentifier[0] : null;
+    }
+
+    /**
+     * The volume a row of a set is about: by an identifier of its own when it has
+     * one, else by title and series number among the volumes with that ISBN.
+     *
+     * @param array<string, mixed> $data
+     */
+    private function findVolume(\mysqli $db, array $data, string $setCode): ?int
+    {
+        $own = $data;
+        $own['id'] = $own['external_id'] = null;
+        $own['titolo'] = '';
+        foreach (SharedIsbn::ownColumnsWith($data, $setCode) as $column) {
+            $own[$column] = null;
+        }
+        return (self::hasIdentifier($own) ? $this->findExistingBook($db, $own) : null)
+            ?? SetVolumeRow::volume($db, $data, $setCode);
+    }
+
+    /**
+     * Two rows of the same file with one ISBN, in the same series with two
+     * numbers, are two volumes of a set and not the same book twice: the ISBN
+     * they share, or null.
+     *
+     * @param array<string, mixed> $data
+     * @param array<int, true> $written the books this import has created
+     */
+    private function codeOfAnotherVolume(\mysqli $db, array $data, int $bookId, array $written): ?string
+    {
+        if (!isset($written[$bookId]) || !SharedIsbn::available($db)) {
+            return null;
+        }
+        $stmt = $db->prepare('SELECT isbn13, isbn10, ean, collana, numero_serie FROM libri WHERE id = ? AND deleted_at IS NULL LIMIT 1');
+        $stmt->bind_param('i', $bookId);
+        $stmt->execute();
+        $book = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
+        if (!is_array($book) || !SetVolumeRow::twoVolumes($data, $book)) {
+            return null;
+        }
+        foreach (['isbn13', 'isbn10', 'ean'] as $column) {
+            $code = SharedIsbn::canonical((string) ($data[$column] ?? ''));
+            if ($code !== null && SharedIsbn::ownColumnsWith($book, $code) !== []) {
+                return $code;
+            }
+        }
+        return null;
     }
 
     /** @param array<string, mixed> $record a row of the file or a book */
