@@ -1,0 +1,76 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * GoodLib (#562): Anna's Archive closed in December 2026. An install that had
+ * it switched on shows no link to it any more, the other sources stay as they
+ * were set, and the Internet Archive is offered in its place, off until chosen.
+ *
+ * Run: php tests/goodlib-annas-archive-closed-562.unit.php
+ */
+
+$root = dirname(__DIR__);
+require_once $root . '/vendor/autoload.php';
+require_once $root . '/storage/plugins/goodlib/GoodLibPlugin.php';
+
+mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+$socket = getenv('E2E_DB_SOCKET') ?: null;
+$db = new mysqli(
+    $socket === null ? (getenv('E2E_DB_HOST') ?: '127.0.0.1') : null,
+    (string) getenv('E2E_DB_USER'),
+    (string) getenv('E2E_DB_PASS'),
+    (string) getenv('E2E_DB_NAME'),
+    (int) (getenv('E2E_DB_PORT') ?: 3306),
+    $socket
+);
+$db->set_charset('utf8mb4');
+
+$failed = 0;
+$passed = 0;
+$check = static function (bool $cond, string $label) use (&$failed, &$passed): void {
+    $cond ? $passed++ : $failed++;
+    echo ($cond ? 'OK ' : 'FAIL ') . $label . "\n";
+};
+
+$book = ['titolo' => 'La peste', 'autori' => [['nome' => 'Albert Camus']], 'autore_principale' => 'Albert Camus', 'isbn13' => '9788845247408'];
+$render = static function (GoodLibPlugin $plugin, string $method) use ($book): string {
+    ob_start();
+    $plugin->$method($book);
+    return (string) ob_get_clean();
+};
+
+$db->begin_transaction();
+try {
+    $name = 'goodlib-test-' . bin2hex(random_bytes(4));
+    $db->query("INSERT INTO plugins (name, display_name, version, main_file, path) VALUES ('{$name}', 'GoodLib', '1.0.3', 'wrapper.php', '{$name}')");
+    $id = (int) $db->insert_id;
+    $fresh = static function () use ($db, $id): GoodLibPlugin {
+        $plugin = new GoodLibPlugin($db);
+        $plugin->setPluginId($id);
+        return $plugin;
+    };
+    // As 1.0.3 left it, with everything switched on.
+    foreach (['anna_enabled' => '1', 'anna_domain' => 'annas-archive.gl', 'zlib_enabled' => '1', 'zlib_domain' => 'z-lib.fm', 'gutenberg_enabled' => '1', 'show_frontend' => '1', 'show_admin' => '1'] as $key => $value) {
+        $db->query("INSERT INTO plugin_settings (plugin_id, setting_key, setting_value, autoload, created_at) VALUES ({$id}, '{$key}', '{$value}', 1, NOW())");
+    }
+
+    foreach (['renderFrontendBadges', 'renderAdminBadges'] as $method) {
+        $html = $render($fresh(), $method);
+        $check(stripos($html, 'anna') === false, "{$method}: no link to Anna's Archive");
+        $check(str_contains($html, 'https://z-lib.fm/s/9788845247408') && str_contains($html, 'www.gutenberg.org'), "{$method}: the other sources stay");
+        $check(!str_contains($html, 'archive.org'), "{$method}: the Internet Archive waits to be chosen");
+    }
+    $fresh()->onActivate();
+    $check(str_contains($render($fresh(), 'renderAdminBadges'), 'https://z-lib.fm/s/'), 'activated again, what was set is not written over');
+
+    $check($fresh()->saveSettings(['archive_enabled' => '1', 'show_admin' => '1']), 'the settings are saved');
+    $html = $render($fresh(), 'renderAdminBadges');
+    $check(str_contains($html, 'https://archive.org/search?query=La+peste+Albert+Camus'), 'chosen, it is searched by title and author');
+    $check(!str_contains($html, 'z-lib') && !str_contains($html, 'gutenberg'), 'and what was switched off is gone');
+    $check(stripos($fresh()->renderSettingsHtml(), 'anna') === false, "the settings do not offer Anna's Archive");
+} finally {
+    $db->rollback();
+}
+
+echo ($failed > 0 ? 'FAILED ' : 'SUCCESS ') . "passed: {$passed}, failed: {$failed}\n";
+exit($failed > 0 ? 1 : 0);

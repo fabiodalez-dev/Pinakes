@@ -17,7 +17,6 @@ class PluginController
 {
     private PluginManager $pluginManager;
     private const GOODLIB_DEFAULT_DOMAINS = [
-        'anna_domain' => 'annas-archive.gd',
         'zlib_domain' => '1lib.sk',
     ];
 
@@ -485,7 +484,7 @@ class PluginController
             ]));
         } elseif ($plugin['name'] === 'goodlib') {
             // GoodLib: validate domains first, then persist everything
-            $boolKeys = ['anna_enabled', 'zlib_enabled', 'gutenberg_enabled', 'show_frontend', 'show_admin'];
+            $boolKeys = ['archive_enabled', 'zlib_enabled', 'gutenberg_enabled', 'show_frontend', 'show_admin'];
             $normalizedDomains = [];
 
             foreach (self::GOODLIB_DEFAULT_DOMAINS as $domainKey => $defaultDomain) {

@@ -5,7 +5,7 @@ declare(strict_types=1);
  * GoodLib Plugin — External Sources
  *
  * Adds clickable badges to book detail pages for searching books
- * on Anna's Archive, Z-Library, and Project Gutenberg.
+ * on the Internet Archive, Z-Library, and Project Gutenberg.
  *
  * Inspired by the GoodLib browser extension.
  *
@@ -17,16 +17,16 @@ class GoodLibPlugin
     private ?\mysqli $db = null;
     private ?object $hookManager = null;
     private int $pluginId = 0;
-    /** @var array{anna_enabled: bool, zlib_enabled: bool, gutenberg_enabled: bool, show_frontend: bool, show_admin: bool, anna_domain: string, zlib_domain: string, gutenberg_domain: string}|null */
+    /** @var array{archive_enabled: bool, zlib_enabled: bool, gutenberg_enabled: bool, show_frontend: bool, show_admin: bool, archive_domain: string, zlib_domain: string, gutenberg_domain: string}|null */
     private ?array $settingsCache = null;
 
     /** @var array<string, array{icon: string, url_pattern: string, default_domain: string, mirrors: list<string>}> */
     private const SOURCES = [
-        'anna' => [
+        'archive' => [
             'icon' => 'fas fa-book-open',
-            'url_pattern' => 'https://%s/search?q=%s',
-            'default_domain' => 'annas-archive.gd',
-            'mirrors' => ['annas-archive.gd', 'annas-archive.gl', 'annas-archive.pk'],
+            'url_pattern' => 'https://%s/search?query=%s',
+            'default_domain' => 'archive.org',
+            'mirrors' => ['archive.org'],
         ],
         'zlib' => [
             'icon' => 'fas fa-search',
@@ -138,17 +138,15 @@ class GoodLibPlugin
         $this->registerHooks();
 
         // Defaults on first activation: Project Gutenberg only, and the links
-        // only in the admin. Anna's Archive and Z-Library are shadow libraries:
-        // linking them from a public library site is the operator's explicit
-        // choice, one switch each in the settings.
+        // only in the admin. Z-Library is a shadow library: linking it from a
+        // public library site is the operator's explicit choice.
         if ($this->db && $this->pluginId > 0) {
-            if ($this->dbGetSetting('anna_enabled') === null) {
-                $this->dbSetSetting('anna_enabled', '0');
+            if ($this->dbGetSetting('gutenberg_enabled') === null) {
+                $this->dbSetSetting('archive_enabled', '0');
                 $this->dbSetSetting('zlib_enabled', '0');
                 $this->dbSetSetting('gutenberg_enabled', '1');
                 $this->dbSetSetting('show_frontend', '0');
                 $this->dbSetSetting('show_admin', '1');
-                $this->dbSetSetting('anna_domain', self::SOURCES['anna']['default_domain']);
                 $this->dbSetSetting('zlib_domain', self::SOURCES['zlib']['default_domain']);
             }
         }
@@ -317,7 +315,7 @@ class GoodLibPlugin
     private static function sourceLabel(string $key): string
     {
         return match ($key) {
-            'anna' => __("Anna's Archive"),
+            'archive' => __("Internet Archive"),
             'zlib' => __("Z-Library"),
             'gutenberg' => __("Project Gutenberg"),
             default => $key,
@@ -468,7 +466,7 @@ class GoodLibPlugin
     // ─── Settings ───────────────────────────────────────────────────────
 
     /**
-     * @return array{anna_enabled: bool, zlib_enabled: bool, gutenberg_enabled: bool, show_frontend: bool, show_admin: bool, anna_domain: string, zlib_domain: string, gutenberg_domain: string}
+     * @return array{archive_enabled: bool, zlib_enabled: bool, gutenberg_enabled: bool, show_frontend: bool, show_admin: bool, archive_domain: string, zlib_domain: string, gutenberg_domain: string}
      */
     private function getSettings(): array
     {
@@ -480,17 +478,17 @@ class GoodLibPlugin
     }
 
     /**
-     * @return array{anna_enabled: bool, zlib_enabled: bool, gutenberg_enabled: bool, show_frontend: bool, show_admin: bool, anna_domain: string, zlib_domain: string, gutenberg_domain: string}
+     * @return array{archive_enabled: bool, zlib_enabled: bool, gutenberg_enabled: bool, show_frontend: bool, show_admin: bool, archive_domain: string, zlib_domain: string, gutenberg_domain: string}
      */
     private function loadSettings(): array
     {
         $defaults = [
-            'anna_enabled' => false,
+            'archive_enabled' => false,
             'zlib_enabled' => false,
             'gutenberg_enabled' => true,
             'show_frontend' => false,
             'show_admin' => true,
-            'anna_domain' => self::SOURCES['anna']['default_domain'],
+            'archive_domain' => self::SOURCES['archive']['default_domain'],
             'zlib_domain' => self::SOURCES['zlib']['default_domain'],
             'gutenberg_domain' => self::SOURCES['gutenberg']['default_domain'],
         ];
@@ -506,12 +504,12 @@ class GoodLibPlugin
         }
 
         return [
-            'anna_enabled' => ($all['anna_enabled'] ?? '0') === '1',
+            'archive_enabled' => ($all['archive_enabled'] ?? '0') === '1',
             'zlib_enabled' => ($all['zlib_enabled'] ?? '0') === '1',
             'gutenberg_enabled' => ($all['gutenberg_enabled'] ?? '1') === '1',
             'show_frontend' => ($all['show_frontend'] ?? '0') === '1',
             'show_admin' => ($all['show_admin'] ?? '1') === '1',
-            'anna_domain' => self::resolveDomain('anna_domain', isset($all['anna_domain']) ? (string) $all['anna_domain'] : null),
+            'archive_domain' => self::SOURCES['archive']['default_domain'],
             'zlib_domain' => self::resolveDomain('zlib_domain', isset($all['zlib_domain']) ? (string) $all['zlib_domain'] : null),
             'gutenberg_domain' => self::SOURCES['gutenberg']['default_domain'],
         ];
@@ -565,7 +563,7 @@ class GoodLibPlugin
             $author = trim((string) ($bookData['autore_principale'] ?? ''));
         }
 
-        // ISBN for precise search on Anna's Archive and Z-Library
+        // ISBN for precise search on Z-Library
         // Use ?: (not ??) to fall back on empty string, not just null
         $isbn13 = trim((string) ($bookData['isbn13'] ?? ''));
         $isbn10 = trim((string) ($bookData['isbn10'] ?? ''));
@@ -655,14 +653,14 @@ class GoodLibPlugin
         $allOk = true;
 
         // Boolean toggles
-        $keys = ['anna_enabled', 'zlib_enabled', 'gutenberg_enabled', 'show_frontend', 'show_admin'];
+        $keys = ['archive_enabled', 'zlib_enabled', 'gutenberg_enabled', 'show_frontend', 'show_admin'];
         foreach ($keys as $key) {
             $value = isset($data[$key]) && $data[$key] === '1' ? '1' : '0';
             $allOk = $this->dbSetSetting($key, $value) && $allOk;
         }
 
         // Domain settings — allow presets and validated custom domains
-        $domainKeys = ['anna_domain', 'zlib_domain'];
+        $domainKeys = ['zlib_domain'];
         foreach ($domainKeys as $domainKey) {
             if (isset($data[$domainKey])) {
                 $sourceKey = str_replace('_domain', '', $domainKey);
@@ -685,7 +683,6 @@ class GoodLibPlugin
     public static function getMirrors(): array
     {
         return [
-            'anna' => self::SOURCES['anna']['mirrors'],
             'zlib' => self::SOURCES['zlib']['mirrors'],
         ];
     }

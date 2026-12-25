@@ -3,12 +3,11 @@
  * GoodLib plugin settings — rendered inside the plugin settings modal.
  *
  * @var array{
- *   anna_enabled: bool,
+ *   archive_enabled: bool,
  *   zlib_enabled: bool,
  *   gutenberg_enabled: bool,
  *   show_frontend: bool,
  *   show_admin: bool,
- *   anna_domain: string,
  *   zlib_domain: string
  * } $settings
  */
@@ -23,7 +22,7 @@
     <div class="space-y-3">
       <?php
       $sourcesList = [
-          'anna_enabled' => [__("Anna's Archive"), 'fas fa-book-open'],
+          'archive_enabled' => [__('Internet Archive'), 'fas fa-book-open'],
           'zlib_enabled' => [__('Z-Library'), 'fas fa-search'],
           'gutenberg_enabled' => [__('Project Gutenberg'), 'fas fa-feather-alt'],
       ];
@@ -87,23 +86,6 @@
     </h4>
     <p class="text-xs text-gray-500 mb-3"><?= __("Puoi usare i mirror suggeriti oppure inserire un dominio custom.") ?></p>
     <div class="space-y-3">
-      <div class="min-w-0">
-        <label for="anna_domain" class="text-sm font-medium text-gray-700 block mb-1"><?= __("Anna's Archive") ?></label>
-        <input type="text"
-               id="anna_domain"
-               name="anna_domain"
-               list="anna_domain_options"
-               value="<?= htmlspecialchars($settings['anna_domain'], ENT_QUOTES, 'UTF-8') ?>"
-               class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-blue-500 focus:border-blue-500"
-               autocomplete="off"
-               spellcheck="false"
-               maxlength="253">
-        <datalist id="anna_domain_options">
-          <option value="annas-archive.gd"></option>
-          <option value="annas-archive.gl"></option>
-          <option value="annas-archive.pk"></option>
-        </datalist>
-      </div>
       <div class="min-w-0">
         <label for="zlib_domain" class="text-sm font-medium text-gray-700 block mb-1"><?= __("Z-Library") ?></label>
         <input type="text"

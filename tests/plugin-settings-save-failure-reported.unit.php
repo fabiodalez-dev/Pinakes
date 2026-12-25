@@ -128,12 +128,11 @@ try {
             [$ids['z39-server'], 'enable_server', '1'],
             [$ids['z39-server'], 'enable_client', '0'],
             [$ids['z39-server'], 'servers', '[]'],
-            [$ids['goodlib'], 'anna_enabled', '1'],
+            [$ids['goodlib'], 'archive_enabled', '1'],
             [$ids['goodlib'], 'zlib_enabled', '1'],
             [$ids['goodlib'], 'gutenberg_enabled', '1'],
             [$ids['goodlib'], 'show_frontend', '1'],
             [$ids['goodlib'], 'show_admin', '1'],
-            [$ids['goodlib'], 'anna_domain', 'annas-archive.org'],
             [$ids['goodlib'], 'zlib_domain', 'z-lib.fm'],
         ];
         $stmt = $db->prepare('INSERT INTO plugin_settings (plugin_id, setting_key, setting_value, autoload, created_at) VALUES (?, ?, ?, 1, NOW())');
@@ -174,8 +173,8 @@ try {
     // Exactly what admin/plugins.php posts for each modal.
     $z39Off = ['enable_server' => '0', 'enable_client' => '1', 'servers' => '[{"name":"SBN","url":"https://opac.sbn.it/sru"}]'];
     $goodlibForm = [
-        'anna_enabled' => '0', 'zlib_enabled' => '1', 'gutenberg_enabled' => '0', 'show_frontend' => '1', 'show_admin' => '0',
-        'anna_domain' => 'annas-archive.se', 'zlib_domain' => 'z-library.sk',
+        'archive_enabled' => '0', 'zlib_enabled' => '1', 'gutenberg_enabled' => '0', 'show_frontend' => '1', 'show_admin' => '0',
+        'zlib_domain' => 'z-library.sk',
     ];
 
     // -----------------------------------------------------------------------
@@ -219,7 +218,7 @@ try {
     foreach ($goodlibForm as $key => $value) {
         $allStored = $allStored && $stored('goodlib', $key) === $value;
     }
-    $check($allStored, 'goodlib: all seven values are stored');
+    $check($allStored, 'goodlib: all six values are stored');
 
     $r = $save('open-library', ['google_books_api_key' => 'AIzaTestKey123']);
     $check(($r['json']['success'] ?? null) === true && $stored('open-library', 'google_books_api_key') === 'AIzaTestKey123', 'open-library: success and the key is stored');

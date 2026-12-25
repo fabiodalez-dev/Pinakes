@@ -22,9 +22,9 @@ $context = $context ?? 'frontend';
     <?php foreach ($sources as $key => $source): ?>
       <?php
         $sourceLabel = __($source['label']);
-        // Anna's Archive and Z-Library: prefer ISBN for exact edition match
-        // Gutenberg: always use title+author (ISBN search not supported)
-        $useIsbn = $isbn !== '' && ($key === 'anna' || $key === 'zlib');
+        // Z-Library: prefer ISBN for exact edition match
+        // Internet Archive and Gutenberg: always use title+author (ISBN search not supported)
+        $useIsbn = $isbn !== '' && $key === 'zlib';
         $searchTerm = $useIsbn ? $isbn : $query;
         $encodedTerm = urlencode($searchTerm);
       ?>
