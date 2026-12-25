@@ -4292,11 +4292,8 @@ class ArchivesPlugin
         if (!empty($row['publisher']))         { $sub245['f'] = (string) $row['publisher']; }
         if ($spec !== 'text')                  { $sub245['m'] = '[' . $spec . ']'; }
         $this->writeMarcDatafield($xw, '245', $sub245);
-        if (!empty($row['date_start'])) {
-            $dateText = (string) $row['date_start']
-                . (!empty($row['date_end']) && $row['date_end'] !== $row['date_start']
-                    ? '-' . (string) $row['date_end']
-                    : '');
+        $dateText = self::dateRange($row, '-');
+        if ($dateText !== '') {
             $this->writeMarcDatafield($xw, '260', ['c' => $dateText]);
         }
         // 300 — physical description. *a = extent (free text), *b = color mode,
@@ -6242,6 +6239,13 @@ class ArchivesPlugin
         return $done;
     }
 
+    /**
+     * 400 carries both kinds of other name and 678 both texts, and they are
+     * read back into the first of the two: one that has a text in the second
+     * already may have that very text in the file.
+     */
+    private const SHARED_AUTHORITY_FIELDS = ['parallel_forms' => 'other_forms', 'history' => 'general_context'];
+
     /** @param array<string, mixed> $a */
     private function fillImportedAuthority(int $id, array $a): bool
     {
@@ -6271,6 +6275,10 @@ class ArchivesPlugin
         }
         $fill = [];
         foreach ($columns as $column) {
+            $partner = self::SHARED_AUTHORITY_FIELDS[$column] ?? null;
+            if ($partner !== null && $text($current[$partner] ?? null) !== '') {
+                continue;
+            }
             if ($text($current[$column] ?? null) === '' && $text($a[$column] ?? null) !== '') {
                 $fill[$column] = $text($a[$column]);
             }
@@ -7264,7 +7272,7 @@ class ArchivesPlugin
             $addMeta('Identifier (ARK)', $row['ark_identifier']);
         }
         $addMeta('Level',          $row['level']);
-        $dateStr = trim(($row['date_start'] ?? '') . ($row['date_end'] ? '–' . $row['date_end'] : ''), '–');
+        $dateStr = self::dateRange($row);
         $addMeta('Date',           $dateStr);
         $addMeta('Extent',         $row['extent']);
         $addMeta('Language',       $row['language_codes']);
@@ -10384,6 +10392,22 @@ class ArchivesPlugin
     }
 
     /**
+     * The years of a unit as text: "1900–1950", "1900", or "?–1950" when only
+     * the end is known.
+     *
+     * @param array<string, mixed> $row
+     */
+    public static function dateRange(array $row, string $separator = '–', string $unknown = '?'): string
+    {
+        $start = (string) ($row['date_start'] ?? '');
+        $end = (string) ($row['date_end'] ?? '');
+        if ($end === '' || $end === $start) {
+            return $start;
+        }
+        return ($start === '' ? $unknown : $start) . $separator . $end;
+    }
+
+    /**
      * Emit one <oai_dc:dc> element for the given archival_unit row.
      * DC element crosswalk (ISAD(G) → Dublin Core):
      *   3.1.1 reference_code   → dc:identifier
@@ -10432,11 +10456,8 @@ class ArchivesPlugin
             $xw->writeElementNs('dc', 'publisher', null, $publisher);
         }
 
-        if (!empty($row['date_start'])) {
-            $dateStr = (string) $row['date_start'];
-            if (!empty($row['date_end']) && $row['date_end'] !== $row['date_start']) {
-                $dateStr .= '/' . (string) $row['date_end'];
-            }
+        $dateStr = self::dateRange($row, '/', '');
+        if ($dateStr !== '') {
             $xw->writeElementNs('dc', 'date', null, $dateStr);
         }
 

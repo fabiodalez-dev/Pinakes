@@ -143,13 +143,7 @@ unset($workspaceHeader);
                         <?php
                         foreach ($result['parsed'] as $index => $rec):
                             $ref = (string) ($rec['reference_code'] ?? '');
-                            $dateRange = '';
-                            if (!empty($rec['date_start'])) {
-                                $dateRange = (string) $rec['date_start'];
-                                if (!empty($rec['date_end']) && $rec['date_end'] !== $rec['date_start']) {
-                                    $dateRange .= '–' . (string) $rec['date_end'];
-                                }
-                            }
+                            $dateRange = \App\Plugins\Archives\ArchivesPlugin::dateRange($rec);
                             $status = $result['dry_run'] ? __("preview") : match ($result['unit_status'][$index] ?? null) {
                                 'inserted' => __("inserito"),
                                 'updated'  => __("aggiornato"),
