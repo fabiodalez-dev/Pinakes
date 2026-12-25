@@ -400,8 +400,10 @@ test('a password reset offers to unlink the external identity, and does it only 
     await page.goto(`${BASE}/reset-password?token=${token}`);
     await page.locator('#password').fill(READER_PASS);
     await page.locator('#password_confirm').fill(READER_PASS);
-    await page.locator('#oidc_unlink').setChecked(unlink);
-    await page.locator('form button[type="submit"]').first().click();
+    // By keyboard: the cookie banner may slide over the end of the form.
+    if (unlink) await page.locator('#oidc_unlink').press('Space');
+    await expect(page.locator('#oidc_unlink')).toBeChecked({ checked: unlink });
+    await page.locator('#password_confirm').press('Enter');
     await page.waitForURL(/reset=1/);
     return dbQuery(`SELECT COUNT(*) FROM oidc_identities WHERE subject='olga-${RUN}'`);
   };
