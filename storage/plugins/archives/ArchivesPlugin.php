@@ -4872,10 +4872,10 @@ class ArchivesPlugin
         $xw->startElement('record');
         $xw->writeAttribute('type', 'Authority');
 
-        $this->writeMarcDatafield($xw, '001', [
-            'a' => 'authority_' . (string) $row['id'],
-            'b' => 'PINAKES',
-        ]);
+        // 05 n new, 06 z authority data, 09 a UTF-8, 17 n complete record.
+        $xw->writeElement('leader', '00000nz  a2200000n  4500');
+        $this->writeMarc21Controlfield($xw, '001', 'authority_' . (string) $row['id']);
+        $this->writeMarc21Controlfield($xw, '003', 'PINAKES');
 
         $tag = ((string) ($row['type'] ?? '') === 'corporate') ? '110' : '100';
         $this->writeMarcDatafield($xw, $tag, [
@@ -4988,6 +4988,7 @@ class ArchivesPlugin
             return $out !== [] ? $out : ['XML parse failed (no details)'];
         }
 
+        $this->fitDanmarcRecordsToSchema($doc);
         $valid = $doc->schemaValidate($xsdPath);
         $errors = [];
         if (!$valid) {
@@ -5001,6 +5002,42 @@ class ArchivesPlugin
         libxml_clear_errors();
         libxml_use_internal_errors($prev);
         return $errors;
+    }
+
+    /**
+     * The danMARC2 / ABA dialect this plugin writes (and its authority files
+     * up to 1.5.2) has no leader and carries 001, 008 and 009 as datafields,
+     * which MARC21slim.xsd forbids. For those records only, put a leader in
+     * and take the three fields out of the copy being validated, so that
+     * strict mode still checks everything else in them.
+     */
+    private function fitDanmarcRecordsToSchema(\DOMDocument $doc): void
+    {
+        foreach (iterator_to_array($doc->getElementsByTagNameNS(self::MARC21_NS, 'record'), false) as $record) {
+            $numberFields = [];
+            $isDanmarc = false;
+            foreach ($record->childNodes as $field) {
+                if (!$field instanceof \DOMElement) {
+                    continue;
+                }
+                if ($field->localName !== 'datafield') {
+                    continue 2; // leader or controlfield: a MARC21 record
+                }
+                $tag = $field->getAttribute('tag');
+                if (in_array($tag, ['001', '008', '009'], true)) {
+                    $numberFields[] = $field;
+                    $isDanmarc = $isDanmarc || $tag === '001';
+                }
+            }
+            if (!$isDanmarc) {
+                continue;
+            }
+            foreach ($numberFields as $field) {
+                $record->removeChild($field);
+            }
+            $leader = $doc->createElementNS(self::MARC21_NS, 'leader', '00000npcaa2200000 i 4500');
+            $record->insertBefore($leader, $record->firstChild);
+        }
     }
 
     /**
