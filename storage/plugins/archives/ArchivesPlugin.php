@@ -4332,7 +4332,7 @@ class ArchivesPlugin
                 'a' => (string) ($auth['authorised_form'] ?? ''),
                 'd' => (string) ($auth['dates_of_existence'] ?? ''),
                 'e' => (string) ($auth['role'] ?? ''),
-            ]);
+            ], $this->familyIndicator($auth));
         }
 
         $xw->endElement();
@@ -4886,7 +4886,7 @@ class ArchivesPlugin
         $this->writeMarcDatafield($xw, $tag, [
             'a' => (string) ($row['authorised_form'] ?? ''),
             'd' => (string) ($row['dates_of_existence'] ?? ''),
-        ]);
+        ], $this->familyIndicator($row));
 
         foreach (['parallel_forms', 'other_forms'] as $field) {
             if (!empty($row[$field])) {
@@ -4934,11 +4934,22 @@ class ArchivesPlugin
     }
 
     /**
+     * First indicator of an X00 name field: 3 for a family, as in MARC21;
+     * blank otherwise, as these records have always had it.
+     *
+     * @param array<string, mixed> $auth
+     */
+    private function familyIndicator(array $auth): string
+    {
+        return (string) ($auth['type'] ?? '') === 'family' ? '3' : ' ';
+    }
+
+    /**
      * Write a MARC datafield with non-empty subfields; skip if all empty.
      *
      * @param array<string, string|null> $subfields
      */
-    private function writeMarcDatafield(\XMLWriter $xw, string $tag, array $subfields): void
+    private function writeMarcDatafield(\XMLWriter $xw, string $tag, array $subfields, string $ind1 = ' '): void
     {
         $filtered = array_filter($subfields, static fn($v) => $v !== null && $v !== '');
         if (empty($filtered)) {
@@ -4946,7 +4957,7 @@ class ArchivesPlugin
         }
         $xw->startElement('datafield');
         $xw->writeAttribute('tag', $tag);
-        $xw->writeAttribute('ind1', ' ');
+        $xw->writeAttribute('ind1', $ind1);
         $xw->writeAttribute('ind2', ' ');
         foreach ($filtered as $code => $value) {
             $xw->startElement('subfield');
@@ -5082,6 +5093,13 @@ class ArchivesPlugin
             if ($type === 'Authority') {
                 $authRow = $this->buildAuthorityRowFromMarc($fields);
                 if ($authRow !== null) {
+                    // 100 with first indicator 3 is a family name.
+                    foreach ($this->collectMarc21Datafields($rec) as $df) {
+                        if ($df['tag'] === '100') {
+                            $authRow['type'] = $authRow['type'] === 'person' && $df['ind1'] === '3' ? 'family' : $authRow['type'];
+                            break;
+                        }
+                    }
                     $authorities[] = $authRow;
                 }
                 continue;
@@ -5190,9 +5208,8 @@ class ArchivesPlugin
         if ($name === null || $name === '') {
             return null;
         }
-        // Type inference: 110 → corporate; else person. Family-vs-person
-        // split needs an external signal (e.g. 378 cataloguer-added code);
-        // defer until phase 5.
+        // Type inference: 110 → corporate; else person. The caller turns a
+        // person into a family from the first indicator, which $fields lacks.
         $type = $corporateName !== null ? 'corporate' : 'person';
 
         $dates = $this->marcSub($fields, '100', 'd')
@@ -5896,8 +5913,8 @@ class ArchivesPlugin
             'INSERT INTO authority_records
                 (type, authorised_form, parallel_forms, other_forms, identifiers,
                  dates_of_existence, history, places, legal_status, functions,
-                 mandates, internal_structure, general_context)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+                 mandates, internal_structure, general_context, ric_type)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
         if ($stmt === false) {
             SecureLogger::error('[Archives] authority import prepare failed: ' . $this->db->error);
@@ -5914,9 +5931,15 @@ class ArchivesPlugin
         $mandates        = $a['mandates']           ?? null;
         $internalStruct  = $a['internal_structure'] ?? null;
         $generalContext  = $a['general_context']    ?? null;
+        // The column defaults to Person whatever the type is.
+        $ricType = match ($a['type']) {
+            'corporate' => 'CorporateBody',
+            'family'    => 'Family',
+            default     => 'Person',
+        };
 
         $stmt->bind_param(
-            'sssssssssssss',
+            'ssssssssssssss',
             $a['type'],
             $a['authorised_form'],
             $parallel,
@@ -5929,7 +5952,8 @@ class ArchivesPlugin
             $functions,
             $mandates,
             $internalStruct,
-            $generalContext
+            $generalContext,
+            $ricType
         );
         if (!$stmt->execute()) {
             SecureLogger::error('[Archives] authority import INSERT failed: ' . $stmt->error);
