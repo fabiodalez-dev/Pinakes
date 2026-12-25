@@ -4364,7 +4364,7 @@ class ArchivesPlugin
             ], $this->familyIndicator($auth));
         }
         if ((int) ($row['published'] ?? 1) !== 1) {
-            $this->writeMarcDatafield($xw, self::UNPUBLISHED_TAG, self::UNPUBLISHED_SUBFIELDS);
+            $this->writeMarc21Datafield($xw, self::UNPUBLISHED_TAG, ' ', ' ', self::UNPUBLISHED_SUBFIELDS);
         }
 
         $xw->endElement();
@@ -4377,7 +4377,7 @@ class ArchivesPlugin
      * unit as it is. $2 names the source, 990 being anybody's to use.
      */
     private const UNPUBLISHED_TAG = '990';
-    private const UNPUBLISHED_SUBFIELDS = ['a' => 'unpublished', '2' => 'pinakes'];
+    private const UNPUBLISHED_SUBFIELDS = [['a', 'unpublished'], ['2', 'pinakes']];
 
     /**
      * MARC21 Slim namespace — every surface that claims MARC21 (admin
@@ -4740,7 +4740,7 @@ class ArchivesPlugin
             }
         }
         if (!$published) {
-            $this->writeMarcDatafield($xw, self::UNPUBLISHED_TAG, self::UNPUBLISHED_SUBFIELDS);
+            $this->writeMarc21Datafield($xw, self::UNPUBLISHED_TAG, ' ', ' ', self::UNPUBLISHED_SUBFIELDS);
         }
 
         $xw->endElement(); // record
@@ -5681,7 +5681,7 @@ class ArchivesPlugin
      * The two 583 actions of the export: processed ($c registration date, $l
      * status) and appraised ($z appraisal).
      *
-     * @param array<string, list<array<string, string>>> $fields
+     * @param array<int|string, list<array<int|string, string>>> $fields (PHP keeps numeric tags as int)
      * @return array{registration_date: ?string, material_status: ?string, appraisal: ?string}
      */
     private function importedMarc21Actions(array $fields): array
@@ -5826,14 +5826,17 @@ class ArchivesPlugin
      * 0 when the record says the unit is not published, null when it says
      * nothing.
      *
-     * @param array<string, list<array<string, string>>> $fields
+     * @param array<int|string, list<array<int|string, string>>> $fields (PHP keeps numeric tags as int)
      */
     private function importedPublishedFlag(array $fields): ?int
     {
         foreach ($fields[self::UNPUBLISHED_TAG] ?? [] as $field) {
-            if (array_intersect_assoc(self::UNPUBLISHED_SUBFIELDS, $field) === self::UNPUBLISHED_SUBFIELDS) {
-                return 0;
+            foreach (self::UNPUBLISHED_SUBFIELDS as [$code, $value]) {
+                if (($field[$code] ?? null) !== $value) {
+                    continue 2;
+                }
             }
+            return 0;
         }
         return null;
     }
