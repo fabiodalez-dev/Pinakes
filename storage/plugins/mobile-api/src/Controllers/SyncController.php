@@ -99,6 +99,9 @@ final class SyncController
                     }
                     $book['isbn10'] = self::nullable($r['isbn10'] ?? null);
                     $book['ean'] = self::nullable($r['ean'] ?? null);
+                    if (self::nullable($r['isbn_set'] ?? null) !== null) {
+                        $book['isbn_set'] = self::nullable($r['isbn_set']);
+                    }
                     $book['pages'] = isset($r['numero_pagine']) ? (int) $r['numero_pagine'] : null;
                     $book['description'] = $description !== '' ? $description : null;
                     $book['location_label'] = \App\Plugins\MobileApi\Support\StaffBookReader::locationLabel($r);
@@ -173,11 +176,13 @@ final class SyncController
         $authorDisplaySql = \App\Support\AuthorName::displaySql('a');
         $liveCase = "CASE WHEN l.deleted_at IS NULL AND {$visible} THEN 'upsert' ELSE 'delete' END";
 
+        $isbnSet = \App\Support\SharedIsbn::select($this->db);
+
         // CI-SOFT-DELETE-EXEMPT: the tombstone arm deliberately reads soft-deleted rows (<= 30 days) to report deletions; live rows are gated by l.deleted_at IS NULL.
         $sql = "SELECT l.id, {$liveCase} AS change_kind,
                        DATE_FORMAT({$changeTs}, '%Y-%m-%d %H:%i:%s') AS change_ts,
                        l.titolo, l.sottotitolo, l.anno_pubblicazione, l.lingua, l.copertina_url,
-                       l.copie_totali, l.copie_disponibili, l.isbn13, l.isbn10, l.ean, l.tipo_media,
+                       l.copie_totali, l.copie_disponibili, l.isbn13, l.isbn10, l.ean, {$isbnSet}, l.tipo_media,
                        l.numero_pagine, l.descrizione, l.collocazione,
                        l.posizione_progressiva, l.updated_at,
                        s.codice AS shelf_code, m.numero_livello AS level_number,

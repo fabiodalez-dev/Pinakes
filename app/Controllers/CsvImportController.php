@@ -450,7 +450,7 @@ class CsvImportController
                 }
 
                 // Scraping (if enabled and ISBN exists)
-                if ($enableScraping && !empty($parsedData['isbn13'])) {
+                if ($enableScraping && !empty($parsedData['isbn13']) && !$upsertResult['shared_isbn']) {
                     try {
                         $scrapedData = $this->scrapeBookData($parsedData['isbn13']);
 
@@ -704,9 +704,10 @@ class CsvImportController
      * @param int|null $existingBookId the book to update when $resolveExisting is false
      * @param bool $resolveExisting true: match by ID/ISBN-13/EAN/title+author as the CSV import does
      * @param (callable(array{id:int, action:string}, array<string, mixed>): void)|null $beforeCommit durable checkpoint, inside the row transaction
-     * @return array{id: int, action: string, supplier_missing: bool} supplier_missing:
+     * @return array{id: int, action: string, supplier_missing: bool, shared_isbn: bool} supplier_missing:
      *         the batch supplier ($importData['fornitore_id']) was deleted before
-     *         this created book could be linked to it
+     *         this created book could be linked to it; shared_isbn: the ISBN of the
+     *         row is that of a set, what a source says about it is not this volume
      */
     public function importParsedRow(
         \mysqli $db,
@@ -724,19 +725,42 @@ class CsvImportController
             $importData[$counter] = (int) ($importData[$counter] ?? 0);
         }
         $supplierMissing = false;
-        $db->begin_transaction();
+        $sharedIsbn = false;
+        $updateFields['isbn_set'] = (bool) ($updateFields['isbn_set'] ?? $updateFields['isbn']);
+        // Before the transaction: what another import has just committed must be seen.
+        $written = $resolveExisting ? ($importData['written_volumes'] ?? []) : [];
+        $setCode = $this->setCodeOfRow($db, $parsedData, $written);
+        $setLock = $setCode !== null ? \App\Support\SetVolumeRow::lock($db, $setCode) : null;
         try {
+            $db->begin_transaction();
             // Resolve the target before creating any related entity. On an
             // existing book an unchecked publisher/genre family must be a
             // true no-op: creating an unlinked editor/genre from the CSV is
             // still a catalogue mutation and leaves orphan rows behind.
             if ($resolveExisting) {
-                $existingBookId = $this->findExistingBook($db, $parsedData);
+                $existingBookId = $setCode !== null
+                    ? $this->findVolume($db, $parsedData, $setCode, false, $written)
+                    : $this->findExistingBook($db, $parsedData);
                 // Found without the id of the book, by a row that has no identifier:
                 // that is no reason to erase the ones the book has.
                 if ($existingBookId !== null && !self::hasIdentifier($parsedData)
                     && (int) ($parsedData['id'] ?? 0) !== $existingBookId) {
                     $updateFields['isbn'] = $updateFields['ean'] = false;
+                    $updateFields['isbn_set'] = $updateFields['isbn_set'] && !empty($parsedData['isbn_set']);
+                }
+            }
+            if ($setCode !== null) {
+                [$parsedData, $moved] = \App\Support\SetVolumeRow::withSharedCode($db, $parsedData, $setCode, $existingBookId);
+                // The source is asked by ISBN-13: an EAN that turned out to be the
+                // code of the set says nothing against the volume's own ISBN.
+                $sharedIsbn = in_array('isbn13', $moved, true);
+                // The row had the code of the set where the volume has its own one:
+                // that one stays.
+                if (empty($parsedData['isbn13']) && empty($parsedData['isbn10']) && array_intersect($moved, ['isbn13', 'isbn10']) !== []) {
+                    $updateFields['isbn'] = false;
+                }
+                if (in_array('ean', $moved, true)) {
+                    $updateFields['ean'] = false;
                 }
             }
             $isExistingBook = $existingBookId !== null;
@@ -796,6 +820,9 @@ class CsvImportController
             );
             $bookId = $upsertResult['id'];
             $action = $upsertResult['action'];
+            if ($resolveExisting && $action === 'created' && trim((string) ($parsedData['collana'] ?? '')) !== '' && self::hasIdentifier($parsedData)) {
+                $importData['written_volumes'][(int) $bookId] = true;
+            }
 
             // #380: on an existing book each unchecked family is fully
             // preserved. Created books always import everything.
@@ -902,6 +929,8 @@ class CsvImportController
         } catch (\Throwable $e) {
             $db->rollback();
             throw $e;
+        } finally {
+            \App\Support\SetVolumeRow::unlock($db, $setLock);
         }
         \App\Support\ContentCache::deferBooksChanged();
 
@@ -928,7 +957,7 @@ class CsvImportController
             \App\Support\SecureLogger::warning('[' . $this->importSource . ' import] book.save.after listener failed (row already committed)', ['book_id' => $bookId, 'error' => $hookError->getMessage()]);
         }
 
-        return ['id' => (int) $bookId, 'action' => (string) $action, 'supplier_missing' => $supplierMissing];
+        return ['id' => (int) $bookId, 'action' => (string) $action, 'supplier_missing' => $supplierMissing, 'shared_isbn' => $sharedIsbn];
     }
 
     /**
@@ -1246,6 +1275,8 @@ class CsvImportController
             'isbn10' => !empty($row['isbn10']) ? $this->normalizeIsbn($row['isbn10']) : null,
             'isbn13' => !empty($row['isbn13']) ? $this->normalizeIsbn($row['isbn13']) : null,
             'ean' => !empty($row['ean']) ? $this->normalizeEan($row['ean']) : null,
+            'isbn_set' => \App\Support\SharedIsbn::normalize($row['isbn_set'] ?? null),
+            'isbn_set_provided' => array_key_exists('isbn_set', $row),
             'titolo' => !empty($row['titolo']) ? trim($row['titolo']) : '',
             'sottotitolo' => !empty($row['sottotitolo']) ? trim($row['sottotitolo']) : null,
             'autori' => $autoriCombined,
@@ -1549,6 +1580,8 @@ class CsvImportController
             'external_id' => ['book id', 'book_id', 'bookid', 'codice', 'code'],
             'isbn10' => ['isbn10', 'isbn 10', 'isbn-10', 'isbn_10'],
             'isbn13' => ['isbn13', 'isbn 13', 'isbn-13', 'isbn_13', 'isbn', 'isbns'],
+            // The ISBN shared by the volumes of a set (#427)
+            'isbn_set' => ['isbn_set', 'isbn set', 'set isbn'],
             'ean' => ['ean', 'ean13', 'ean-13', 'ean_13', 'barcode'],
             'titolo' => ['titolo', 'title', 'título', 'titre', 'titel'],
             'sottotitolo' => ['sottotitolo', 'subtitle', 'subtítulo', 'sous-titre', 'untertitel'],
@@ -2154,6 +2187,12 @@ class CsvImportController
         $stmt->execute();
         $stmt->close();
 
+        // A file without the column says nothing about the ISBN of the set; an
+        // empty cell clears it, as for the other identifiers.
+        if (($data['isbn_set_provided'] ?? false) === true && ($updateFields['isbn_set'] ?? $apply['isbn'])) {
+            \App\Support\SetVolumeRow::store($db, $bookId, $data['isbn_set'] ?? null);
+        }
+
         // #380: with the family unchecked nothing CSV-driven changed, so the
         // dependent syncs are skipped entirely (they must not touch the
         // book's current series memberships / publisher junction).
@@ -2411,6 +2450,9 @@ class CsvImportController
         $stmt->execute();
         $bookId = $db->insert_id;
         $stmt->close();
+        if (!empty($data['isbn_set'])) {
+            \App\Support\SetVolumeRow::store($db, (int) $bookId, (string) $data['isbn_set']);
+        }
         $this->syncImportedSeries($db, $bookId, $collana, $numeroSerie);
         $this->syncPrimaryPublisherJunction($db, $bookId, $editorId);
 

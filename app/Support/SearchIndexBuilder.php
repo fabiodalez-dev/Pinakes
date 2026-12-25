@@ -199,6 +199,9 @@ final class SearchIndexBuilder
             }
 
             $hasJunction = SchemaInfo::hasLibriEditori($db);
+            $setIsbnField = SharedIsbn::available($db)
+                ? 'l.isbn_set, ' . SharedIsbn::isbn10Sql('l.isbn_set') . ','
+                : '';
 
             // ONE UPDATE per chunk (not per book): renaming/merging a prolific
             // author/publisher with thousands of linked books would otherwise fire
@@ -240,7 +243,7 @@ final class SearchIndexBuilder
                     SET l.search_index = REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(
                             CONCAT_WS(' ',
                                 l.titolo, l.sottotitolo, ax.autori, e.nome, {$junctionField}
-                                l.isbn10, l.isbn13, l.ean, l.parole_chiave,
+                                l.isbn10, l.isbn13, l.ean, {$setIsbnField} l.parole_chiave,
                                 COALESCE(l.descrizione_plain, l.descrizione))
                         , '&#039;', ''''), '&#39;', ''''), '&quot;', '\"'), '&lt;', '<'), '&gt;', '>'), '&nbsp;', ' '), '&amp;', '&')
                     WHERE l.id IN ({$ph}) AND l.deleted_at IS NULL";
@@ -359,11 +362,12 @@ final class SearchIndexBuilder
             return null;
         }
 
-        return [
+        $dot = strpos($column, '.');
+        return SharedIsbn::orVolumes($db, [
             'sql' => '(' . implode(' AND ', $parts) . ')',
             'params' => $params,
             'types' => $types,
-        ];
+        ], $searchQuery, $dot === false ? '' : substr($column, 0, $dot + 1));
     }
 
     /**
@@ -389,6 +393,7 @@ final class SearchIndexBuilder
         $types = '';
 
         $hasJunction = SchemaInfo::hasLibriEditori($db);
+        $hasSetIsbn = SharedIsbn::available($db);
 
         foreach (self::searchTerms($searchQuery) as ['term' => $wordBase, 'exact' => $exact]) {
             $like = self::likePattern($wordBase);
@@ -415,6 +420,7 @@ final class SearchIndexBuilder
                 . ' OR ' . $m("{$prefix}isbn10")
                 . ' OR ' . $m("{$prefix}isbn13")
                 . ' OR ' . $m("{$prefix}ean")
+                . ($hasSetIsbn ? ' OR ' . $m("{$prefix}isbn_set") : '')
                 . " OR EXISTS (SELECT 1 FROM libri_autori la JOIN autori a ON la.autore_id = a.id WHERE la.libro_id = {$bookIdExpr} AND " . $m("CONCAT_WS(' ', a.nome, a.pseudonimo)") . ')'
                 . " OR EXISTS (SELECT 1 FROM editori e WHERE e.id = {$publisherIdExpr} AND " . $m('e.nome') . ')'
                 . ($hasJunction
@@ -435,11 +441,12 @@ final class SearchIndexBuilder
             return null;
         }
 
-        return [
+        $dot = strpos($column, '.');
+        return SharedIsbn::orVolumes($db, [
             'sql' => '(' . implode(' AND ', $parts) . ')',
             'params' => $params,
             'types' => $types,
-        ];
+        ], $searchQuery, $dot === false ? '' : substr($column, 0, $dot + 1));
     }
 
     /**
@@ -484,6 +491,8 @@ final class SearchIndexBuilder
         $keywordsExpr = self::decodedSearchExpr("{$prefix}parole_chiave");
         $descExpr = self::decodedSearchExpr(self::descriptionExpr($db, $prefix));
         $hasJunction = SchemaInfo::hasLibriEditori($db);
+        $hasSetIsbn = SharedIsbn::available($db);
+        $volumes = SharedIsbn::volumeIds($db, [$searchQuery]);
         $terms = [];
         $params = [];
         $types = '';
@@ -496,11 +505,12 @@ final class SearchIndexBuilder
 
             $terms[] = '(CASE WHEN (' . $m("{$prefix}isbn10")
                 . ' OR ' . $m("{$prefix}isbn13")
-                . ' OR ' . $m("{$prefix}ean") . ') THEN 120 ELSE 0 END)';
-            $params[] = $like;
-            $params[] = $like;
-            $params[] = $like;
-            $types .= 'sss';
+                . ' OR ' . $m("{$prefix}ean")
+                . ($hasSetIsbn ? ' OR ' . $m("{$prefix}isbn_set") : '')
+                . ($volumes !== [] ? " OR {$prefix}id IN (" . implode(',', $volumes) . ')' : '') . ') THEN 120 ELSE 0 END)';
+            $codes = $hasSetIsbn ? 4 : 3;
+            array_push($params, ...array_fill(0, $codes, $like));
+            $types .= str_repeat('s', $codes);
 
             $terms[] = "(CASE WHEN " . $m($titleExpr) . " THEN 100 ELSE 0 END)";
             $params[] = $like;

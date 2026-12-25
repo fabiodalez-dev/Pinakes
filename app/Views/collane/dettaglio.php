@@ -220,7 +220,7 @@ unset($workspaceHeader);
             <a href="<?= htmlspecialchars(url('/admin/books/' . (int)$b['id']), ENT_QUOTES, 'UTF-8') ?>" class="text-gray-900 hover:text-gray-700 font-medium"><?= HtmlHelper::e($b['titolo']) ?></a>
           </td>
           <td class="px-4 py-3 text-sm text-gray-600"><?= HtmlHelper::e($b['autore'] ?? '') ?></td>
-          <td class="px-4 py-3 text-sm text-gray-500"><?= HtmlHelper::e(($b['isbn13'] ?? '') ?: ($b['isbn10'] ?? '')) ?></td>
+          <td class="px-4 py-3 text-sm text-gray-500"><?= HtmlHelper::e(\App\Support\SharedIsbn::displayCode($b)) ?></td>
           <td class="px-4 py-3 text-right text-sm">
             <form method="post" action="<?= htmlspecialchars(url('/admin/series/remove-book'), ENT_QUOTES, 'UTF-8') ?>" data-swal-confirm="<?= htmlspecialchars(__('Rimuovere questo libro dalla serie?'), ENT_QUOTES, 'UTF-8') ?>" data-swal-confirm-kind="action">
               <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">

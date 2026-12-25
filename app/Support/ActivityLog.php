@@ -114,6 +114,7 @@ final class ActivityLog
         'isbn10' => 'ISBN 10',
         'isbn13' => 'ISBN 13',
         'ean' => 'EAN/UPC',
+        'isbn_set' => "ISBN dell'opera completa",
         'issn' => 'ISSN',
         'editore_id' => 'Editore',
         'genere_id' => 'Genere',
@@ -518,7 +519,7 @@ final class ActivityLog
     public static function bookSnapshot(array $book): array
     {
         $fields = [
-            'titolo', 'sottotitolo', 'isbn10', 'isbn13', 'ean', 'issn',
+            'titolo', 'sottotitolo', 'isbn10', 'isbn13', 'ean', 'isbn_set', 'issn',
             'editore_id', 'genere_id', 'sottogenere_id', 'descrizione',
             'copertina_url', 'parole_chiave', 'formato', 'tipo_media', 'lingua',
             'anno_pubblicazione', 'data_pubblicazione', 'edizione', 'numero_pagine',

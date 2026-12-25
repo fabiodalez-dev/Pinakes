@@ -1,0 +1,115 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * migrate_0.9.10.sql: libri.isbn_set, the ISBN of a multi-volume set (#427).
+ *
+ * Runs the REAL migration file, split the way the Updater splits it, on a
+ * sandbox database whose `libri` is the schema.sql table without the new
+ * column and key. Asserts that the result equals a fresh install, that stored
+ * books survive, that two volumes can share the code while isbn13 stays
+ * unique, and that a second run (or one after a half-applied one) is a no-op.
+ *
+ * The sandbox (E2E_MIG_DB, default "<DB_NAME>_migtest_isbnset") is created if
+ * missing; only its `libri` table is dropped, never the database.
+ * Run: php tests/migration-0.9.10-isbn-set.unit.php
+ */
+
+$t = require __DIR__ . '/helpers/flows-review-d3.php';
+$db = $t->db;
+$root = dirname(__DIR__);
+
+$current = (string) $db->query('SELECT DATABASE()')->fetch_row()[0];
+$sandbox = getenv('E2E_MIG_DB') ?: $current . '_migtest_isbnset';
+if (preg_match('/^[A-Za-z0-9_]+$/', $sandbox) !== 1 || $sandbox === $current) {
+    fwrite(STDERR, "invalid sandbox name\n");
+    exit(1);
+}
+
+// Until the version bump the file waits in migrations/pending/.
+$file = $root . '/installer/database/migrations/migrate_0.9.10.sql';
+if (!is_file($file)) {
+    $file = $root . '/installer/database/migrations/pending/migrate_0.9.10.sql';
+}
+$migration = (string) file_get_contents($file);
+$schema = (string) file_get_contents($root . '/installer/database/schema.sql');
+if ($migration === '' || preg_match('/CREATE TABLE `libri` \(.*?\) ENGINE=InnoDB[^;]*;/s', $schema, $m) !== 1) {
+    fwrite(STDERR, "migration or libri definition not found\n");
+    exit(1);
+}
+$freshLibri = $m[0];
+$oldLibri = (string) preg_replace('/^\s*(`isbn_set`|KEY `idx_libri_isbn_set`) [^\n]*\n/m', '', $freshLibri);
+
+$db->query("CREATE DATABASE IF NOT EXISTS `{$sandbox}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+$db->select_db($sandbox);
+$t->onCleanup(static function () use ($db, $sandbox, $current): void {
+    $db->select_db($sandbox);
+    $db->query('DROP TABLE IF EXISTS `libri`');
+    $db->select_db($current);
+});
+// libri references tables the sandbox does not need.
+$db->query('SET FOREIGN_KEY_CHECKS = 0');
+
+$install = static function (string $libri) use ($db): void {
+    $db->query('DROP TABLE IF EXISTS `libri`');
+    $db->query($libri);
+};
+$migrate = static function () use ($db, $migration): void {
+    $sql = implode("\n", array_filter(explode("\n", $migration), static fn (string $l): bool => !str_starts_with(trim($l), '--')));
+    foreach (explode(';', $sql) as $statement) {
+        if (trim($statement) !== '') {
+            $result = $db->query($statement);
+            if ($result instanceof mysqli_result) {
+                $result->free();
+            }
+        }
+    }
+};
+$definition = static fn (): string => (string) preg_replace('/ AUTO_INCREMENT=\d+/', '', (string) $db->query('SHOW CREATE TABLE `libri`')->fetch_row()[1]);
+$sorted = static function (string $ddl): array {
+    $lines = array_map(static fn (string $l): string => rtrim(trim($l), ','), explode("\n", $ddl));
+    sort($lines);
+    return $lines;
+};
+
+$t->section('fresh install');
+$install($freshLibri);
+$expected = $definition();
+$t->check(str_contains($expected, '`isbn_set` varchar(20)') && str_contains($expected, 'KEY `idx_libri_isbn_set`'), 'schema.sql has the column and its key');
+$t->check(!str_contains($expected, 'UNIQUE KEY `idx_libri_isbn_set`'), 'the key is not unique');
+
+$t->section('upgrade');
+$install($oldLibri);
+$t->check(!str_contains($definition(), 'isbn_set'), 'the old table has neither');
+$db->query("INSERT INTO libri (titolo, isbn13) VALUES ('Old book', '9788804562627')");
+$oldId = (int) $db->insert_id;
+$migrate();
+$t->check($sorted($definition()) === $sorted($expected), 'the migrated table equals a fresh one', implode(' | ', array_diff($sorted($expected), $sorted($definition()))));
+$columns = array_column($db->query('SHOW COLUMNS FROM libri')->fetch_all(MYSQLI_ASSOC), 'Field');
+$t->check($columns[array_search('isbn_set', $columns, true) - 1] === 'ean', 'the column comes after ean');
+// CI-SOFT-DELETE-EXEMPT: sandbox table, rows made by this test.
+$row = $db->query("SELECT titolo, isbn13, isbn_set FROM libri WHERE id = {$oldId} AND deleted_at IS NULL")->fetch_assoc();
+$t->check($row === ['titolo' => 'Old book', 'isbn13' => '9788804562627', 'isbn_set' => null], 'a stored book is unchanged and has no set ISBN', json_encode($row));
+
+$t->section('what the column is for');
+$db->query("INSERT INTO libri (titolo, isbn_set) VALUES ('Vol. 1', '9780306406157'), ('Vol. 2', '9780306406157')");
+$count = (int) $db->query("SELECT COUNT(*) FROM libri WHERE isbn_set = '9780306406157' AND deleted_at IS NULL")->fetch_row()[0];
+$t->check($count === 2, 'two volumes share the ISBN of the set');
+try {
+    $db->query("INSERT INTO libri (titolo, isbn13) VALUES ('Copy', '9788804562627')");
+    $unique = false;
+} catch (mysqli_sql_exception $e) {
+    $unique = $e->getCode() === 1062;
+}
+$t->check($unique, 'isbn13 is still unique');
+
+$t->section('run again');
+$before = $definition();
+$migrate();
+$count = (int) $db->query("SELECT COUNT(*) FROM libri WHERE isbn_set = '9780306406157' AND deleted_at IS NULL")->fetch_row()[0];
+$t->check($definition() === $before && $count === 2, 'a second run changes nothing');
+$db->query('ALTER TABLE libri DROP KEY idx_libri_isbn_set');
+$migrate();
+$t->check($sorted($definition()) === $sorted($expected), 'a run that stopped after the column gets the key');
+
+$t->finish();

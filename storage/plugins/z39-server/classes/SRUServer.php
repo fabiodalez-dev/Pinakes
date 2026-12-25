@@ -1359,11 +1359,15 @@ class SRUServer
         }
         $escaped = $this->db->real_escape_string($clean);
 
-        if ($relation === '!=') {
-            return "(l.isbn10 <> '{$escaped}' AND l.isbn13 <> '{$escaped}')";
-        }
+        // A multi-volume set is found by the ISBN its volumes share (#427): the
+        // answer is a list. The records do not present it as their own ISBN.
+        $volumes = \App\Support\SharedIsbn::volumeIds($this->db, [$clean], true);
+        $match = "(l.isbn10 = '{$escaped}' OR l.isbn13 = '{$escaped}'"
+            . ($volumes !== [] ? ' OR l.id IN (' . implode(',', $volumes) . ')' : '') . ')';
 
-        return "(l.isbn10 = '{$escaped}' OR l.isbn13 = '{$escaped}')";
+        // "Not this ISBN" is every record the other search leaves out, those
+        // without an ISBN included: a comparison with NULL is not true.
+        return $relation === '!=' ? "(NOT COALESCE({$match}, 0))" : $match;
     }
 
     private function compileNumericClause(string $column, string $relation, string $value): string
@@ -1970,6 +1974,7 @@ class SRUServer
                  WHERE l.deleted_at IS NULL AND {$holdingOnly} AND l.isbn10 <> '' AND l.isbn10 {cmp}",
                 "SELECT l.isbn13 AS term, l.id AS record_id FROM libri l
                  WHERE l.deleted_at IS NULL AND {$holdingOnly} AND l.isbn13 <> '' AND l.isbn13 {cmp}",
+                ...$this->setIsbnTermSources($holdingOnly),
             ],
             'dc.title', 'cql.anywhere' => ["
                 SELECT l.titolo AS term, l.id AS record_id FROM libri l
@@ -1977,6 +1982,35 @@ class SRUServer
             "],
             default => null,
         };
+    }
+
+    /**
+     * The ISBN of a multi-volume set (#427) in both forms, for each of the records
+     * a search by it returns: its volumes and the ones that have it, in any form,
+     * among their own identifiers (SharedIsbn::records()). A set whose volumes are
+     * all hidden from the public catalogue adds no term.
+     *
+     * @return list<string>
+     */
+    private function setIsbnTermSources(string $holdingOnly): array
+    {
+        if (!\App\Support\SharedIsbn::available($this->db)) {
+            return [];
+        }
+        $ten = \App\Support\SharedIsbn::isbn10Sql('v.isbn_set');
+        $upc = "IF(CHAR_LENGTH(v.isbn_set) = 13 AND LEFT(v.isbn_set, 1) = '0', SUBSTRING(v.isbn_set, 2), NULL)";
+        $public = \App\Support\BookVisibility::catalogue($this->db, 'v');
+        $sources = [];
+        foreach (['v.isbn_set', $ten] as $form) {
+            $sources[] = "SELECT {$form} AS term, v.id AS record_id FROM libri v
+                WHERE v.deleted_at IS NULL AND {$public} AND v.isbn_set <> '' AND {$form} {cmp}";
+            foreach (['l.isbn13 = v.isbn_set', "l.isbn10 = {$ten}", 'l.ean = v.isbn_set', "l.ean = {$upc}"] as $own) {
+                $sources[] = "SELECT {$form} AS term, l.id AS record_id FROM libri v
+                    JOIN libri l ON {$own} AND l.deleted_at IS NULL AND {$holdingOnly}
+                    WHERE v.deleted_at IS NULL AND {$public} AND v.isbn_set <> '' AND {$form} {cmp}";
+            }
+        }
+        return $sources;
     }
 
     /**

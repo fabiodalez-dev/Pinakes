@@ -675,6 +675,7 @@ class DesiderataPlugin
             WHERE l.deleted_at IS NULL AND l.is_desiderata=1
             AND NOT EXISTS (SELECT 1 FROM copie c WHERE c.libro_id=l.id)
             AND (l.titolo LIKE ? ESCAPE '!' OR l.isbn13 LIKE ? ESCAPE '!' OR l.isbn10 LIKE ? ESCAPE '!'
+            OR " . \App\Support\SharedIsbn::column($this->db) . " LIKE ? ESCAPE '!'
             OR EXISTS (SELECT 1 FROM libri_autori la JOIN autori a ON a.id=la.autore_id WHERE la.libro_id=l.id AND a.nome LIKE ? ESCAPE '!')
             OR e.nome LIKE ? ESCAPE '!'" . $byJunction . ")
             ORDER BY l.id DESC LIMIT ? OFFSET ?");
@@ -684,9 +685,9 @@ class DesiderataPlugin
         // built above, and a mismatch is a runtime error with no compile-time
         // warning of any kind.
         if ($junction) {
-            $stmt->bind_param('ssssssii', $term, $term, $term, $term, $term, $term, $limit, $offset);
+            $stmt->bind_param('sssssssii', $term, $term, $term, $term, $term, $term, $term, $limit, $offset);
         } else {
-            $stmt->bind_param('sssssii', $term, $term, $term, $term, $term, $limit, $offset);
+            $stmt->bind_param('ssssssii', $term, $term, $term, $term, $term, $term, $limit, $offset);
         }
         $stmt->execute();
         $rows = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
@@ -1061,11 +1062,11 @@ class DesiderataPlugin
             // fires; the false branch is still reachable while BackupManager has
             // reporting switched off during an import.
             try {
-                $stmt = $this->db->prepare("SELECT id, titolo, isbn13, isbn10, is_desiderata FROM libri WHERE deleted_at IS NULL AND (titolo LIKE ? ESCAPE '!' OR isbn13 LIKE ? ESCAPE '!' OR isbn10 LIKE ? ESCAPE '!') ORDER BY titolo, id LIMIT 30");
+                $stmt = $this->db->prepare("SELECT id, titolo, isbn13, isbn10, is_desiderata FROM libri WHERE deleted_at IS NULL AND (titolo LIKE ? ESCAPE '!' OR isbn13 LIKE ? ESCAPE '!' OR isbn10 LIKE ? ESCAPE '!' OR " . \App\Support\SharedIsbn::column($this->db, 'libri') . " LIKE ? ESCAPE '!') ORDER BY titolo, id LIMIT 30");
                 if ($stmt === false) {
                     throw new \RuntimeException($this->db->error);
                 }
-                $stmt->bind_param('sss', $like, $like, $like);
+                $stmt->bind_param('ssss', $like, $like, $like, $like);
                 $stmt->execute();
                 $result = $stmt->get_result();
                 $rows = $result instanceof \mysqli_result ? $result->fetch_all(MYSQLI_ASSOC) : [];
@@ -1843,14 +1844,15 @@ class DesiderataPlugin
         $placeholders = implode(',', array_fill(0, count($list), '?'));
         $normalised = "REPLACE(REPLACE(REPLACE(UPPER(%s), '-', ''), ' ', ''), '.', '')";
         $stmt = $this->db->prepare(
-            'SELECT id, titolo, isbn13, isbn10, is_desiderata FROM libri WHERE deleted_at IS NULL AND ('
+            'SELECT id, titolo, isbn13, isbn10, ' . \App\Support\SharedIsbn::select($this->db, 'libri') . ', is_desiderata FROM libri WHERE deleted_at IS NULL AND ('
+            . \App\Support\SharedIsbn::column($this->db, 'libri') . " IN ($placeholders) OR "
             . "isbn13 IN ($placeholders) OR isbn10 IN ($placeholders) OR "
             . sprintf($normalised, 'isbn13') . " IN ($placeholders) OR "
             . sprintf($normalised, 'isbn10') . " IN ($placeholders)"
             . ') ORDER BY titolo, id LIMIT 50'
         );
         if ($stmt === false) { return []; }
-        $bind = array_merge($list, $list, $list, $list);
+        $bind = array_merge($list, $list, $list, $list, $list);
         $stmt->bind_param(str_repeat('s', count($bind)), ...$bind);
         $stmt->execute();
         $rows = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
@@ -1861,6 +1863,7 @@ class DesiderataPlugin
                 $codes = [
                     \App\Support\IsbnFormatter::clean((string) ($row['isbn13'] ?? '')),
                     \App\Support\IsbnFormatter::clean((string) ($row['isbn10'] ?? '')),
+                    (string) ($row['isbn_set'] ?? ''),
                 ];
                 if (array_intersect($wanted, array_filter($codes)) === []) { continue; }
                 $matches[$offerId][] = $row;

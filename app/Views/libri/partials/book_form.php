@@ -16,6 +16,8 @@ $articleHintState = $articleHintState ?? \App\Support\PeriodicalArticlesHint::AB
 $scaffali = $scaffali ?? [];
 $mensole = $mensole ?? [];
 $libraryThingInstalled = $libraryThingInstalled ?? false;
+// Off until the migration has added the column: what is typed could not be saved.
+$setIsbnAvailable = $setIsbnAvailable ?? true;
 
 $initialAuthors = array_map(static function ($author) {
     return [
@@ -236,6 +238,11 @@ $selectedSeriesType = \App\Support\SeriesLabels::canonical($book['tipo_collana']
               <label for="luogo_pubblicazione" class="form-label"><?= __("Luogo di pubblicazione") ?></label>
               <input id="luogo_pubblicazione" name="luogo_pubblicazione" type="text" maxlength="255" class="form-input" placeholder="<?= htmlspecialchars(__('es. Milano'), ENT_QUOTES, 'UTF-8') ?>" value="<?php echo HtmlHelper::e($book['luogo_pubblicazione'] ?? ''); ?>" />
               <p class="text-xs text-gray-500 mt-1"><?= __("La città indicata sul frontespizio; compare nelle citazioni Chicago e Harvard") ?></p>
+            </div>
+            <div>
+              <label for="isbn_set" class="form-label"><?= __("ISBN dell'opera completa") ?></label>
+              <input id="isbn_set" name="isbn_set" type="text" maxlength="40" class="form-input" value="<?php echo HtmlHelper::e($book['isbn_set'] ?? ''); ?>"<?= $setIsbnAvailable ? '' : ' disabled' ?> aria-describedby="isbn_set_help" />
+              <p id="isbn_set_help" class="text-xs text-gray-500 mt-1"><?= __("Solo per opere in più volumi vendute con un unico ISBN: scrivilo qui in ogni volume. Lascia vuoto per tutti gli altri libri.") ?></p>
             </div>
           </div>
 
@@ -3117,21 +3124,40 @@ function setupEnhancedAutocomplete(inputId, suggestId, fetchUrl, onSelect, onEmp
 
 // Handle duplicate book detection
 async function handleDuplicateBook(existingBook) {
+    // Volumes sold with one ISBN (#427): the record found may be another volume
+    // of the same set, not this book.
+    const setOffer = existingBook.set_offer || null;
+    let asVolume = false;
     const result = await Swal.fire({
         icon: 'warning',
         title: escapeHtml(__('Libro Già Esistente')),
         html: `
-            <p class="mb-4">${escapeHtml(__('Esiste già un libro con lo stesso identificatore (ISBN/EAN).'))}</p>
+            <p class="mb-4">${escapeHtml(existingBook.by_set ? __("Questo codice è l'ISBN di un'opera in più volumi già in catalogo.") : __('Esiste già un libro con lo stesso identificatore (ISBN/EAN).'))}</p>
             <div class="bg-gray-100 p-4 rounded-lg mb-4 text-left">
                 <p class="font-semibold mb-2"><i class="fas fa-book mr-2"></i>${escapeHtml(__('Libro Esistente:'))}</p>
                 <p class="text-gray-700 mb-1"><strong>${escapeHtml(__('ID:'))}</strong> #${existingBook.id}</p>
                 <p class="text-gray-700 mb-1"><strong>${escapeHtml(__('Titolo:'))}</strong> ${escapeHtml(existingBook.title)}</p>
+                ${existingBook.series_number ? `<p class="text-gray-700 mb-1"><strong>${escapeHtml(__('Numero Serie'))}:</strong> ${escapeHtml(existingBook.series_number)}</p>` : ''}
                 ${existingBook.isbn13 ? `<p class="text-gray-700 mb-1"><strong>${escapeHtml(__('ISBN-13:'))}</strong> ${escapeHtml(existingBook.isbn13)}</p>` : ''}
                 ${existingBook.ean ? `<p class="text-gray-700 mb-1"><strong>${escapeHtml(__('EAN:'))}</strong> ${escapeHtml(existingBook.ean)}</p>` : ''}
+                ${existingBook.isbn_set ? `<p class="text-gray-700 mb-1"><strong>${escapeHtml(__("ISBN dell'opera completa"))}:</strong> ${escapeHtml(existingBook.isbn_set)}</p>` : ''}
                 ${existingBook.location ? `<p class="text-gray-700 mb-1"><strong>${escapeHtml(__('Collocazione:'))}</strong> <span class="inline-flex items-center px-2 py-1 bg-blue-100 text-blue-800 rounded-md text-sm"><i class="fas fa-map-marker-alt mr-1"></i>${escapeHtml(existingBook.location)}</span></p>` : `<p class="text-gray-700 mb-1"><strong>${escapeHtml(__('Collocazione:'))}</strong> <span class="text-gray-400">${escapeHtml(__('Non specificata'))}</span></p>`}
             </div>
             <p class="text-sm text-gray-600">${escapeHtml(__('Vuoi aumentare il numero di copie di questo libro?'))}</p>
+            ${setOffer ? `<div class="mt-4 pt-4 border-t border-gray-200">
+                <p class="text-sm text-gray-600 mb-2">${escapeHtml(__("Oppure è un volume diverso, venduto con lo stesso ISBN? Avrà una scheda, copie e prestiti suoi."))}</p>
+                <button type="button" id="duplicateAsVolume" class="btn-secondary"><i class="fas fa-layer-group mr-2"></i>${escapeHtml(__("È un altro volume della stessa opera"))}</button>
+            </div>` : ''}
         `,
+        didOpen: () => {
+            const volumeButton = document.getElementById('duplicateAsVolume');
+            if (volumeButton) {
+                volumeButton.addEventListener('click', () => {
+                    asVolume = true;
+                    Swal.close();
+                });
+            }
+        },
         showCancelButton: true,
         showDenyButton: true,
         confirmButtonText: '<i class="fas fa-plus mr-2"></i>' + escapeHtml(__('Aumenta Copie')),
@@ -3142,7 +3168,16 @@ async function handleDuplicateBook(existingBook) {
         reverseButtons: true
     });
 
-    if (result.isConfirmed) {
+    if (asVolume) {
+        const form = document.getElementById('bookForm');
+        form.querySelector('input[name="isbn_set"]').value = setOffer.isbn_set;
+        // The code names the set from now on: it cannot also be this volume's own.
+        setOffer.clear.forEach((name) => {
+            const field = form.querySelector(`input[name="${name}"]`);
+            if (field) field.value = '';
+        });
+        await submitBookForm(form);
+    } else if (result.isConfirmed) {
         // Show dialog to increase copies
         await increaseCopies(existingBook);
     } else if (result.isDenied) {
@@ -3253,6 +3288,62 @@ async function increaseCopies(book) {
     }
 }
 
+// Send the book form and handle the answer
+async function submitBookForm(form) {
+    // Show loading
+    Swal.fire({
+        title: FORM_MODE === 'edit' ? __('Aggiornamento in corso...') : __('Salvataggio in corso...'),
+        text: __('Attendere prego'),
+        allowOutsideClick: false,
+        showConfirmButton: false,
+        willOpen: () => {
+            Swal.showLoading();
+        }
+    });
+
+    // Submit via fetch to handle duplicate detection
+    try {
+        const formData = new FormData(form);
+        const response = await fetch(form.action, {
+            method: form.method || 'POST',
+            credentials: 'same-origin',
+            // fetch follows the redirect to the record page itself; this
+            // header (kept on the same-origin redirect) tells the layout
+            // not to show and drop the flash messages on that hidden
+            // load, so they appear on the page the browser opens next.
+            headers: { 'X-Pinakes-Fetch-Submit': '1' },
+            body: formData
+        });
+
+        if (response.status === 409) {
+            // Duplicate book found
+            const data = await response.json();
+            await handleDuplicateBook(data.existing_book);
+        } else if (response.ok || response.redirected) {
+            // Success - follow redirect or reload
+            if (response.redirected) {
+                window.location.href = response.url;
+            } else {
+                window.location.href = window.BASE_PATH + '/admin/books';
+            }
+        } else {
+            let message = __('Si è verificato un errore durante il salvataggio.');
+            if (response.status === 400 && response.headers.get('Content-Type')?.includes('application/json')) {
+                const error = await response.json();
+                if (error.error === 'validation' && typeof error.message === 'string') message = error.message;
+            }
+            Swal.fire({ icon: 'error', title: __('Errore'), text: message });
+        }
+    } catch (error) {
+        console.error('Form submission error:', error);
+        Swal.fire({
+            icon: 'error',
+            title: __('Errore'),
+            text: __('Si è verificato un errore di rete.')
+        });
+    }
+}
+
 // Initialize Form Validation
 function initializeFormValidation() {
 
@@ -3291,6 +3382,16 @@ function initializeFormValidation() {
                 icon: 'error',
                 title: __('ISBN13 Non Valido'),
                 text: __('ISBN13 deve contenere esattamente 13 cifre.')
+            });
+            return;
+        }
+
+        const isbnSet = form.querySelector('input[name="isbn_set"]').value.replace(/^\s*ISBN(?:-?1[03])?\s*:?/i, '').replace(/[\p{Pd}\s.\u00AD]/gu, '').toUpperCase();
+        if (isbnSet && !/^(\d{9}[\dX]|\d{8}|\d{12,14})$/.test(isbnSet)) {
+            Swal.fire({
+                icon: 'error',
+                title: __("ISBN dell'opera completa"),
+                text: __("ISBN dell'opera completa non valido: servono 10 o 13 cifre, oppure le cifre del codice a barre.")
             });
             return;
         }
@@ -3385,58 +3486,7 @@ function initializeFormValidation() {
         });
 
         if (result.isConfirmed) {
-            // Show loading
-            Swal.fire({
-                title: FORM_MODE === 'edit' ? __('Aggiornamento in corso...') : __('Salvataggio in corso...'),
-                text: __('Attendere prego'),
-                allowOutsideClick: false,
-                showConfirmButton: false,
-                willOpen: () => {
-                    Swal.showLoading();
-                }
-            });
-
-            // Submit via fetch to handle duplicate detection
-            try {
-                const formData = new FormData(form);
-                const response = await fetch(form.action, {
-                    method: form.method || 'POST',
-                    credentials: 'same-origin',
-                    // fetch follows the redirect to the record page itself; this
-                    // header (kept on the same-origin redirect) tells the layout
-                    // not to show and drop the flash messages on that hidden
-                    // load, so they appear on the page the browser opens next.
-                    headers: { 'X-Pinakes-Fetch-Submit': '1' },
-                    body: formData
-                });
-
-                if (response.status === 409) {
-                    // Duplicate book found
-                    const data = await response.json();
-                    await handleDuplicateBook(data.existing_book);
-                } else if (response.ok || response.redirected) {
-                    // Success - follow redirect or reload
-                    if (response.redirected) {
-                        window.location.href = response.url;
-                    } else {
-                        window.location.href = window.BASE_PATH + '/admin/books';
-                    }
-                } else {
-                    let message = __('Si è verificato un errore durante il salvataggio.');
-                    if (response.status === 400 && response.headers.get('Content-Type')?.includes('application/json')) {
-                        const error = await response.json();
-                        if (error.error === 'validation' && typeof error.message === 'string') message = error.message;
-                    }
-                    Swal.fire({ icon: 'error', title: __('Errore'), text: message });
-                }
-            } catch (error) {
-                console.error('Form submission error:', error);
-                Swal.fire({
-                    icon: 'error',
-                    title: __('Errore'),
-                    text: __('Si è verificato un errore di rete.')
-                });
-            }
+            await submitBookForm(form);
         }
     });
 

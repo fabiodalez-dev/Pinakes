@@ -352,6 +352,12 @@ unset($workspaceHeader);
                                         <td class="px-4 py-3 text-gray-500 text-xs">9788804562627</td>
                                     </tr>
                                     <tr>
+                                        <td class="px-4 py-3"><code class="bg-gray-100 px-2 py-0.5 rounded text-xs">isbn_set</code></td>
+                                        <td class="px-4 py-3"><span class="px-2 py-0.5 bg-gray-100 text-gray-600 text-xs rounded"><?= __("No") ?></span></td>
+                                        <td class="px-4 py-3 text-gray-600"><?= __("ISBN dell'opera completa") ?></td>
+                                        <td class="px-4 py-3 text-gray-500 text-xs">9788804562627</td>
+                                    </tr>
+                                    <tr>
                                         <td class="px-4 py-3"><code class="bg-gray-100 px-2 py-0.5 rounded text-xs">anno_pubblicazione</code></td>
                                         <td class="px-4 py-3"><span class="px-2 py-0.5 bg-gray-100 text-gray-600 text-xs rounded"><?= __("No") ?></span></td>
                                         <td class="px-4 py-3 text-gray-600"><?= __("Anno (YYYY)") ?></td>

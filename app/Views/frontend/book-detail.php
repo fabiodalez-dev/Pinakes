@@ -19,6 +19,7 @@ use App\Support\AuthorName;
  * @var bool $canBorrow Whether user can borrow this book
  * @var bool $userHasActiveWish Whether user has active wishlist item
  * @var array $seriesBooks Other books in the same series (collana)
+ * @var list<array<string, mixed>> $setBooks Other volumes sold under the same ISBN
  * @var string $collana Series/collection name
  * @var int $defaultRequestLoanDays Effective configured default duration for loan requests
  * @var int $maxRequestDays Longest loan the reservation endpoint accepts (max_loan_duration_days)
@@ -1136,6 +1137,7 @@ $pkHasDigitalFiles = $pkDigitalPlayer !== '' || str_contains($pkDigitalButtons, 
                 !empty($book['isbn13']),
                 !empty($book['isbn10']),
                 !empty($book['ean']),
+                !empty($book['isbn_set']),
                 !empty($book['issn']),
                 !empty($bookGenre),
                 !empty($book['lingua']),
@@ -1176,6 +1178,13 @@ $pkHasDigitalFiles = $pkDigitalPlayer !== '' || str_contains($pkDigitalButtons, 
                         <div class="meta-item">
                             <div class="meta-label"><?= ($isMusic || $isFilm) ? __('Barcode') : 'EAN' ?></div>
                             <div class="meta-value"><?= htmlspecialchars($book['ean'], ENT_QUOTES, 'UTF-8') ?></div>
+                        </div>
+                        <?php endif; ?>
+
+                        <?php if (!empty($book['isbn_set'])): ?>
+                        <div class="meta-item">
+                            <div class="meta-label"><?= __("ISBN dell'opera completa") ?></div>
+                            <div class="meta-value" data-isbn-set><?= htmlspecialchars($book['isbn_set'], ENT_QUOTES, 'UTF-8') ?></div>
                         </div>
                         <?php endif; ?>
 
@@ -1373,6 +1382,28 @@ $pkHasDigitalFiles = $pkDigitalPlayer !== '' || str_contains($pkDigitalButtons, 
                 <span class="book-series-number"><?= htmlspecialchars($sb['numero_serie'], ENT_QUOTES, 'UTF-8') ?></span>
                 <?php endif; ?>
                 <span><?= htmlspecialchars($sb['titolo'], ENT_QUOTES, 'UTF-8') ?></span>
+            </a>
+            <?php endforeach; ?>
+        </div>
+    </div>
+</section>
+<?php endif; ?>
+
+<!-- Other volumes of a set sold with one ISBN -->
+<?php if (!empty($setBooks)): ?>
+<section class="py-3 book-series-section" id="book-set-section">
+    <div class="container">
+        <h3 class="book-series-title">
+            <i class="fas fa-layer-group" aria-hidden="true"></i>
+            <?= __("Altri volumi con lo stesso ISBN") ?>
+        </h3>
+        <div class="flex flex-wrap justify-center gap-2">
+            <?php foreach ($setBooks as $setBook): ?>
+            <a href="<?= htmlspecialchars(url(book_path($setBook)), ENT_QUOTES, 'UTF-8') ?>" class="book-series-chip">
+                <?php if (!empty($setBook['numero_serie'])): ?>
+                <span class="book-series-number"><?= htmlspecialchars($setBook['numero_serie'], ENT_QUOTES, 'UTF-8') ?></span>
+                <?php endif; ?>
+                <span><?= htmlspecialchars($setBook['titolo'], ENT_QUOTES, 'UTF-8') ?></span>
             </a>
             <?php endforeach; ?>
         </div>

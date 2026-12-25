@@ -540,7 +540,7 @@ class SeriesRepository
                            MAX(m.numero_serie),
                            l.numero_serie
                        ) AS numero_serie,
-                       l.isbn13, l.isbn10, l.copertina_url,
+                       l.isbn13, l.isbn10, MAX(" . \App\Support\SharedIsbn::column($this->db) . ") AS isbn_set, l.copertina_url,
                        (SELECT " . \App\Support\AuthorName::displaySql('a') . " FROM libri_autori la JOIN autori a ON la.autore_id = a.id
                         WHERE la.libro_id = l.id AND la.ruolo = 'principale' LIMIT 1) AS autore
                   FROM (
@@ -565,7 +565,7 @@ class SeriesRepository
             $stmt->bind_param('is', $collanaId, $name);
         } else {
             $stmt = $this->db->prepare("
-                SELECT l.id, l.titolo, l.numero_serie, l.isbn13, l.isbn10, l.copertina_url,
+                SELECT l.id, l.titolo, l.numero_serie, l.isbn13, l.isbn10, " . \App\Support\SharedIsbn::select($this->db) . ", l.copertina_url,
                        (SELECT " . \App\Support\AuthorName::displaySql('a') . " FROM libri_autori la JOIN autori a ON la.autore_id = a.id
                         WHERE la.libro_id = l.id AND la.ruolo = 'principale' LIMIT 1) AS autore
                   FROM libri l
