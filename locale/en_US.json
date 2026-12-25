@@ -9486,5 +9486,13 @@
   "Prestiti sul proprio account permette a un operatore di registrare prestiti, prenotazioni, restituzioni, rinnovi e movimenti di cassa a proprio nome. Senza questo permesso deve chiederlo a un altro operatore o a un amministratore. Richiede Gestione prestiti; per lo Staff si attiva dalla sua riga.": "Loans on own account lets an operator record loans, reservations, returns, renewals and ledger entries in their own name. Without it, they have to ask another operator or an administrator. It requires Loans management; for Staff it is turned on from the Staff row.",
   "Solo in catalogo": "Catalogue only",
   "Solo desiderati": "Wanted only",
-  "Colonne predefinite": "Default columns"
+  "Colonne predefinite": "Default columns",
+  "ISBN dell'opera completa": "ISBN of the set",
+  "Altri volumi con lo stesso ISBN": "Other volumes with the same ISBN",
+  "Questo codice è l'ISBN di un'opera in più volumi già in catalogo.": "This code is the ISBN of a multi-volume set already in the catalogue.",
+  "ISBN dell'opera completa non valido: servono 10 o 13 cifre, oppure le cifre del codice a barre.": "Invalid ISBN of the set: it takes 10 or 13 digits, or the digits of the barcode.",
+  "Solo per opere in più volumi vendute con un unico ISBN: scrivilo qui in ogni volume. Lascia vuoto per tutti gli altri libri.": "Only for multi-volume sets sold with a single ISBN: enter it here on every volume. Leave empty for all other books.",
+  "Oppure è un volume diverso, venduto con lo stesso ISBN? Avrà una scheda, copie e prestiti suoi.": "Or is it a different volume, sold with the same ISBN? It will have its own record, copies and loans.",
+  "È un altro volume della stessa opera": "It is another volume of the same set",
+  "Riga non importata: più volumi del catalogo hanno questo ISBN e la riga non dice quale. Indica il titolo del volume o il numero di serie.": "Row not imported: several volumes in the catalogue have this ISBN and the row does not say which one. Give the title of the volume or its series number."
 }

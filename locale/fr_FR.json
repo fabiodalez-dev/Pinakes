@@ -9486,5 +9486,13 @@
   "Prestiti sul proprio account permette a un operatore di registrare prestiti, prenotazioni, restituzioni, rinnovi e movimenti di cassa a proprio nome. Senza questo permesso deve chiederlo a un altro operatore o a un amministratore. Richiede Gestione prestiti; per lo Staff si attiva dalla sua riga.": "Emprunts sur son propre compte permet à un opérateur d’enregistrer à son propre nom des emprunts, des réservations, des retours, des prolongations et des mouvements de caisse. Sans ce droit, il doit le demander à un autre opérateur ou à un administrateur. Il nécessite Gestion des emprunts ; pour l’Équipe, il s’active depuis sa ligne.",
   "Solo in catalogo": "Catalogue uniquement",
   "Solo desiderati": "Livres recherchés uniquement",
-  "Colonne predefinite": "Colonnes par défaut"
+  "Colonne predefinite": "Colonnes par défaut",
+  "ISBN dell'opera completa": "ISBN de l'ensemble",
+  "Altri volumi con lo stesso ISBN": "Autres volumes avec le même ISBN",
+  "Questo codice è l'ISBN di un'opera in più volumi già in catalogo.": "Ce code est l'ISBN d'un ouvrage en plusieurs volumes déjà présent au catalogue.",
+  "ISBN dell'opera completa non valido: servono 10 o 13 cifre, oppure le cifre del codice a barre.": "ISBN de l'ensemble non valide : il faut 10 ou 13 chiffres, ou les chiffres du code-barres.",
+  "Solo per opere in più volumi vendute con un unico ISBN: scrivilo qui in ogni volume. Lascia vuoto per tutti gli altri libri.": "Uniquement pour les ouvrages en plusieurs volumes vendus avec un seul ISBN : saisissez-le ici pour chaque volume. Laissez vide pour tous les autres livres.",
+  "Oppure è un volume diverso, venduto con lo stesso ISBN? Avrà una scheda, copie e prestiti suoi.": "Ou s'agit-il d'un autre volume, vendu avec le même ISBN ? Il aura sa propre notice, ses exemplaires et ses prêts.",
+  "È un altro volume della stessa opera": "C'est un autre volume du même ouvrage",
+  "Riga non importata: più volumi del catalogo hanno questo ISBN e la riga non dice quale. Indica il titolo del volume o il numero di serie.": "Ligne non importée : plusieurs volumes du catalogue ont cet ISBN et la ligne n'indique pas lequel. Précisez le titre du volume ou son numéro dans la série."
 }

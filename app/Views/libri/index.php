@@ -952,6 +952,8 @@ document.addEventListener('DOMContentLoaded', function() {
           let isbnHtml = '';
           if (row.isbn13 || row.isbn10) {
             isbnHtml = `<div class="text-xs text-gray-500 mt-0.5 font-mono">${escapeHtml(row.isbn13 || row.isbn10)}</div>`;
+          } else if (row.isbn_set) {
+            isbnHtml = `<div class="text-xs text-gray-500 mt-0.5 font-mono" title="${escapeHtml(window.__('ISBN dell\'opera completa'))}">${escapeHtml(row.isbn_set)}</div>`;
           }
 
           const safeId = parseInt(row.id, 10);

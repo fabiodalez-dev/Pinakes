@@ -9486,5 +9486,13 @@
   "Prestiti sul proprio account permette a un operatore di registrare prestiti, prenotazioni, restituzioni, rinnovi e movimenti di cassa a proprio nome. Senza questo permesso deve chiederlo a un altro operatore o a un amministratore. Richiede Gestione prestiti; per lo Staff si attiva dalla sua riga.": "Prestiti sul proprio account permette a un operatore di registrare prestiti, prenotazioni, restituzioni, rinnovi e movimenti di cassa a proprio nome. Senza questo permesso deve chiederlo a un altro operatore o a un amministratore. Richiede Gestione prestiti; per lo Staff si attiva dalla sua riga.",
   "Solo in catalogo": "Solo in catalogo",
   "Solo desiderati": "Solo desiderati",
-  "Colonne predefinite": "Colonne predefinite"
+  "Colonne predefinite": "Colonne predefinite",
+  "ISBN dell'opera completa": "ISBN dell'opera completa",
+  "Altri volumi con lo stesso ISBN": "Altri volumi con lo stesso ISBN",
+  "Questo codice è l'ISBN di un'opera in più volumi già in catalogo.": "Questo codice è l'ISBN di un'opera in più volumi già in catalogo.",
+  "ISBN dell'opera completa non valido: servono 10 o 13 cifre, oppure le cifre del codice a barre.": "ISBN dell'opera completa non valido: servono 10 o 13 cifre, oppure le cifre del codice a barre.",
+  "Solo per opere in più volumi vendute con un unico ISBN: scrivilo qui in ogni volume. Lascia vuoto per tutti gli altri libri.": "Solo per opere in più volumi vendute con un unico ISBN: scrivilo qui in ogni volume. Lascia vuoto per tutti gli altri libri.",
+  "Oppure è un volume diverso, venduto con lo stesso ISBN? Avrà una scheda, copie e prestiti suoi.": "Oppure è un volume diverso, venduto con lo stesso ISBN? Avrà una scheda, copie e prestiti suoi.",
+  "È un altro volume della stessa opera": "È un altro volume della stessa opera",
+  "Riga non importata: più volumi del catalogo hanno questo ISBN e la riga non dice quale. Indica il titolo del volume o il numero di serie.": "Riga non importata: più volumi del catalogo hanno questo ISBN e la riga non dice quale. Indica il titolo del volume o il numero di serie."
 }

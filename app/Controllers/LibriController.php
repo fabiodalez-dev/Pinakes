@@ -614,6 +614,8 @@ class LibriController
         // Multi-volume: check if this book is a parent work or a volume
         // No INFORMATION_SCHEMA check needed — volumi table is in schema.sql and migrate_0.5.1.sql.
         // If prepare() fails (table missing on unmigrated DB), the if($stmt) guard handles it.
+        // Other volumes sold under the same ISBN (#427)
+        $setVolumes = \App\Support\SharedIsbn::setOf($db, $libro)['others'];
         $volumes = [];
         $parentWork = null;
 
@@ -867,6 +869,123 @@ class LibriController
         );
     }
 
+    /**
+     * The submitted ISBN of the set (#427) in its stored form. A client that does
+     * not send the field (an older app, an API) leaves the stored one alone.
+     *
+     * @param array<string, mixed> $fields
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     * @throws \InvalidArgumentException when it is not an ISBN or a barcode
+     */
+    private function withSetIsbn(array $fields, array $data): array
+    {
+        if (array_key_exists('isbn_set', $data)) {
+            $raw = $data['isbn_set'];
+            $fields['isbn_set'] = \App\Support\SharedIsbn::normalize(is_scalar($raw) ? (string) $raw : null);
+        }
+        return $fields;
+    }
+
+    /**
+     * What the submitted identifiers collide with: the record that has one of them,
+     * as always, or a volume of the set one of them belongs to. The second is not
+     * a conflict for a volume that declares that set, nor for a record that had
+     * the code before this submission.
+     *
+     * @param array<string, mixed>|null $sameIdentifier the record found on the unique columns
+     * @param array<string, mixed> $fields
+     * @param array<string, mixed>|null $current the stored record, on update
+     * @return array<string, mixed>|null the record, with `by_set`
+     */
+    private function identifierConflict(mysqli $db, ?array $sameIdentifier, array $fields, ?array $current = null): ?array
+    {
+        if ($sameIdentifier !== null) {
+            return $sameIdentifier + ['by_set' => false];
+        }
+        $declared = \App\Support\SharedIsbn::canonical((string) (array_key_exists('isbn_set', $fields) ? $fields['isbn_set'] : ($current['isbn_set'] ?? '')));
+        $codes = [];
+        foreach (['isbn13', 'isbn10', 'ean'] as $column) {
+            $code = \App\Support\SharedIsbn::canonical((string) ($fields[$column] ?? ''));
+            if ($code !== null && $code !== $declared
+                && ($current === null || \App\Support\SharedIsbn::ownColumnsWith($current, $code) === [])) {
+                $codes[] = $code;
+            }
+        }
+        $setCode = \App\Support\SharedIsbn::firstSetCode($db, $codes);
+        if ($setCode === null) {
+            return null;
+        }
+        $currentId = (int) ($current['id'] ?? 0);
+        $volumes = array_values(array_filter(
+            \App\Support\SharedIsbn::volumes($db, $setCode),
+            static fn (array $volume): bool => (int) $volume['id'] !== $currentId
+        ));
+        if ($volumes === []) {
+            return null;
+        }
+        // The volume with the submitted title, when there is one: it is the likely duplicate.
+        $title = mb_strtolower((string) ($fields['titolo'] ?? ''), 'UTF-8');
+        $volume = $volumes[0];
+        foreach ($volumes as $candidate) {
+            if (mb_strtolower(\App\Support\HtmlHelper::decode((string) $candidate['titolo']), 'UTF-8') === $title) {
+                $volume = $candidate;
+                break;
+            }
+        }
+        $stmt = $db->prepare('SELECT l.collocazione, l.posizione_progressiva, s.codice AS scaffale_codice, m.numero_livello AS mensola_livello
+            FROM libri l
+            LEFT JOIN scaffali s ON l.scaffale_id = s.id
+            LEFT JOIN mensole m ON l.mensola_id = m.id
+            WHERE l.id = ? AND l.deleted_at IS NULL');
+        $volumeId = (int) $volume['id'];
+        $stmt->bind_param('i', $volumeId);
+        $stmt->execute();
+        $place = $stmt->get_result()->fetch_assoc() ?? [];
+        $stmt->close();
+        return $volume + $place + ['by_set' => true];
+    }
+
+    /**
+     * What the client needs to offer "this is another volume of that set": the
+     * code to put in isbn_set and the submitted fields that hold it, to be
+     * emptied. No offer when the record found belongs to a set with another
+     * ISBN: then the code is that volume's own, and this is a duplicate.
+     *
+     * @param array<string, mixed> $existing
+     * @param array<string, mixed> $fields
+     * @return array{isbn_set: string, by_set: bool, set_offer: array{isbn_set: string, clear: list<string>}|null}
+     */
+    private function setIsbnOffer(mysqli $db, array $existing, array $fields): array
+    {
+        $stored = (string) ($existing['isbn_set'] ?? '');
+        $result = ['isbn_set' => $stored, 'by_set' => (bool) $existing['by_set'], 'set_offer' => null];
+        if (!\App\Support\SharedIsbn::available($db)) {
+            return $result;
+        }
+        $code = null;
+        $clear = [];
+        foreach (['isbn13', 'isbn10', 'ean'] as $column) {
+            $submitted = \App\Support\SharedIsbn::canonical((string) ($fields[$column] ?? ''));
+            if ($submitted === null) {
+                continue;
+            }
+            if ($submitted === $stored || \App\Support\SharedIsbn::ownColumnsWith($existing, $submitted) !== []) {
+                $code ??= $submitted;
+                $clear[] = $column;
+            }
+        }
+        if ($code !== null && ($stored === '' || $stored === $code)) {
+            $result['set_offer'] = ['isbn_set' => $code, 'clear' => $clear];
+        }
+        return $result;
+    }
+
+    private function setIsbnMessage(): string
+    {
+        return __("Questo codice è l'ISBN di un'opera in più volumi già in catalogo.");
+    }
+
     /** @param array<string,string> $codes @return list<string> */
     private function acquireBookIdentifierLocks(mysqli $db, array $codes): array
     {
@@ -1075,6 +1194,13 @@ class LibriController
             }
         }
 
+        try {
+            $fields = $this->withSetIsbn($fields, $data);
+        } catch (\InvalidArgumentException $e) {
+            $response->getBody()->write(json_encode(['error' => 'validation', 'message' => $e->getMessage()], JSON_UNESCAPED_UNICODE));
+            return $response->withStatus(400)->withHeader('Content-Type', 'application/json');
+        }
+
         // Normalize + validate ISSN (canonical format: XXXX-XXXX)
         if (isset($fields['issn'])) {
             try {
@@ -1226,8 +1352,9 @@ class LibriController
                 $types = str_repeat('s', count($allValues) * 3); // 3 fields to check
                 $params = array_merge($allValues, $allValues, $allValues); // Same values for each field
                 $inClause = "({$placeholders})";
+                $setIsbnColumn = \App\Support\SharedIsbn::select($db);
 
-                $sql = "SELECT l.id, l.titolo, l.isbn10, l.isbn13, l.ean, l.collocazione, l.scaffale_id, l.mensola_id, l.posizione_progressiva,
+                $sql = "SELECT l.id, l.titolo, l.isbn10, l.isbn13, l.ean, {$setIsbnColumn}, l.collocazione, l.scaffale_id, l.mensola_id, l.posizione_progressiva,
                         s.codice as scaffale_codice, m.numero_livello as mensola_livello
                         FROM libri l
                         LEFT JOIN scaffali s ON l.scaffale_id = s.id
@@ -1240,7 +1367,7 @@ class LibriController
                 $stmt = $db->prepare($sql);
                 $stmt->bind_param($types, ...$params);
                 $stmt->execute();
-                $dup = $stmt->get_result()->fetch_assoc();
+                $dup = $this->identifierConflict($db, $stmt->get_result()->fetch_assoc(), $fields);
                 if ($dup) {
                     // Build location string
                     $location = '';
@@ -1254,7 +1381,7 @@ class LibriController
                     // Return JSON with duplicate book info for frontend to handle
                     $response->getBody()->write(json_encode([
                         'error' => 'duplicate',
-                        'message' => __('Esiste già un libro con lo stesso identificatore (ISBN/EAN).'),
+                        'message' => $dup['by_set'] ? $this->setIsbnMessage() : __('Esiste già un libro con lo stesso identificatore (ISBN/EAN).'),
                         'existing_book' => [
                             'id' => (int) $dup['id'],
                             'title' => (string) ($dup['titolo'] ?? ''),
@@ -1262,7 +1389,7 @@ class LibriController
                             'isbn13' => (string) ($dup['isbn13'] ?? ''),
                             'ean' => (string) ($dup['ean'] ?? ''),
                             'location' => $location
-                        ]
+                        ] + $this->setIsbnOffer($db, $dup, $fields)
                     ], JSON_UNESCAPED_UNICODE));
                     return $response->withStatus(409)->withHeader('Content-Type', 'application/json');
                 }
@@ -1737,6 +1864,13 @@ class LibriController
             }
         }
 
+        try {
+            $fields = $this->withSetIsbn($fields, $data);
+        } catch (\InvalidArgumentException $e) {
+            $response->getBody()->write(json_encode(['error' => 'validation', 'message' => $e->getMessage()], JSON_UNESCAPED_UNICODE));
+            return $response->withStatus(400)->withHeader('Content-Type', 'application/json');
+        }
+
         // Normalize + validate ISSN on update (same logic as create)
         if (isset($fields['issn'])) {
             try {
@@ -1945,8 +2079,9 @@ class LibriController
                 $types = str_repeat('s', count($allValues) * 3) . 'i'; // 3 fields + book id
                 $params = array_merge($allValues, $allValues, $allValues, [$id]);
                 $inClause = "({$placeholders})";
+                $setIsbnColumn = \App\Support\SharedIsbn::select($db);
 
-                $sql = "SELECT l.id, l.titolo, l.isbn10, l.isbn13, l.ean, l.collocazione,
+                $sql = "SELECT l.id, l.titolo, l.isbn10, l.isbn13, l.ean, {$setIsbnColumn}, l.collocazione,
                                s.codice AS scaffale_codice, m.numero_livello AS mensola_livello, l.posizione_progressiva
                         FROM libri l
                         LEFT JOIN scaffali s ON l.scaffale_id = s.id
@@ -1960,7 +2095,7 @@ class LibriController
                 $stmt = $db->prepare($sql);
                 $stmt->bind_param($types, ...$params);
                 $stmt->execute();
-                $dup = $stmt->get_result()->fetch_assoc();
+                $dup = $this->identifierConflict($db, $stmt->get_result()->fetch_assoc(), $fields, $currentBook);
                 if ($dup) {
                     // Build location string
                     $location = '';
@@ -1974,7 +2109,7 @@ class LibriController
                     // Return JSON with duplicate book info for frontend to handle
                     $response->getBody()->write(json_encode([
                         'error' => 'duplicate',
-                        'message' => __('Esiste già un altro libro con lo stesso identificatore (ISBN/EAN).'),
+                        'message' => $dup['by_set'] ? $this->setIsbnMessage() : __('Esiste già un altro libro con lo stesso identificatore (ISBN/EAN).'),
                         'existing_book' => [
                             'id' => (int) $dup['id'],
                             'title' => (string) ($dup['titolo'] ?? ''),
@@ -1982,7 +2117,7 @@ class LibriController
                             'isbn13' => (string) ($dup['isbn13'] ?? ''),
                             'ean' => (string) ($dup['ean'] ?? ''),
                             'location' => $location
-                        ]
+                        ] + $this->setIsbnOffer($db, $dup, $fields)
                     ], JSON_UNESCAPED_UNICODE));
                     return $response->withStatus(409)->withHeader('Content-Type', 'application/json');
                 }

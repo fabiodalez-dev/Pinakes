@@ -9486,5 +9486,13 @@
   "Prestiti sul proprio account permette a un operatore di registrare prestiti, prenotazioni, restituzioni, rinnovi e movimenti di cassa a proprio nome. Senza questo permesso deve chiederlo a un altro operatore o a un amministratore. Richiede Gestione prestiti; per lo Staff si attiva dalla sua riga.": "Ausleihen auf das eigene Konto erlaubt einer Bedienperson, Ausleihen, Vormerkungen, Rückgaben, Verlängerungen und Kontobewegungen auf den eigenen Namen zu erfassen. Ohne dieses Recht muss sie eine andere Bedienperson oder eine Administratorin bzw. einen Administrator darum bitten. Es erfordert Ausleihverwaltung; für Mitarbeiter wird es in deren Zeile aktiviert.",
   "Solo in catalogo": "Nur Katalog",
   "Solo desiderati": "Nur Wunschbücher",
-  "Colonne predefinite": "Standardspalten"
+  "Colonne predefinite": "Standardspalten",
+  "ISBN dell'opera completa": "ISBN des Gesamtwerks",
+  "Altri volumi con lo stesso ISBN": "Weitere Bände mit derselben ISBN",
+  "Questo codice è l'ISBN di un'opera in più volumi già in catalogo.": "Dieser Code ist die ISBN eines mehrbändigen Werks, das bereits im Katalog ist.",
+  "ISBN dell'opera completa non valido: servono 10 o 13 cifre, oppure le cifre del codice a barre.": "Ungültige ISBN des Gesamtwerks: 10 oder 13 Ziffern oder die Ziffern des Barcodes sind erforderlich.",
+  "Solo per opere in più volumi vendute con un unico ISBN: scrivilo qui in ogni volume. Lascia vuoto per tutti gli altri libri.": "Nur für mehrbändige Werke, die mit einer einzigen ISBN verkauft werden: hier bei jedem Band eintragen. Bei allen anderen Büchern leer lassen.",
+  "Oppure è un volume diverso, venduto con lo stesso ISBN? Avrà una scheda, copie e prestiti suoi.": "Oder ist es ein anderer Band, der mit derselben ISBN verkauft wird? Er erhält einen eigenen Datensatz, eigene Exemplare und Ausleihen.",
+  "È un altro volume della stessa opera": "Es ist ein weiterer Band desselben Werks",
+  "Riga non importata: più volumi del catalogo hanno questo ISBN e la riga non dice quale. Indica il titolo del volume o il numero di serie.": "Zeile nicht importiert: Mehrere Bände im Katalog haben diese ISBN und die Zeile gibt nicht an, welcher gemeint ist. Geben Sie den Titel des Bandes oder die Bandnummer an."
 }

@@ -80,6 +80,17 @@ class PublicApiController
             $types .= 's';
         }
 
+        // The answer is a list: a code that is the ISBN of a multi-volume set
+        // returns its volumes, each with the code in isbn_set (#427).
+        if (\App\Support\SharedIsbn::available($db)) {
+            $setCodes = array_values(array_unique(array_filter(array_map(\App\Support\SharedIsbn::canonical(...), [$ean, $isbn13, $isbn10]))));
+            if ($setCodes !== []) {
+                $conditions[] = 'l.isbn_set IN (' . implode(',', array_fill(0, count($setCodes), '?')) . ')';
+                array_push($params, ...$setCodes);
+                $types .= str_repeat('s', count($setCodes));
+            }
+        }
+
         // Quoted value = exact spelling, accents included (#501).
         $authorCond = ($author !== null && $author !== '')
             ? \App\Support\ExactSearch::filterCondition(['a.nome', 'a.pseudonimo'], $author)
@@ -112,6 +123,7 @@ class PublicApiController
                 l.isbn10,
                 l.isbn13,
                 l.ean,
+                " . \App\Support\SharedIsbn::select($db) . ",
                 l.issn,
                 l.data_acquisizione,
                 l.data_pubblicazione,
@@ -204,6 +216,7 @@ class PublicApiController
                 'isbn10' => $row['isbn10'],
                 'isbn13' => $row['isbn13'],
                 'ean' => $row['ean'],
+                'isbn_set' => $row['isbn_set'],
                 'issn' => $row['issn'],
                 'data_acquisizione' => $row['data_acquisizione'],
                 'data_pubblicazione' => $row['data_pubblicazione'],

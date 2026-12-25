@@ -410,6 +410,9 @@ class BookRepository
         if ($this->hasColumn('ean')) {
             $addField('ean', 's', $ean);
         }
+        if ($this->hasColumn('isbn_set')) {
+            $addField('isbn_set', 's', self::nullIfBlank($data['isbn_set'] ?? null));
+        }
         $addField('genere_id', 'i', $genere_id_val);
         if ($hasSottogenere) {
             $addField('sottogenere_id', 'i', $sottogenere_id_val);
@@ -874,6 +877,9 @@ class BookRepository
         }
         if ($this->hasColumn('edizione')) {
             $addSet('edizione', 's', $data['edizione'] ?? null);
+        }
+        if ($this->hasColumn('isbn_set') && array_key_exists('isbn_set', $data)) {
+            $addSet('isbn_set', 's', self::nullIfBlank($data['isbn_set']));
         }
         if ($this->hasColumn('luogo_pubblicazione') && array_key_exists('luogo_pubblicazione', $data)) {
             $addSet('luogo_pubblicazione', 's', self::nullIfBlank($data['luogo_pubblicazione']));
@@ -1681,7 +1687,10 @@ class BookRepository
                 $cols['numero_pagine'] = $validated;
             }
         }
-        if ($this->hasColumn('ean') && !isset($cols['ean']) && !empty($data['scraped_ean'])) {
+        // Not the ISBN of the set: a volume that has it as isbn_set must not take it
+        // back from the online service, the column is unique (#427).
+        if ($this->hasColumn('ean') && !isset($cols['ean']) && !empty($data['scraped_ean'])
+            && (empty($data['isbn_set']) || \App\Support\SharedIsbn::canonical((string) $data['scraped_ean']) !== \App\Support\SharedIsbn::canonical((string) $data['isbn_set']))) {
             $cols['ean'] = (string) $data['scraped_ean'];
         }
         if ($this->hasColumn('data_pubblicazione') && !isset($cols['data_pubblicazione']) && !empty($data['scraped_pub_date'])) {
