@@ -83,6 +83,18 @@ final class LoanStatistics
     }
 
     /**
+     * SQL condition: $column falls in the twelve calendar months from
+     * yearStart(). Closed at both ends, so that every section counts the same
+     * loans: a pickup confirmed early can have its date in the next month.
+     */
+    public static function withinYear(string $column): string
+    {
+        $start = self::yearStart();
+        $end = (new \DateTimeImmutable($start))->modify('+12 months')->format('Y-m-d');
+        return "{$column} >= '{$start}' AND {$column} < '{$end}'";
+    }
+
+    /**
      * Loans per month over the last twelve calendar months (mese = Y-m), oldest
      * first, a month without loans with zero.
      *
@@ -96,7 +108,7 @@ final class LoanStatistics
                 DATE_FORMAT(data_prestito, '%Y-%m') as mese,
                 COUNT(*) as totale_prestiti
             FROM prestiti
-            WHERE data_prestito >= '{$start}' AND stato IN (" . self::circulated() . ")
+            WHERE " . self::withinYear('data_prestito') . " AND stato IN (" . self::circulated() . ")
             GROUP BY DATE_FORMAT(data_prestito, '%Y-%m')
         "), 'totale_prestiti', 'mese');
         $rows = [];

@@ -40,8 +40,8 @@ $book = static function (string $label, string $series = '', ?string $number = n
 $t->section('loan figures');
 $first = (new DateTimeImmutable(DateHelper::today()))->modify('first day of this month');
 $id = $book('Never lent');
-$reader = (int) $db->query('SELECT id FROM utenti ORDER BY id LIMIT 1')->fetch_row()[0];
-$loan = static function (string $state, string $date) use ($db, $id, $reader): void {
+$reader = 0;
+$loan = static function (string $state, string $date) use ($db, $id, &$reader): void {
     $active = (int) in_array($state, ['pendente', 'prenotato', 'da_ritirare', 'in_corso', 'in_ritardo'], true);
     $db->query("INSERT INTO prestiti (libro_id, utente_id, data_prestito, data_scadenza, stato, attivo) VALUES ({$id}, {$reader}, '{$date}', '{$date}', '{$state}', {$active})");
 };
@@ -50,6 +50,8 @@ $totals = static fn (): array => array_map('intval', array_column(LoanStatistics
 // Everything below is rolled back: the figures are read on these loans alone.
 $db->begin_transaction();
 $db->query('DELETE FROM prestiti');
+$db->query("INSERT INTO utenti (codice_tessera, nome, cognome, email, password, tipo_utente, stato, email_verificata) VALUES ('ST{$t->run}', 'Stat', 'Reader', 'stat-{$t->run}@example.invalid', 'x', 'standard', 'attivo', 1)");
+$reader = (int) $db->insert_id;
 foreach (['annullato', 'scaduto', 'pendente', 'prenotato', 'da_ritirare'] as $state) {
     $loan($state, DateHelper::today());
 }
@@ -67,19 +69,22 @@ $db->query('DELETE FROM prestiti');
 $loan('restituito', $first->modify('-11 months')->format('Y-m-d'));
 $loan('restituito', $first->modify('-11 months')->modify('-1 day')->format('Y-m-d'));
 $loan('restituito', $first->format('Y-m-d'));
+$loan('in_corso', $first->modify('+1 month')->format('Y-m-d'));
 $months = [];
 for ($i = 11; $i >= 0; $i--) {
     $months[$first->modify("-{$i} months")->format('Y-m')] = in_array($i, [0, 11], true) ? 1 : 0;
 }
 $t->check($totals() === $months, 'twelve calendar months, the first one whole and the empty ones with zero', json_encode($totals()));
 $media = array_sum(array_column(StatisticsSections::loansByMediaType($db), 'totale'));
-$t->check($media === 2, 'the loans per material cover the same months', (string) $media);
+$t->check($media === 2, 'the loans per material cover the same months, at both ends', (string) $media);
+$patrons = StatisticsSections::loansByPatronType($db);
+$t->check($patrons === null || array_sum(array_column($patrons['rows'], 'value')) === 2, 'and so do those per patron type', json_encode($patrons));
 $db->rollback();
 
 $t->section('parent work from a series');
 $series = "{$prefix} Series";
 $ids = [];
-foreach (['One' => '1', 'Two' => '02', 'Twelve' => '12', 'Bis' => '12bis', 'Special' => 'Special', 'Huge' => '99999999', 'None' => null] as $label => $number) {
+foreach (['One' => '1', 'Two' => '02', 'Twelve' => '12', 'Bis' => '12bis', 'Zeros' => '0000000014', 'Special' => 'Special', 'Huge' => '99999999', 'None' => null] as $label => $number) {
     $ids[$label] = $book($label, $series, $number === null ? null : (string) $number);
 }
 $request = (new ServerRequestFactory())->createServerRequest('POST', '/admin/series/parent')
@@ -87,10 +92,21 @@ $request = (new ServerRequestFactory())->createServerRequest('POST', '/admin/ser
 unset($_SESSION['success_message'], $_SESSION['error_message']);
 (new \App\Controllers\CollaneController())->createParentWork($request, (new ResponseFactory())->createResponse(), $db);
 $volumes = array_map('intval', array_column($db->query('SELECT volume_id, numero_volume FROM volumi WHERE volume_id IN (' . implode(',', $ids) . ')')->fetch_all(MYSQLI_ASSOC), 'numero_volume', 'volume_id'));
-$t->check(count($volumes) === 7, 'every book is a volume', json_encode([$volumes, $_SESSION['error_message'] ?? null]));
+$t->check(count($volumes) === 8, 'every book is a volume', json_encode([$volumes, $_SESSION['error_message'] ?? null]));
 $t->check(($volumes[$ids['One']] ?? 0) === 1 && ($volumes[$ids['Two']] ?? 0) === 2 && ($volumes[$ids['Twelve']] ?? 0) === 12, 'whole numbers stay', json_encode($volumes));
-$t->check(count(array_unique($volumes)) === 7 && min($volumes ?: [0]) >= 1, 'the others get a free number, no two alike', json_encode($volumes));
+$t->check(($volumes[$ids['Zeros']] ?? 0) === 14, 'also behind many zeros', json_encode($volumes));
+$t->check(count(array_unique($volumes)) === 8 && min($volumes ?: [0]) >= 1, 'the others get a free number, no two alike', json_encode($volumes));
 $message = (string) ($_SESSION['success_message'] ?? '');
 $t->check(str_contains($message, '12bis') && str_contains($message, 'Special') && str_contains($message, '99999999'), 'and the message names them', $message);
+
+$full = array_map(static fn (int $n): array => ['numero_serie' => (string) $n], range(1, 65535));
+$t->check(\App\Controllers\CollaneController::volumeNumbers($full)[65534] === 65535, 'the last number a volume can have is used');
+$stopped = false;
+try {
+    \App\Controllers\CollaneController::volumeNumbers([...$full, ['numero_serie' => 'Special']]);
+} catch (\DomainException) {
+    $stopped = true;
+}
+$t->check($stopped, 'and there is no number after it: refused, not cut down to one already taken');
 
 $t->finish();

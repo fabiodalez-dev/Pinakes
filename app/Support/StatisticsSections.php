@@ -73,7 +73,7 @@ final class StatisticsSections
                 FROM prestiti p
                 JOIN libri l ON l.id = p.libro_id AND l.deleted_at IS NULL
                 WHERE p.stato IN ({$states})
-                  AND p.data_prestito >= '" . LoanStatistics::yearStart() . "'
+                  AND " . LoanStatistics::withinYear('p.data_prestito') . "
                 GROUP BY COALESCE(NULLIF(l.tipo_media, ''), 'libro')";
         $counts = [];
         $res = $db->query($sql);
@@ -128,7 +128,7 @@ final class StatisticsSections
                 JOIN libri l ON l.id = p.libro_id AND l.deleted_at IS NULL
                 LEFT JOIN utenti u ON u.id = p.utente_id
                 WHERE p.stato IN ({$states})
-                  AND p.data_prestito >= '" . LoanStatistics::yearStart() . "'
+                  AND " . LoanStatistics::withinYear('p.data_prestito') . "
                 GROUP BY COALESCE(u.tipologia_id, {$defaultId})";
         $counts = [];
         $res = $db->query($sql);
