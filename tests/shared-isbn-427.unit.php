@@ -140,4 +140,41 @@ $t->check($x->codes($two['id'])['isbn_set'] === null, 'an emptied field is clear
 $log = $db->query("SELECT COUNT(*) FROM log_modifiche WHERE tabella = 'libri' AND record_id = {$two['id']} AND CONCAT_WS(' ', dati_precedenti, dati_nuovi) LIKE '%isbn\\_set%'")->fetch_row()[0];
 $t->check((int) $log > 0, 'the change is in the activity log');
 
+$t->section('lists that answer with many books');
+$code = $x->isbn13(40);
+$series = $x->title('Lists');
+$listed = [
+    $x->book('Listed 1', ['isbn13' => $code, 'collana' => $series, 'numero_serie' => '1']),
+    $x->book('Listed 2', ['isbn_set' => $code, 'collana' => $series, 'numero_serie' => '2']),
+];
+$inSeries = (new \App\Models\SeriesRepository($db))->getBooksForSeries($series);
+$t->check(array_map(\App\Support\SharedIsbn::displayCode(...), $inSeries) === [$code, $code], 'the page of a series shows it on every volume', json_encode($inSeries));
+
+foreach (glob($t->root . '/storage/plugins/z39-server/classes/Exceptions/*.php') ?: [] as $file) {
+    require_once $file;
+}
+require_once $t->root . '/storage/plugins/z39-server/classes/CQLParser.php';
+require_once $t->root . '/storage/plugins/z39-server/classes/SRUServer.php';
+$sru = (new ReflectionClass(\Z39Server\SRUServer::class))->newInstanceWithoutConstructor();
+(new ReflectionProperty($sru, 'db'))->setValue($sru, $db);
+$sruIds = static function (string $relation, string $value) use ($sru, $db): array {
+    $clause = (new ReflectionMethod($sru, 'compileIsbnClause'))->invoke($sru, $relation, $value);
+    return array_map('intval', array_column($db->query("SELECT l.id FROM libri l WHERE {$clause} AND l.deleted_at IS NULL ORDER BY l.id")->fetch_all(MYSQLI_ASSOC), 'id'));
+};
+$t->check($sruIds('=', $code) === $listed && $sruIds('=', $x->isbn10(40)) === [$listed[1]], 'SRU: an ISBN search finds every volume', json_encode([$sruIds('=', $code), $sruIds('=', $x->isbn10(40))]));
+
+require_once $t->root . '/storage/plugins/book-club/src/Repo.php';
+$picked = (new \App\Plugins\BookClub\Repo($db))->searchCatalog($code);
+$t->check(array_map('intval', array_column($picked, 'id')) === $listed, 'the book club picker lists every volume', json_encode($picked));
+
+require_once $t->root . '/storage/plugins/desiderata/DesiderataPlugin.php';
+$desiderata = new \DesiderataPlugin($db, new \App\Support\HookManager($db));
+$desiderata->ensureSchema();
+$answer = $desiderata->catalogueSearch((new \Slim\Psr7\Factory\ServerRequestFactory())->createServerRequest('GET', '/x')->withQueryParams(['q' => $code]), new \Slim\Psr7\Response());
+$rows = json_decode((string) $answer->getBody(), true);
+$rows = $rows['data'] ?? $rows;
+$t->check(array_map('intval', array_column((array) $rows, 'id')) === $listed, 'the donation picker too', json_encode($rows));
+$db->query('UPDATE libri SET is_desiderata = 1 WHERE deleted_at IS NULL AND id = ' . $listed[1]);
+$t->check(array_map('intval', array_column($desiderata->wanted($code), 'id')) === [$listed[1]], 'and the list of wanted books', json_encode(array_column($desiderata->wanted($code), 'id')));
+
 $t->finish();

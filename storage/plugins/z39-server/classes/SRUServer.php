@@ -1359,11 +1359,18 @@ class SRUServer
         }
         $escaped = $this->db->real_escape_string($clean);
 
+        // A multi-volume set is found by the ISBN its volumes share (#427): the
+        // answer is a list. The records do not present it as their own ISBN.
+        $set = \App\Support\SharedIsbn::canonical($clean);
+        $inSet = $set !== null && \App\Support\SharedIsbn::available($this->db)
+            ? "l.isbn_set = '" . $this->db->real_escape_string($set) . "'"
+            : null;
+
         if ($relation === '!=') {
             return "(l.isbn10 <> '{$escaped}' AND l.isbn13 <> '{$escaped}')";
         }
 
-        return "(l.isbn10 = '{$escaped}' OR l.isbn13 = '{$escaped}')";
+        return "(l.isbn10 = '{$escaped}' OR l.isbn13 = '{$escaped}'" . ($inSet !== null ? " OR {$inSet}" : '') . ')';
     }
 
     private function compileNumericClause(string $column, string $relation, string $value): string

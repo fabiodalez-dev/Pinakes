@@ -57,7 +57,13 @@ final class SharedIsbn
     /** The column for a SELECT list, NULL under the same name before the migration. */
     public static function select(\mysqli $db, string $alias = 'l'): string
     {
-        return self::available($db) ? "{$alias}.isbn_set" : 'NULL AS isbn_set';
+        return self::column($db, $alias) . ' AS isbn_set';
+    }
+
+    /** The column for a condition; NULL, which matches nothing, before the migration. */
+    public static function column(\mysqli $db, string $alias = 'l'): string
+    {
+        return self::available($db) ? "{$alias}.isbn_set" : 'NULL';
     }
 
     /**

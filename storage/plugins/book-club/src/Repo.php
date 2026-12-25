@@ -1514,11 +1514,11 @@ class Repo
                         AND la.ruolo IN ('principale', 'co-autore')) AS autori
                FROM libri l
               WHERE l.deleted_at IS NULL
-                AND (l.titolo LIKE ? OR l.isbn13 LIKE ? OR l.isbn10 LIKE ?)
+                AND (l.titolo LIKE ? OR l.isbn13 LIKE ? OR l.isbn10 LIKE ? OR " . \App\Support\SharedIsbn::column($this->db) . " LIKE ?)
               ORDER BY l.titolo ASC
               LIMIT ?",
-            'sssi',
-            [$like, $like, $like, max(1, min(25, $limit))]
+            'ssssi',
+            [$like, $like, $like, $like, max(1, min(25, $limit))]
         );
     }
 
