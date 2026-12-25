@@ -572,6 +572,18 @@ class ApiBookScraperPlugin
             throw new \Exception('Richiesta HTTP fallita (timeout o errore di rete)');
         }
 
+        return $this->readApiResponse((int) $httpCode, (string) $response, $isbn);
+    }
+
+    /** The book in an answer of the API; null when the API does not know the code. */
+    private function readApiResponse(int $httpCode, string $response, string $isbn): ?array
+    {
+        // "Not found" is an answer, not a failure: the other sources go on.
+        if ($httpCode === 404) {
+            $this->log('warning', "ISBN non trovato: $isbn", ['isbn' => $isbn]);
+            return null;
+        }
+
         if ($httpCode !== 200) {
             throw new \Exception("HTTP $httpCode: Errore chiamata API");
         }
@@ -584,6 +596,11 @@ class ApiBookScraperPlugin
 
         if (json_last_error() !== JSON_ERROR_NONE) {
             throw new \Exception("Errore parsing JSON: " . json_last_error_msg());
+        }
+
+        // Decoded, a list is an array too: only the text tells [] from {}.
+        if (!is_array($jsonData) || !str_starts_with(ltrim($response), '{')) {
+            throw new \Exception('Risposta API non valida: atteso un oggetto JSON');
         }
 
         return $this->mapApiResponse($jsonData, $isbn);
@@ -625,6 +642,8 @@ class ApiBookScraperPlugin
             'description' => $data['description'] ?? $data['descrizione'] ?? null,
             'cover_url' => $data['cover_url'] ?? $data['copertina_url'] ?? $data['image'] ?? null,
             'series' => $data['series'] ?? $data['collana'] ?? null,
+            // The volume number says nothing without its series.
+            'numero_serie' => (string) self::text($data['series'] ?? $data['collana'] ?? null) === '' ? null : self::text($data['series_number'] ?? $data['numero_serie'] ?? null),
             'format' => $data['format'] ?? $data['formato'] ?? null,
             'tipo_media' => $data['tipo_media'] ?? null,
             'price' => $data['price'] ?? $data['prezzo'] ?? null,
@@ -672,29 +691,23 @@ class ApiBookScraperPlugin
      */
     private function parseAuthors(array $data): array
     {
-        $authors = [];
-
-        if (isset($data['authors']) && is_array($data['authors'])) {
-            foreach ($data['authors'] as $author) {
-                if (is_string($author)) {
-                    $authors[] = ['name' => $author];
-                } elseif (is_array($author) && isset($author['name'])) {
-                    $authors[] = $author;
+        // One name or a list of them; each name alone or in an object. Names come out,
+        // as from the other sources: the merger compares them with theirs.
+        foreach (['authors', 'author', 'autori', 'autore'] as $key) {
+            $value = $data[$key] ?? null;
+            $authors = [];
+            foreach (is_array($value) && array_is_list($value) ? $value : [$value] as $author) {
+                $name = is_array($author) ? ($author['name'] ?? $author['nome'] ?? null) : $author;
+                if (is_string($name) && trim($name) !== '') {
+                    $authors[] = trim($name);
                 }
             }
-        } elseif (isset($data['author']) && is_string($data['author'])) {
-            $authors[] = ['name' => $data['author']];
-        } elseif (isset($data['autori']) && is_array($data['autori'])) {
-            foreach ($data['autori'] as $autore) {
-                if (is_string($autore)) {
-                    $authors[] = ['name' => $autore];
-                }
+            if ($authors !== []) {
+                return $authors;
             }
-        } elseif (isset($data['autore']) && is_string($data['autore'])) {
-            $authors[] = ['name' => $data['autore']];
         }
 
-        return $authors;
+        return [];
     }
 
     /**

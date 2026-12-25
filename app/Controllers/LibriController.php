@@ -16,7 +16,7 @@ class LibriController
 {
     /**
      * Centralized whitelist of allowed domains for external cover image downloads
-     * Used by both downloadExternalCover() and isUrlAllowed()
+     * Used by both downloadExternalCover() and isUrlAllowed(), through coverSourceAllowed()
      */
     private const COVER_ALLOWED_DOMAINS = [
         // Google Books
@@ -82,10 +82,91 @@ class LibriController
         return false;
     }
 
+    /** A cover address for the log, without what may be secret: credentials, query, fragment. */
+    private static function urlForLog(string $url): string
+    {
+        $parts = parse_url($url);
+        if (!\is_array($parts) || !isset($parts['host'])) {
+            return '(invalid URL)';
+        }
+        return ($parts['scheme'] ?? '') . '://' . $parts['host']
+            . (isset($parts['port']) ? ':' . $parts['port'] : '') . ($parts['path'] ?? '');
+    }
+
+    /**
+     * Whether a cover may be fetched from this URL: a host of the lists above, or any
+     * other host over plain https. The second case is a library's own API server, or its
+     * CDN, whose name no list can hold; CoverController accepts the same hosts for the
+     * covers of the bulk enrichment and of the CSV import. What keeps the server away
+     * from internal addresses is SsrfGuard, which checks and pins the IP on every hop.
+     */
+    private static function coverSourceAllowed(string $url): bool
+    {
+        $parts = parse_url($url);
+        $host = \is_array($parts) ? strtolower((string) ($parts['host'] ?? '')) : '';
+        if ($host === '') {
+            return false;
+        }
+        if (self::coverHostAllowed($host)) {
+            return true;
+        }
+        if (strtolower((string) ($parts['scheme'] ?? '')) !== 'https'
+            || (int) ($parts['port'] ?? 443) !== 443
+            || isset($parts['user']) || isset($parts['pass'])) {
+            return false;
+        }
+        $ip = trim($host, '[]');
+        if (filter_var($ip, FILTER_VALIDATE_IP) !== false) {
+            return \App\Support\SsrfGuard::isPublicIp($ip);
+        }
+        // a name without a dot is a machine of the local network
+        return str_contains($host, '.');
+    }
+
     /**
      * Maximum file size for cover downloads (5MB)
      */
     private const MAX_COVER_SIZE = 5 * 1024 * 1024;
+
+    /** Largest cover decoded with GD, as in CoverController: a decoded image takes about 4 bytes a pixel. */
+    private const MAX_COVER_PIXELS = 20_000_000;
+
+    /** The file downloadExternalCover() wrote during this request. */
+    private ?string $downloadedCover = null;
+
+    /** The address downloadExternalCover() could not fetch, or refused for its size, during this request. */
+    private ?string $unreachableCover = null;
+
+    /** Running out of memory is fatal and cannot be caught: the size is read from the header first. */
+    private static function coverFitsInMemory(string $bytes): bool
+    {
+        $info = @getimagesizefromstring($bytes);
+        return $info !== false && $info[0] > 0 && $info[1] > 0 && $info[0] * $info[1] <= self::MAX_COVER_PIXELS;
+    }
+
+    /** Refuse a cover with too many pixels, for handleCoverUrl() too: it would store the bytes as they are. */
+    private function coverTooLarge(string $url, string $bytes): bool
+    {
+        if (self::coverFitsInMemory($bytes)) {
+            return false;
+        }
+        SecureLogger::warning('Cover not saved locally: too many pixels to process', ['url' => self::urlForLog($url)]);
+        $this->unreachableCover = $url;
+        return true;
+    }
+
+    /** A source outside the lists is accepted because it is https: no redirect may leave it. */
+    private static function coverNeedsHttps(string $url): bool
+    {
+        return !self::coverHostAllowed(strtolower((string) parse_url($url, PHP_URL_HOST)));
+    }
+
+    /** Remove the cover written for a save that is then refused: no book points at it. */
+    private function discardDownloadedCover(): void
+    {
+        $this->deleteLocalCoverFile((string) $this->downloadedCover);
+        $this->downloadedCover = null;
+    }
 
     /**
      * Default values for LibraryThing fields (27 unique fields)
@@ -176,10 +257,11 @@ class LibriController
         $parsedUrl = parse_url($url);
         $host = strtolower($parsedUrl['host'] ?? '');
 
-        // Initial host: wide cover allow-list (exact + suffix). The real SSRF
-        // boundary is the public-IP check after each request, not this list.
-        if (!self::coverHostAllowed($host)) {
-            \App\Support\SecureLogger::warning('Cover download from non-whitelisted domain', ['url' => $url, 'host' => $host]);
+        $logUrl = self::urlForLog($url);
+
+        // The real SSRF boundary is the public-IP check on each hop, not this test.
+        if (!self::coverSourceAllowed($url)) {
+            \App\Support\SecureLogger::warning('Cover download from a source that is not allowed', ['url' => $logUrl, 'host' => $host]);
             return $url; // Return original URL if domain not allowed
         }
 
@@ -189,9 +271,10 @@ class LibriController
             // size cap and image validation (App\Support\SsrfGuard). This is what lets
             // the cover allow-list stay wide (issue #173) without an SSRF: a wide host
             // can still never make the server reach an internal/reserved IP, on any hop.
-            $fetched = \App\Support\SsrfGuard::fetchImage($url, self::MAX_COVER_SIZE);
+            $fetched = \App\Support\SsrfGuard::fetchImage($url, self::MAX_COVER_SIZE, httpsOnly: self::coverNeedsHttps($url));
             if ($fetched === null) {
-                \App\Support\SecureLogger::warning('Cover not saved locally: SSRF-safe fetch blocked or failed', ['url' => $url]);
+                \App\Support\SecureLogger::warning('Cover not saved locally: SSRF-safe fetch blocked or failed', ['url' => $logUrl]);
+                $this->unreachableCover = $url;
                 return $url; // keep the original URL when we cannot safely localise it
             }
             [$imageData, $mimeType] = $fetched;
@@ -216,11 +299,15 @@ class LibriController
             $filename = 'copertina_' . uniqid('', true) . '.' . $extension;
             $filepath = $uploadDir . '/' . $filename;
 
+            if ($this->coverTooLarge($url, $imageData)) {
+                return $url;
+            }
+
             // Create image resource and save
             $image = imagecreatefromstring($imageData);
             if ($image === false) {
                 SecureLogger::warning('Cover image processing failed: imagecreatefromstring returned false', [
-                    'url' => $url,
+                    'url' => $logUrl,
                     'data_length' => strlen($imageData),
                 ]);
                 return $url;
@@ -234,7 +321,7 @@ class LibriController
 
             if (!$saveResult) {
                 SecureLogger::warning('Cover image save failed', [
-                    'url' => $url,
+                    'url' => $logUrl,
                     'filepath' => $filepath,
                     'extension' => $extension,
                 ]);
@@ -242,12 +329,12 @@ class LibriController
             }
 
             chmod($filepath, 0644);
-            \App\Support\SecureLogger::info('Cover downloaded successfully', ['url' => $url, 'local' => $filename]);
+            \App\Support\SecureLogger::info('Cover downloaded successfully', ['url' => $logUrl, 'local' => $filename]);
 
-            return $this->getCoversUrlPath() . '/' . $filename;
+            return $this->downloadedCover = $this->getCoversUrlPath() . '/' . $filename;
 
         } catch (\Throwable $e) {
-            \App\Support\SecureLogger::error('Cover download exception', ['url' => $url, 'error' => $e->getMessage()]);
+            \App\Support\SecureLogger::error('Cover download exception', ['url' => $logUrl, 'error' => $e->getMessage()]);
             return $url; // Return original URL on any error
         }
     }
@@ -1119,6 +1206,7 @@ class LibriController
                 $lockKeys = $this->acquireBookIdentifierLocks($db, $codes);
             } catch (\Throwable $e) {
                 SecureLogger::error('LibriController::store identifier lock failed: ' . $e->getMessage());
+                $this->discardDownloadedCover();
                 $response->getBody()->write(json_encode([
                     'error' => 'lock_error',
                     'message' => __('Errore interno durante acquisizione lock.')
@@ -1162,6 +1250,7 @@ class LibriController
                         $location = $dup['collocazione'];
                     }
 
+                    $this->discardDownloadedCover();
                     // Return JSON with duplicate book info for frontend to handle
                     $response->getBody()->write(json_encode([
                         'error' => 'duplicate',
@@ -1769,6 +1858,11 @@ class LibriController
             $fields['copertina_url'] = null;
         } elseif ($fields['copertina_url'] === '' || $fields['copertina_url'] === null) {
             $fields['copertina_url'] = null;
+        } elseif (($_FILES['copertina']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE
+            && strpos((string) $fields['copertina_url'], '/uploads/copertine/') !== 0) {
+            // A file chosen in this submit wins over the scraped cover, also when it
+            // is then refused: the book keeps the cover it has.
+            $fields['copertina_url'] = $this->currentCoverUrl($db, $id) ?: null;
         } else {
             // Auto-download external cover URLs
             $originalCoverUrl = (string) $fields['copertina_url'];
@@ -1788,14 +1882,14 @@ class LibriController
                 && $fields['copertina_url'] !== ''
                 && strpos($fields['copertina_url'], '/uploads/copertine/') !== 0) {
                 // #F006: downloadExternalCover() returned a RAW external URL — the
-                // download failed (non-whitelisted domain / SSRF block / HTTP/network
+                // download failed (source not allowed / SSRF block / HTTP/network
                 // error). Never repoint the book to a possibly-dead remote URL: keep
                 // the existing cover. A whitelisted scraped_cover_url, if present,
                 // still gets its own SSRF-guarded fetch via handleCoverUrl() below;
                 // if that can't fetch either, the current working cover stays.
-                $fields['copertina_url'] = ($currentBook['copertina_url'] ?? '') !== ''
-                    ? (string) $currentBook['copertina_url']
-                    : null;
+                // Read again: the download may have taken seconds, and somebody else may
+                // have replaced the cover, and deleted the old file, in the meantime.
+                $fields['copertina_url'] = $this->currentCoverUrl($db, $id) ?: null;
             }
         }
 
@@ -1834,6 +1928,7 @@ class LibriController
                 $lockKeys = $this->acquireBookIdentifierLocks($db, $codes);
             } catch (\Throwable $e) {
                 SecureLogger::error('LibriController::update identifier lock failed: ' . $e->getMessage());
+                $this->discardDownloadedCover();
                 $_SESSION['error_message'] = __('Errore del server. Riprova.');
                 return $response->withHeader('Location', url('/admin/books/edit/' . $id))->withStatus(302);
             }
@@ -1875,6 +1970,7 @@ class LibriController
                         $location = $dup['collocazione'];
                     }
 
+                    $this->discardDownloadedCover();
                     // Return JSON with duplicate book info for frontend to handle
                     $response->getBody()->write(json_encode([
                         'error' => 'duplicate',
@@ -2189,9 +2285,12 @@ class LibriController
 
         // Case 2: absolute URL
         if (strpos($url, 'http') === 0) {
-            // If it points to our own uploads path, just persist the relative path
+            // If it points to our own uploads path, just persist the relative path.
+            // Only on this site: another server may have a folder of the same name,
+            // and its picture has to be downloaded like any other.
             $path = parse_url($url, PHP_URL_PATH) ?: '';
-            if ($path && (strpos($path, '/uploads/copertine/') === 0 || strpos($path, 'uploads/copertine/') === 0)) {
+            $ownHost = \App\Support\SsrfGuard::hostOf(\App\Support\HtmlHelper::getBaseUrl());
+            if ($path && $ownHost !== '' && \App\Support\SsrfGuard::hostOf($url) === $ownHost && (strpos($path, '/uploads/copertine/') === 0 || strpos($path, 'uploads/copertine/') === 0)) {
                 if (strpos($path, '/') !== 0) {
                     $path = '/' . $path;
                 }
@@ -2199,6 +2298,11 @@ class LibriController
                 $stmt->bind_param('si', $path, $bookId);
                 $stmt->execute();
                 $this->logCoverDebug('handleCoverUrl.absolute.local', ['bookId' => $bookId, 'stored' => $path]);
+                return;
+            }
+
+            // Already tried by downloadExternalCover() for this same save.
+            if ($url === $this->unreachableCover) {
                 return;
             }
 
@@ -2210,7 +2314,7 @@ class LibriController
             // re-checked, and a 2 MB cap enforced while streaming. The old check
             // (a single A record and the bare private/reserved filter_var flags)
             // let those ranges through and resolved the host again inside cURL.
-            $fetched = \App\Support\SsrfGuard::fetchImage($url, 2 * 1024 * 1024);
+            $fetched = \App\Support\SsrfGuard::fetchImage($url, 2 * 1024 * 1024, httpsOnly: self::coverNeedsHttps($url));
             if ($fetched === null) {
                 $this->logCoverDebug('handleCoverUrl.security.fetch_refused', ['bookId' => $bookId, 'url' => $url]);
                 return;
@@ -2532,7 +2636,7 @@ class LibriController
 
     /**
      * Security: Validate URL against whitelist for external image downloads
-     * Uses centralized COVER_ALLOWED_DOMAINS constant
+     * Uses coverSourceAllowed(), as downloadExternalCover() does
      */
     private function isUrlAllowed(string $url): bool
     {
@@ -2559,7 +2663,7 @@ class LibriController
             return false;
         }
 
-        return self::coverHostAllowed(strtolower($host));
+        return self::coverSourceAllowed($url);
     }
 
     /**

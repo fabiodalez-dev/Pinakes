@@ -111,6 +111,12 @@ class BookDataMerger
 
             $existingValue = $merged[$key] ?? null;
 
+            // The volume number belongs to the series it came with. $merged may already
+            // hold the new series at this point: the comparison is with $existing.
+            if ($key === 'numero_serie' && !self::sameSeries($existing, $new)) {
+                continue;
+            }
+
             // Handle cover image specially - select best quality
             if ($key === 'image' || $key === 'cover' || $key === 'copertina_url') {
                 // The cover may come from another source than the one that opened
@@ -332,6 +338,30 @@ class BookDataMerger
         $merged = array_filter($merged, fn($v) => !self::isEmpty($v));
 
         return array_values($merged);
+    }
+
+    /**
+     * Text as the book form gets it: valid UTF-8, no MARC-8 control characters, single spaces.
+     * MARC-8 uses NSB (0x88, 0x98) and NSE (0x89, 0x9C) for non-sorting blocks.
+     */
+    public static function cleanText(string $text): string
+    {
+        // Ensure valid UTF-8 first (replace invalid sequences before regex)
+        $text = mb_scrub($text, 'UTF-8');
+        // Remove C1 control characters (0x80-0x9F) including MARC-8 NSB/NSE markers
+        $text = preg_replace('/[\x{0080}-\x{009F}]/u', '', $text) ?? $text;
+        // Collapse multiple whitespace into single space and trim
+        return trim(preg_replace('/\s+/u', ' ', $text) ?? $text);
+    }
+
+    /** False when both sources name a series and it is not the same one. */
+    private static function sameSeries(array $a, array $b): bool
+    {
+        $name = static function (array $data): string {
+            $series = $data['series'] ?? $data['collana'] ?? '';
+            return is_string($series) ? mb_strtolower(self::cleanText($series)) : '';
+        };
+        return $name($a) === '' || $name($b) === '' || $name($a) === $name($b);
     }
 
     /**

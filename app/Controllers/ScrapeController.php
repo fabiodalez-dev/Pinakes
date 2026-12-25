@@ -118,12 +118,7 @@ class ScrapeController
         if ($text === null || $text === '') {
             return '';
         }
-        // Ensure valid UTF-8 first (replace invalid sequences before regex)
-        $text = mb_scrub($text, 'UTF-8');
-        // Remove C1 control characters (0x80-0x9F) including MARC-8 NSB/NSE markers
-        $text = preg_replace('/[\x{0080}-\x{009F}]/u', '', $text) ?? $text;
-        // Collapse multiple whitespace into single space and trim
-        return trim(preg_replace('/\s+/u', ' ', $text) ?? $text);
+        return \App\Support\BookDataMerger::cleanText($text);
     }
 
     /**
@@ -168,7 +163,12 @@ class ScrapeController
 
         // Normalize authors array
         if (isset($data['authors']) && is_array($data['authors'])) {
-            $data['authors'] = array_map(fn($a) => $this->normalizeText((string)$a), $data['authors']);
+            // A source may send names or objects with a "name" (API Book Scraper does):
+            // cast to string, an object would become the author "Array".
+            $data['authors'] = array_values(array_filter(array_map(function ($a): string {
+                $name = is_array($a) ? ($a['name'] ?? null) : $a;
+                return is_string($name) ? $this->normalizeText($name) : '';
+            }, $data['authors']), static fn(string $a): bool => $a !== ''));
         }
         // Editors: one name or a list (SBN, SRU and Open Library send a list)
         // Only names are kept: a number, a nested list or an object is not one.

@@ -359,7 +359,7 @@ class BulkEnrichmentService
             $stmt = $this->db->prepare("
                 SELECT isbn13, isbn10, ean, copertina_url, descrizione,
                        editore_id, anno_pubblicazione, lingua, numero_pagine,
-                       parole_chiave, collana
+                       parole_chiave, collana, numero_serie
                 FROM libri
                 WHERE id = ? AND deleted_at IS NULL
             ");
@@ -508,12 +508,24 @@ class BulkEnrichmentService
 
             // Series / collection
             $series = '';
+            $seriesNumber = trim((string) ($book['numero_serie'] ?? ''));
             if (empty($book['collana']) && !empty($scraped['series'] ?? $scraped['collana'] ?? '')) {
                 $series = (string) ($scraped['series'] ?? $scraped['collana'] ?? '');
                 $sets[] = 'collana = ?';
                 $types .= 's';
                 $values[] = $series;
                 $fieldsUpdated[] = 'collana';
+
+                // The number says nothing without its series: only the two together.
+                $scrapedNumber = $scraped['numero_serie'] ?? null;
+                $scrapedNumber = is_string($scrapedNumber) || is_int($scrapedNumber) ? trim((string) $scrapedNumber) : '';
+                if ($seriesNumber === '' && $scrapedNumber !== '' && mb_strlen($scrapedNumber) <= 50) {
+                    $seriesNumber = $scrapedNumber;
+                    $sets[] = 'numero_serie = ?';
+                    $types .= 's';
+                    $values[] = $seriesNumber;
+                    $fieldsUpdated[] = 'numero_serie';
+                }
             }
 
             $scrapedAuthors = (!empty($scraped['authors']) && is_array($scraped['authors'])) ? $scraped['authors'] : [];
@@ -529,16 +541,62 @@ class BulkEnrichmentService
                 $fieldsUpdated[] = 'autori';
             } else {
 
-            // Execute UPDATE
-            $sql = 'UPDATE libri SET ' . implode(', ', $sets) . ' WHERE id = ? AND deleted_at IS NULL';
-            $types .= 'i';
-            $values[] = $bookId;
-
             // CR R8 #1: wrap UPDATE + series sync in a single transaction so a
             // sync failure rolls back the libri.collana write — otherwise we
             // commit the legacy varchar but leave libri_collane orphaned.
             $this->db->begin_transaction();
             try {
+                // The sources take seconds to answer: what a cataloguer saved
+                // meanwhile stays, so the row is read again, locked this time.
+                $lockStmt = $this->db->prepare('
+                    SELECT copertina_url, descrizione, editore_id, anno_pubblicazione, lingua,
+                           numero_pagine, parole_chiave, collana, numero_serie
+                    FROM libri
+                    WHERE id = ? AND deleted_at IS NULL
+                    FOR UPDATE
+                ');
+                if ($lockStmt === false) {
+                    throw new \RuntimeException('Failed to prepare the locking read: ' . $this->db->error);
+                }
+                $lockStmt->bind_param('i', $bookId);
+                $lockStmt->execute();
+                $current = $lockStmt->get_result()->fetch_assoc();
+                $lockStmt->close();
+                if (!$current) {
+                    $this->db->rollback();
+                    $this->discardDownloadedCover($downloadedCover);
+                    $result['status'] = 'not_found';
+                    return $result;
+                }
+                $currentNumber = trim((string) ($current['numero_serie'] ?? ''));
+                $keptTypes = '';
+                foreach ($sets as $i => $set) {
+                    $column = strstr($set, ' ', true);
+                    $filled = match ($column) {
+                        'descrizione_plain' => !empty($current['descrizione']),
+                        // the number belongs to the series it came with
+                        'numero_serie' => $currentNumber !== '' || !empty($current['collana']),
+                        default => !empty($current[$column]),
+                    };
+                    if ($filled) {
+                        unset($sets[$i], $values[$i]);
+                        $fieldsUpdated = array_values(array_diff($fieldsUpdated, [$column]));
+                    } else {
+                        $keptTypes .= $types[$i];
+                    }
+                }
+                if (!in_array('numero_serie', $fieldsUpdated, true)) {
+                    $seriesNumber = $currentNumber;
+                }
+                if (!in_array('copertina_url', $fieldsUpdated, true)) {
+                    $this->discardDownloadedCover($downloadedCover);
+                    $downloadedCover = null;
+                }
+
+                if ($sets !== []) {
+                $sql = 'UPDATE libri SET ' . implode(', ', $sets) . ' WHERE id = ? AND deleted_at IS NULL';
+                $types = $keptTypes . 'i';
+                $values = [...array_values($values), $bookId];
                 $updateStmt = $this->db->prepare($sql);
                 if ($updateStmt === false) {
                     $this->db->rollback();
@@ -563,6 +621,7 @@ class BulkEnrichmentService
                     return $result; // status stays 'error'
                 }
                 $updateStmt->close();
+                } // end of the UPDATE (some column still empty)
 
                 // REG-1 (review): if we just populated a series name, sync the
                 // collane / libri_collane rows so admin views and detail-page
@@ -572,7 +631,7 @@ class BulkEnrichmentService
                     (new \App\Models\SeriesRepository($this->db))->syncBookMemberships(
                         $bookId,
                         $series,
-                        null,
+                        $seriesNumber !== '' ? $seriesNumber : null,
                         null
                     );
                 }
@@ -602,6 +661,10 @@ class BulkEnrichmentService
             // Handle authors (via libri_autori junction table) — only if book has no authors
             if ($scrapedAuthors !== [] && $this->enrichAuthorsIfEmpty($bookId, $scrapedAuthors) > 0) {
                 $fieldsUpdated[] = 'autori';
+            }
+            if ($fieldsUpdated === []) {
+                $result['status'] = 'skipped'; // everything was filled in meanwhile
+                return $result;
             }
 
             // Rebuild the denormalized FULLTEXT search_index now that both the

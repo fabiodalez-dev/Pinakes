@@ -207,6 +207,46 @@ try {
     $names = array_column($db->query("SELECT a.nome FROM libri_autori la JOIN autori a ON a.id = la.autore_id WHERE la.libro_id = {$authorless}")->fetch_all(MYSQLI_ASSOC), 'nome');
     $check($names === ['Natalia Ginzburg'], 'the scraped author is saved although no book field changed', json_encode($names));
     $check($result['status'] === 'enriched', 'and the book is reported as enriched, not skipped', json_encode($result));
+
+    // (c) The number in the series arrives with the series, never without it.
+    $answer = ['title' => 'T', 'description' => 'D', 'series' => 'Oscar', 'numero_serie' => '12'];
+    $number = static fn (int $id): array => [
+        (string) ($book($id)['numero_serie'] ?? ''),
+        (string) ($db->query("SELECT numero_serie FROM libri_collane WHERE libro_id = {$id}")->fetch_row()[0] ?? ''),
+    ];
+    $service = new BulkEnrichmentService($db, null, $scraperFor($answer));
+    $seriesless = $mkBook('No series yet', ['isbn13' => '9780000000088']);
+    $service->enrichBook($seriesless);
+    $check($number($seriesless) === ['12', '12'], 'the series number is saved with the series', json_encode($number($seriesless)));
+    $numbered = $mkBook('Number typed by hand', ['isbn13' => '9780000000095', 'numero_serie' => '7']);
+    $service->enrichBook($numbered);
+    $check($number($numbered) === ['7', '7'], 'a number already there is not replaced', json_encode($number($numbered)));
+    $other = $mkBook('Another series', ['isbn13' => '9780000000101', 'collana' => 'Mine']);
+    $service->enrichBook($other);
+    $check((string) ($book($other)['numero_serie'] ?? '') === '', 'nor is one added to a series of one\'s own');
+
+    // (d) The sources take seconds to answer, and a cataloguer may save the
+    // book meanwhile: what they typed stays, the rest is still filled in.
+    $typedMeanwhile = static function (string $title, string $isbn, string $set, array $extra = []) use ($db, $mkBook, $answer, $writingDownloader): array {
+        $id = $mkBook($title, ['isbn13' => $isbn]);
+        $service = new BulkEnrichmentService($db, $writingDownloader, static function (string $code) use ($db, $id, $set, $answer, $extra): array {
+            $db->query("UPDATE libri SET {$set} WHERE id = {$id} AND deleted_at IS NULL");
+            return $extra + $answer;
+        });
+        return [$id, $service->enrichBook($id)];
+    };
+    [$raced] = $typedMeanwhile('Number typed meanwhile', '9780000000118', "numero_serie = '7'");
+    $check($number($raced) === ['7', '7'], 'a number typed while the sources answered is kept', json_encode($number($raced)));
+    $check((string) ($book($raced)['descrizione'] ?? '') === 'D', 'and the empty fields are still filled');
+    [$raced] = $typedMeanwhile('Series typed meanwhile', '9780000000125', "collana = 'Mine'");
+    $row = $book($raced);
+    $check([$row['collana'], (string) $row['numero_serie']] === ['Mine', ''], 'a series typed meanwhile is kept, without the number of the other one', json_encode([$row['collana'], $row['numero_serie']]));
+    $before = count($madeFiles);
+    [$raced, $result] = $typedMeanwhile('Everything typed meanwhile', '9780000000132', "copertina_url = '/uploads/copertine/mine.jpg', descrizione = 'Mine', collana = 'Mine'", ['image' => 'https://example.test/d.jpg']);
+    $row = $book($raced);
+    $check([$row['copertina_url'], $row['descrizione']] === ['/uploads/copertine/mine.jpg', 'Mine'], 'so are a cover and a description', json_encode([$row['copertina_url'], $row['descrizione']]));
+    $check(isset($madeFiles[$before]) && !is_file($madeFiles[$before]), 'the cover downloaded for nothing is removed');
+    $check($result['status'] === 'skipped' && $result['fields_updated'] === [], 'and the book is not reported as enriched', json_encode($result));
 } finally {
     $db->query('DROP TRIGGER IF EXISTS d3_enrich_boom');
     foreach ($madeFiles as $f) {
