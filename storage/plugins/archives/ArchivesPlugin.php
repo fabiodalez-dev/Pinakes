@@ -5748,11 +5748,15 @@ class ArchivesPlugin
         return in_array($value, ['unclassified', 'cataloguing', 'completed'], true) ? $value : null;
     }
 
+    private const MAX_IMPORT_TREE_PASSES = 20;
+
     /**
      * Put the imported units under the parents their records name. A move can
      * be impossible only until another one is made (the file turns two levels
      * of the tree on record around), so what would close a loop is tried again
-     * as long as something moves. Two imports at once take turns: each could
+     * as long as something moves, from the other end each time (a branch turned
+     * around is done in two passes), and not more than MAX_IMPORT_TREE_PASSES
+     * times. Two imports at once take turns: each could
      * otherwise make one half of a loop. Returns what to tell the user.
      *
      * @param list<array{0:int, 1:string, 2:array{0:string, 1:string}}> $children
@@ -5773,8 +5777,9 @@ class ArchivesPlugin
             return [__('Le unità sono state importate, ma un altro import sta modificando la gerarchia: ripeti l\'import per collegarle alle unità superiori.')];
         }
         $warnings = [];
+        $refused = [];
         try {
-            do {
+            foreach (range(1, self::MAX_IMPORT_TREE_PASSES) as $_) {
                 $before = count($children);
                 $loops = [];
                 $refused = [];
@@ -5790,8 +5795,11 @@ class ArchivesPlugin
                         $warnings[] = $problem['message'];
                     }
                 }
-                $children = $loops;
-            } while ($children !== [] && count($children) < $before);
+                if ($loops === [] || count($loops) === $before) {
+                    break;
+                }
+                $children = array_reverse($loops);
+            }
         } finally {
             $this->releaseImportTreeLock($lock);
         }

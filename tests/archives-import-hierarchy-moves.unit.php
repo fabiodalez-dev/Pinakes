@@ -42,6 +42,19 @@ foreach (['B first' => ['B', 'A'], 'A first' => ['A', 'B']] as $label => $order)
     $t->check(!str_contains($page, 'discendenti'), "{$label}: nothing is reported");
 }
 
+// A whole branch turned around, more levels than the passes allowed.
+$ids = [];
+foreach (range(1, 30) as $n) {
+    $ids[$n] = $t->unit("-L{$n}", ['level' => 'file', 'parent_id' => $ids[$n - 1] ?? null]);
+}
+$children = [];
+foreach (range(1, 29) as $n) {
+    $children[] = [$ids[$n], "{$t->tag}-L{$n}", ['PINAKES', "{$t->tag}-L" . ($n + 1)]];
+}
+$children[] = [$ids[30], "{$t->tag}-L30", ['PINAKES', "{$t->tag}-R"]];
+$t->same([], $t->call('linkImportedParents', $children), 'a branch of 30 levels is turned around');
+$t->same($ids[2], $parentOf('-L1'), 'its top is now at the bottom');
+
 // A loop in the file: one link is made, the one that closes it is reported.
 $put('-B', $a);
 $put('-A', $r);
