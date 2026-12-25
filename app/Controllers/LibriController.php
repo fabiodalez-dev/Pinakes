@@ -134,7 +134,7 @@ class LibriController
     /** The file downloadExternalCover() wrote during this request. */
     private ?string $downloadedCover = null;
 
-    /** The address downloadExternalCover() could not fetch during this request. */
+    /** The address downloadExternalCover() could not fetch, or refused for its size, during this request. */
     private ?string $unreachableCover = null;
 
     /** Running out of memory is fatal and cannot be caught: the size is read from the header first. */
@@ -142,6 +142,23 @@ class LibriController
     {
         $info = @getimagesizefromstring($bytes);
         return $info !== false && $info[0] > 0 && $info[1] > 0 && $info[0] * $info[1] <= self::MAX_COVER_PIXELS;
+    }
+
+    /** Refuse a cover with too many pixels, for handleCoverUrl() too: it would store the bytes as they are. */
+    private function coverTooLarge(string $url, string $bytes): bool
+    {
+        if (self::coverFitsInMemory($bytes)) {
+            return false;
+        }
+        SecureLogger::warning('Cover not saved locally: too many pixels to process', ['url' => self::urlForLog($url)]);
+        $this->unreachableCover = $url;
+        return true;
+    }
+
+    /** A source outside the lists is accepted because it is https: no redirect may leave it. */
+    private static function coverNeedsHttps(string $url): bool
+    {
+        return !self::coverHostAllowed(strtolower((string) parse_url($url, PHP_URL_HOST)));
     }
 
     /** Remove the cover written for a save that is then refused: no book points at it. */
@@ -254,7 +271,7 @@ class LibriController
             // size cap and image validation (App\Support\SsrfGuard). This is what lets
             // the cover allow-list stay wide (issue #173) without an SSRF: a wide host
             // can still never make the server reach an internal/reserved IP, on any hop.
-            $fetched = \App\Support\SsrfGuard::fetchImage($url, self::MAX_COVER_SIZE);
+            $fetched = \App\Support\SsrfGuard::fetchImage($url, self::MAX_COVER_SIZE, httpsOnly: self::coverNeedsHttps($url));
             if ($fetched === null) {
                 \App\Support\SecureLogger::warning('Cover not saved locally: SSRF-safe fetch blocked or failed', ['url' => $logUrl]);
                 $this->unreachableCover = $url;
@@ -282,8 +299,7 @@ class LibriController
             $filename = 'copertina_' . uniqid('', true) . '.' . $extension;
             $filepath = $uploadDir . '/' . $filename;
 
-            if (!self::coverFitsInMemory($imageData)) {
-                SecureLogger::warning('Cover not saved locally: too many pixels to process', ['url' => $logUrl]);
+            if ($this->coverTooLarge($url, $imageData)) {
                 return $url;
             }
 
@@ -2298,7 +2314,7 @@ class LibriController
             // re-checked, and a 2 MB cap enforced while streaming. The old check
             // (a single A record and the bare private/reserved filter_var flags)
             // let those ranges through and resolved the host again inside cURL.
-            $fetched = \App\Support\SsrfGuard::fetchImage($url, 2 * 1024 * 1024);
+            $fetched = \App\Support\SsrfGuard::fetchImage($url, 2 * 1024 * 1024, httpsOnly: self::coverNeedsHttps($url));
             if ($fetched === null) {
                 $this->logCoverDebug('handleCoverUrl.security.fetch_refused', ['bookId' => $bookId, 'url' => $url]);
                 return;

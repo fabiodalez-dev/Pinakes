@@ -103,6 +103,7 @@ $both = $normalize->invoke($scrape, $merge(['authors' => ['Primo Levi']], ['auth
 $check(($both['authors'] ?? null) === ['Primo Levi', 'Italo Calvino', 'Elsa Morante'], 'every author of the server is kept after another source sent names');
 $check(!isset($merge(['series' => 'Series A'], ['series' => 'Series B', 'series_number' => 3])['numero_serie']), 'the number of one series is not given to another');
 $check(($merge(['series' => 'Series A'], ['series' => ' series a ', 'series_number' => 3])['numero_serie'] ?? null) === '3', 'the number of the same series is');
+$check(($merge(['series' => 'Oscar Moderni'], ['series' => "Oscar \u{a0} Moderni", 'series_number' => 12])['numero_serie'] ?? null) === '12', 'spaces inside the name do not make it another series');
 $check(($merge(['publisher' => 'E'], ['series' => 'Series B', 'series_number' => 3])['numero_serie'] ?? null) === '3', 'and that of a series nobody else named');
 $check(!isset($map(['title' => 'T', 'series' => '  ', 'series_number' => 3])['numero_serie']), 'a blank series is no series');
 
@@ -122,6 +123,23 @@ $download->invoke($controller, $gone);
 $first = $refusals();
 $check($first > $before, 'the first attempt is made');
 $check($writes($gone) === 0 && $refusals() === $first, 'the second step of the same save does not try again');
+
+// 2f-bis. a scan refused for its pixels is not fetched again by the second step, which has no such limit
+$huge = 'https://huge.library.invalid/c.png';
+$tooLarge = new ReflectionMethod($controller, 'coverTooLarge');
+$check($tooLarge->invoke($controller, $huge, $png(1200, 1800)) === false, 'an ordinary cover goes on');
+$check($tooLarge->invoke($controller, $huge, $png(7000, 7000)) === true, 'a scan with too many pixels is refused');
+$logged = static fn(): int => substr_count((string) @file_get_contents($log), 'huge.library.invalid"');
+$before = $logged();
+$check($writes($huge) === 0 && $logged() === $before, 'and the second step of the same save does not fetch it');
+
+// 2f-ter. a source outside the list was accepted because it is https: a redirect must not undo that
+$httpsOnly = new ReflectionMethod($controller, 'coverNeedsHttps');
+$check($httpsOnly->invoke(null, 'https://api.my-library.example/c.jpg') === true, 'a source outside the list stays on https');
+$check($httpsOnly->invoke(null, 'http://books.google.com/books/content?id=x') === false, 'the sources of the list are fetched as before');
+$plain = static fn(): int => substr_count((string) @file_get_contents($log), 'cover hop without https refused');
+$before = $plain();
+$check(App\Support\SsrfGuard::fetchImage('http://plain.library.invalid/c.jpg', 1000, 4, true) === null && $plain() === $before + 1, 'a hop over http is refused before any request');
 
 // 2g. IPv6 literals: the brackets belong to the URL, not to the address
 use App\Support\SsrfGuard;

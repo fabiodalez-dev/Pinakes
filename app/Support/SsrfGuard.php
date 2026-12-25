@@ -192,7 +192,7 @@ final class SsrfGuard
             ->withHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     }
 
-    public static function fetchImage(string $url, int $maxBytes, int $maxHops = 4): ?array
+    public static function fetchImage(string $url, int $maxBytes, int $maxHops = 4, bool $httpsOnly = false): ?array
     {
         if (!extension_loaded('curl')) {
             return null;
@@ -204,6 +204,10 @@ final class SsrfGuard
             $scheme = strtolower((string) ($parts['scheme'] ?? ''));
             $host   = self::hostOf($current);
             if (!in_array($scheme, ['http', 'https'], true) || $host === '') {
+                return null;
+            }
+            if ($httpsOnly && $scheme !== 'https') {
+                SecureLogger::warning('SSRF guard: cover hop without https refused', ['host' => $host]);
                 return null;
             }
             // Every hop must use a default port. CURLOPT_RESOLVE below pins only the
