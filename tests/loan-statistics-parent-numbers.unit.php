@@ -1,0 +1,122 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * The loan figures of /admin/statistics count only loans that were handed over,
+ * over the last twelve calendar months with the empty ones included; a parent
+ * work made from a series does not turn "Special" or "12bis" into a number.
+ *
+ * Run: php tests/loan-statistics-parent-numbers.unit.php
+ */
+
+use App\Support\DateHelper;
+use App\Support\LoanStatistics;
+use App\Support\StatisticsSections;
+use Slim\Psr7\Factory\ResponseFactory;
+use Slim\Psr7\Factory\ServerRequestFactory;
+
+$t = require __DIR__ . '/helpers/flows-review-d3.php';
+require_once $t->root . '/app/helpers.php';
+$db = $t->db;
+$prefix = 'ZZ_STAT_' . $t->run;
+$t->onCleanup(static function () use ($db, $prefix): void {
+    $ids = array_map(static fn (array $r): int => (int) $r[0], $db->query("SELECT id FROM libri WHERE titolo LIKE '{$prefix}%'")->fetch_all(MYSQLI_NUM));
+    if ($ids !== []) {
+        $in = implode(',', $ids);
+        $db->query("DELETE FROM log_modifiche WHERE tabella = 'libri' AND record_id IN ({$in})");
+        $db->query("DELETE FROM volumi WHERE opera_id IN ({$in}) OR volume_id IN ({$in})");
+        $db->query("DELETE FROM libri WHERE id IN ({$in})");
+    }
+    $db->query("DELETE FROM collane WHERE nome LIKE '{$prefix}%'");
+});
+$book = static function (string $label, string $series = '', ?string $number = null) use ($db, $prefix): int {
+    $stmt = $db->prepare('INSERT INTO libri SET titolo = ?, collana = NULLIF(?, \'\'), numero_serie = ?, copie_totali = 1, copie_disponibili = 1');
+    $title = "{$prefix} {$label}";
+    $stmt->bind_param('sss', $title, $series, $number);
+    $stmt->execute();
+    return (int) $db->insert_id;
+};
+
+$t->section('loan figures');
+$first = (new DateTimeImmutable(DateHelper::today()))->modify('first day of this month');
+$id = $book('Never lent');
+$reader = 0;
+$loan = static function (string $state, string $date) use ($db, $id, &$reader): void {
+    $active = (int) in_array($state, ['pendente', 'prenotato', 'da_ritirare', 'in_corso', 'in_ritardo'], true);
+    $db->query("INSERT INTO prestiti (libro_id, utente_id, data_prestito, data_scadenza, stato, attivo) VALUES ({$id}, {$reader}, '{$date}', '{$date}', '{$state}', {$active})");
+};
+$totals = static fn (): array => array_map('intval', array_column(LoanStatistics::loansByMonth($db), 'totale_prestiti', 'mese'));
+
+// Everything below is rolled back: the figures are read on these loans alone.
+$db->begin_transaction();
+$db->query('DELETE FROM prestiti');
+$db->query("INSERT INTO utenti (codice_tessera, nome, cognome, email, password, tipo_utente, stato, email_verificata) VALUES ('ST{$t->run}', 'Stat', 'Reader', 'stat-{$t->run}@example.invalid', 'x', 'standard', 'attivo', 1)");
+$reader = (int) $db->insert_id;
+foreach (['annullato', 'scaduto', 'pendente', 'prenotato', 'da_ritirare'] as $state) {
+    $loan($state, DateHelper::today());
+}
+$t->check(LoanStatistics::topBooks($db) === [], 'a book that was only asked for is not among the most borrowed', json_encode(LoanStatistics::topBooks($db)));
+$t->check(LoanStatistics::topReaders($db) === [], 'nor is its reader among the most active');
+$t->check((int) LoanStatistics::overview($db)['utenti_con_prestiti'] === 0, 'nor a user with loans');
+$t->check(array_sum($totals()) === 0, 'nor a loan of the month', json_encode($totals()));
+foreach (['restituito', 'perso', 'danneggiato', 'in_ritardo'] as $state) {
+    $loan($state, DateHelper::today());
+}
+$t->check((int) (LoanStatistics::topBooks($db)[0]['prestiti_totali'] ?? 0) === 4 && (int) (LoanStatistics::topReaders($db)[0]['prestiti_totali'] ?? 0) === 4
+    && (int) LoanStatistics::overview($db)['utenti_con_prestiti'] === 1, 'loans that were handed over count, also when lost or damaged');
+
+$db->query('DELETE FROM prestiti');
+$loan('restituito', $first->modify('-11 months')->format('Y-m-d'));
+$loan('restituito', $first->modify('-11 months')->modify('-1 day')->format('Y-m-d'));
+$loan('restituito', $first->format('Y-m-d'));
+$loan('in_corso', $first->modify('+1 month')->format('Y-m-d'));
+$months = [];
+for ($i = 11; $i >= 0; $i--) {
+    $months[$first->modify("-{$i} months")->format('Y-m')] = in_array($i, [0, 11], true) ? 1 : 0;
+}
+$t->check($totals() === $months, 'twelve calendar months, the first one whole and the empty ones with zero', json_encode($totals()));
+$media = array_sum(array_column(StatisticsSections::loansByMediaType($db), 'totale'));
+$t->check($media === 2, 'the loans per material cover the same months, at both ends', (string) $media);
+$patrons = StatisticsSections::loansByPatronType($db);
+$t->check($patrons === null || array_sum(array_column($patrons['rows'], 'value')) === 2, 'and so do those per patron type', json_encode($patrons));
+
+(new ReflectionProperty(\App\Support\Features::class, 'overrides'))->setValue(null, ['fines' => true]);
+$db->query('DELETE FROM movimenti_lettore');
+foreach ([[LoanStatistics::yearStart(), '1.00'], [$first->modify('-11 months')->modify('-1 day')->format('Y-m-d'), '20.00'], [DateHelper::today(), '4.00']] as [$day, $amount]) {
+    $db->query("INSERT INTO movimenti_lettore (utente_id, tipo, importo, created_at) VALUES ({$reader}, 'multa_ritardo', {$amount}, '{$day} 12:00:00')");
+}
+$fines = StatisticsSections::fines($db);
+$report = array_sum(array_column(\App\Services\PatronLedger::forDb($db)->periodTotals(...LoanStatistics::finesPeriod([])), 'addebitato'));
+$t->check($report === 500 && ($fines['rows'][0]['value'] ?? null) === \App\Services\FineParameters::format(500), 'the fines section covers the months of the fines report, with the same total', json_encode([$report, $fines]));
+(new ReflectionProperty(\App\Support\Features::class, 'overrides'))->setValue(null, []);
+$db->rollback();
+
+$t->section('parent work from a series');
+$series = "{$prefix} Series";
+$ids = [];
+foreach (['One' => '1', 'Two' => '02', 'Twelve' => '12', 'Bis' => '12bis', 'Zeros' => '0000000014', 'Special' => 'Special', 'Huge' => '99999999', 'None' => null] as $label => $number) {
+    $ids[$label] = $book($label, $series, $number === null ? null : (string) $number);
+}
+$request = (new ServerRequestFactory())->createServerRequest('POST', '/admin/series/parent')
+    ->withParsedBody(['collana' => $series, 'parent_title' => "{$prefix} Parent"]);
+unset($_SESSION['success_message'], $_SESSION['error_message']);
+(new \App\Controllers\CollaneController())->createParentWork($request, (new ResponseFactory())->createResponse(), $db);
+$volumes = array_map('intval', array_column($db->query('SELECT volume_id, numero_volume FROM volumi WHERE volume_id IN (' . implode(',', $ids) . ')')->fetch_all(MYSQLI_ASSOC), 'numero_volume', 'volume_id'));
+$t->check(count($volumes) === 8, 'every book is a volume', json_encode([$volumes, $_SESSION['error_message'] ?? null]));
+$t->check(($volumes[$ids['One']] ?? 0) === 1 && ($volumes[$ids['Two']] ?? 0) === 2 && ($volumes[$ids['Twelve']] ?? 0) === 12, 'whole numbers stay', json_encode($volumes));
+$t->check(($volumes[$ids['Zeros']] ?? 0) === 14, 'also behind many zeros', json_encode($volumes));
+$t->check(count(array_unique($volumes)) === 8 && min($volumes ?: [0]) >= 1, 'the others get a free number, no two alike', json_encode($volumes));
+$message = (string) ($_SESSION['success_message'] ?? '');
+$t->check(str_contains($message, '12bis') && str_contains($message, 'Special') && str_contains($message, '99999999'), 'and the message names them', $message);
+
+$full = array_map(static fn (int $n): array => ['numero_serie' => (string) $n], range(1, 65535));
+$t->check(\App\Controllers\CollaneController::volumeNumbers($full)[65534] === 65535, 'the last number a volume can have is used');
+$stopped = false;
+try {
+    \App\Controllers\CollaneController::volumeNumbers([...$full, ['numero_serie' => 'Special']]);
+} catch (\DomainException) {
+    $stopped = true;
+}
+$t->check($stopped, 'and there is no number after it: refused, not cut down to one already taken');
+
+$t->finish();

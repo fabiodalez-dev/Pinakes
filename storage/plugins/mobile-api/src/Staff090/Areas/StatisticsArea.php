@@ -53,9 +53,9 @@ final class StatisticsArea implements StaffArea
         $doc['components']['schemas']['StaffStatistics'] = O::object([
             'overview' => O::object([
                 'books_available' => $i, 'books_on_loan' => $i, 'active_loans' => $i, 'overdue_loans' => $i, 'completed_loans' => $i,
-                'borrowers' => ['type' => 'integer', 'description' => 'Distinct readers with at least one loan ever ("Utenti Attivi" on the page).'],
+                'borrowers' => ['type' => 'integer', 'description' => 'Distinct readers with at least one loan ever that was handed over; requests, reservations and cancelled or expired loans do not count ("Utenti Attivi" on the page).'],
             ]),
-            'loans_by_month' => ['type' => 'array', 'description' => 'Last 12 months, oldest first; months without loans are absent.', 'items' => O::object(['month' => ['type' => 'string', 'description' => 'YYYY-MM.'], 'total' => $i])],
+            'loans_by_month' => ['type' => 'array', 'description' => 'The last 12 calendar months, this one included, oldest first: always 12 rows, a month without loans with total 0. Only loans that were handed over count.', 'items' => O::object(['month' => ['type' => 'string', 'description' => 'YYYY-MM.'], 'total' => $i])],
             'loans_by_status' => ['type' => 'array', 'description' => 'Active loans by state.', 'items' => O::object(['status' => ['type' => 'string', 'enum' => ['in_corso', 'in_ritardo']], 'label' => $s, 'total' => $i])],
             'loans_by_media_type' => ['type' => 'array', 'description' => 'Loans that left the library in the last 12 months by material; every media type listed.', 'items' => O::object(['media_type' => ['type' => 'string', 'enum' => ['libro', 'disco', 'audiolibro', 'dvd', 'altro']], 'label' => $s, 'total' => $i])],
             'top_books' => ['type' => 'array', 'description' => 'Top 10 most borrowed (deleted records excluded).', 'items' => O::object(['id' => $i, 'title' => $s, 'cover_url' => $s] + $loans)],

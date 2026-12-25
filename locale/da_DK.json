@@ -3474,6 +3474,8 @@
   "Open Graph (Facebook, LinkedIn)": "Open Graph (Facebook, LinkedIn)",
   "Opera": "Værk",
   "Opera \"%s\" creata con %d volumi": "Værket \"%s\" oprettet med %d bind",
+  "Non ci sono più numeri di volume liberi: la collana ha troppi libri per una sola opera.": "Der er ingen ledige bindnumre tilbage: Serien har for mange bøger til ét værk.",
+  "Numeri di volume da controllare: %s": "Bindnumre, der skal kontrolleres: %s",
   "Opera non trovata": "Værk ikke fundet",
   "Operation completed": "Handlingen fuldført",
   "Operation failed": "Handlingen mislykkedes",

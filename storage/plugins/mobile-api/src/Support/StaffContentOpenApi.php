@@ -123,8 +123,14 @@ final class StaffContentOpenApi
                     'delete' => O::op($t, 'staffSeriesRemoveBook', 'Remove a book from this series (idempotent)', ['200' => $detail] + O::notFound(), $seriesBook),
                 ],
                 '/staff/series/{id}/parent-work' => ['post' => O::op($t, 'staffSeriesParentWork', 'Create the multi-volume parent work linking every book of the series', [
-                    '201' => O::ok('Created.', O::object(['book_id' => ['type' => 'integer'], 'title' => ['type' => 'string']])),
-                ] + O::notFound() + O::invalid() + O::conflict('`conflict`, meta.reason = empty_series.'), $seriesId + [
+                    '201' => O::ok('Created.', O::object([
+                        'book_id' => ['type' => 'integer'],
+                        'title' => ['type' => 'string'],
+                        'renumbered' => ['type' => 'array', 'description' => 'Books whose number in the series is not a whole number from 1 to 65535 and that got a free volume number instead. Empty when there are none.', 'items' => O::object([
+                            'book_id' => ['type' => 'integer'], 'series_number' => ['type' => 'string'], 'volume_number' => ['type' => 'integer'],
+                        ])],
+                    ])),
+                ] + O::notFound() + O::invalid() + O::conflict('`conflict`: meta.reason = empty_series, or no reason when the series has no volume number left (message = the text).'), $seriesId + [
                     'requestBody' => O::inlineBody(['title' => ['type' => 'string', 'maxLength' => 255]], ['title']),
                 ])],
             ],
