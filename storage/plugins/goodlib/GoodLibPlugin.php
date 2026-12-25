@@ -150,38 +150,42 @@ class GoodLibPlugin
             'show_admin' => '1',
             'zlib_domain' => self::SOURCES['zlib']['default_domain'],
         ];
-        $present = $this->storedSettingKeys();
-        if ($present === null) {
-            return;
-        }
-        foreach (array_diff_key($defaults, array_flip($present)) as $key => $value) {
-            if (!$this->dbSetSetting($key, $value)) {
+        foreach ($defaults as $key => $value) {
+            if (!$this->addMissingSetting($key, $value)) {
                 \App\Support\SecureLogger::error('[GoodLib] Default setting not saved', ['key' => $key]);
             }
         }
     }
 
     /**
-     * The keys that have a row, whether or not their value can be read (a value
-     * encrypted with a lost key is still the operator's). Null when the
-     * database does not say.
-     *
-     * @return list<string>|null
+     * Write a default unless the key has a row, whether or not its value can be
+     * read (a value encrypted with a lost key is still the operator's). One
+     * statement: a choice saved from the settings panel at the same moment is
+     * never written over. The defaults are not secrets, so they are stored as
+     * they are; reading takes both plain and encrypted values.
      */
-    private function storedSettingKeys(): ?array
+    private function addMissingSetting(string $key, string $value): bool
     {
+        $this->settingsCache = null;
         if (!$this->db || $this->pluginId === 0) {
-            return null;
+            return false;
         }
-        $stmt = $this->db->prepare('SELECT setting_key FROM plugin_settings WHERE plugin_id = ?');
-        if (!$stmt) {
-            return null;
+        try {
+            $stmt = $this->db->prepare('
+                INSERT INTO plugin_settings (plugin_id, setting_key, setting_value, autoload, created_at)
+                VALUES (?, ?, ?, 1, NOW())
+                ON DUPLICATE KEY UPDATE setting_key = plugin_settings.setting_key
+            ');
+            if (!$stmt) {
+                return false;
+            }
+            $stmt->bind_param('iss', $this->pluginId, $key, $value);
+            $ok = $stmt->execute();
+            $stmt->close();
+            return $ok;
+        } catch (\Throwable $e) {
+            return false;
         }
-        $stmt->bind_param('i', $this->pluginId);
-        $result = $stmt->execute() ? $stmt->get_result() : false;
-        $keys = $result ? array_map('strval', array_column($result->fetch_all(MYSQLI_ASSOC), 'setting_key')) : null;
-        $stmt->close();
-        return $keys;
     }
 
     public function onDeactivate(): void
