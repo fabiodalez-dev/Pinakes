@@ -1,0 +1,339 @@
+// @ts-check
+/**
+ * Sign in through an OpenID Connect provider (issue #98), the whole flow in a
+ * browser against the made-up provider of tests/helpers/oidc-provider.js.
+ *
+ * Run: /tmp/run-e2e.sh tests/oidc-login.spec.js --config=tests/playwright.config.js --workers=1
+ */
+const { test, expect } = require('@playwright/test');
+const { execFileSync } = require('node:child_process');
+const crypto = require('node:crypto');
+const { startProvider } = require('./helpers/oidc-provider');
+const { dbQuery, ensurePluginActive } = require('./helpers/plugin-activation');
+
+const BASE = process.env.E2E_BASE_URL || process.env.APP_URL || 'http://localhost:8081';
+const ADMIN_EMAIL = process.env.E2E_ADMIN_EMAIL || '';
+const ADMIN_PASS = process.env.E2E_ADMIN_PASS || '';
+const PORT = Number(process.env.OIDC_PROVIDER_PORT || 8293);
+const RUN = crypto.randomBytes(4).toString('hex');
+const SECRET = `made-up+secret/${RUN}`;
+const READER_PASS = `Reader-${RUN}-A1`;
+const reader = `oidc-reader-${RUN}@example.test`;
+const newcomer = `oidc-new-${RUN}@example.test`;
+
+test.skip(!ADMIN_EMAIL || !ADMIN_PASS || !process.env.E2E_DB_USER || !process.env.E2E_DB_NAME, 'E2E credentials not configured');
+test.describe.configure({ mode: 'serial' });
+
+/** @type {Awaited<ReturnType<typeof startProvider>>} */
+let provider;
+/** @type {import('@playwright/test').BrowserContext} */
+let adminContext;
+/** @type {import('@playwright/test').Page} */
+let admin;
+let pluginId = 0;
+let wasActive = false;
+
+const userField = (email, field) => dbQuery(`SELECT ${field} FROM utenti WHERE email='${email}'`);
+const button = (page) => page.getByTestId('oidc-login');
+const alert = (page) => page.locator('.auth-alert--error');
+
+async function passwordLogin(page, email, password) {
+  await page.goto(`${BASE}/login`);
+  await page.fill('#email', email);
+  await page.fill('#password', password);
+  await Promise.all([page.waitForURL((url) => !url.pathname.endsWith('/login') && !url.pathname.endsWith('/accedi')), page.locator('form button[type="submit"]').first().click()]);
+}
+
+/** From the login page to the provider and back. */
+async function externalLogin(page, choice = '#approve', from = `${BASE}/login`) {
+  await page.goto(from);
+  await button(page).click();
+  await page.locator(choice).click();
+  await page.waitForURL((url) => url.origin === new URL(BASE).origin && !url.pathname.startsWith('/auth/'));
+}
+
+async function signedIn(page) {
+  const response = await page.request.get(`${BASE}/api/profile/sessions`, { maxRedirects: 0 });
+  return response.status() === 200;
+}
+
+/** Fill and save the plugin's settings page; unnamed switches are turned off. */
+async function configure(change = {}, { submit = 'save_settings' } = {}) {
+  await admin.goto(`${BASE}/admin/plugins/${pluginId}/settings`);
+  const values = {
+    issuer: provider.issuer, client_id: 'pinakes', client_secret: SECRET, groups_claim: 'groups',
+    groups_standard: '', groups_premium: '', groups_staff: '', groups_admin: '',
+    link_by_email: false, create_users: false, provider_logout: false, allow_admin: false, on_group_loss: 'revert',
+    ...change,
+  };
+  for (const [name, value] of Object.entries(values)) {
+    const field = admin.locator(`#${name}`);
+    if (typeof value === 'boolean') await field.setChecked(value);
+    else if (name === 'on_group_loss') await field.selectOption(value);
+    else await field.fill(value);
+  }
+  await admin.locator(`button[name="${submit}"]`).click();
+  await admin.waitForLoadState('domcontentloaded');
+}
+
+test.beforeAll(async ({ browser }) => {
+  provider = await startProvider({ port: PORT, clientId: 'pinakes', clientSecret: SECRET });
+  const hash = execFileSync('php', ['-r', 'echo password_hash($argv[1], PASSWORD_DEFAULT);', READER_PASS], { encoding: 'utf-8' });
+  dbQuery(`INSERT INTO utenti (codice_tessera, nome, cognome, email, password, tipo_utente, stato, email_verificata)
+           VALUES ('OI${RUN}', 'Olga', 'Reader', '${reader}', '${hash}', 'standard', 'attivo', 1)`);
+  wasActive = dbQuery("SELECT is_active FROM plugins WHERE name='oidc-login'") === '1';
+  adminContext = await browser.newContext();
+  admin = await adminContext.newPage();
+  await passwordLogin(admin, ADMIN_EMAIL, ADMIN_PASS);
+});
+
+test.afterAll(async () => {
+  dbQuery(`DELETE FROM utenti WHERE email IN ('${reader}', '${newcomer}')`);
+  if (pluginId > 0) {
+    dbQuery(`DELETE FROM plugin_settings WHERE plugin_id=${pluginId}`);
+    if (!wasActive) {
+      await admin.goto(`${BASE}/admin/plugins`);
+      const token = await admin.locator('meta[name="csrf-token"]').getAttribute('content');
+      const response = await admin.request.post(`${BASE}/admin/plugins/${pluginId}/deactivate`, { headers: { 'X-CSRF-Token': token || '' } });
+      expect((await response.json()).success).toBe(true);
+    }
+  }
+  await adminContext?.close();
+  await provider?.stop();
+});
+
+test.beforeEach(() => {
+  provider.reset();
+  provider.person = { sub: `olga-${RUN}`, email: reader, email_verified: true, groups: [] };
+});
+
+test('off, or on without settings: the login page is the usual one', async ({ page }) => {
+  if (!wasActive) {
+    expect((await page.request.get(`${BASE}/auth/oidc/start`, { maxRedirects: 0 })).status()).toBe(404);
+  }
+  pluginId = await ensurePluginActive(admin, 'oidc-login', { base: BASE, smokePath: '/auth/oidc/start' });
+  dbQuery(`DELETE FROM plugin_settings WHERE plugin_id=${pluginId}`);
+  await page.goto(`${BASE}/login`);
+  await expect(page.locator('#password')).toBeVisible();
+  await expect(button(page)).toHaveCount(0);
+});
+
+test('settings: a wrong address is refused, the right one is tested, the secret is never shown', async () => {
+  await configure({ issuer: 'http://idp.example/realm' });
+  await expect(admin.getByRole('alert')).toBeVisible();
+  await expect(admin.locator('#issuer')).toHaveValue('http://idp.example/realm');
+  expect(dbQuery(`SELECT COUNT(*) FROM plugin_settings WHERE plugin_id=${pluginId}`)).toBe('0');
+
+  await configure({}, { submit: 'test_connection' });
+  await expect(admin.getByRole('status')).toBeVisible();
+  await expect(admin.locator('#client_secret')).toHaveValue('');
+  expect(await admin.content()).not.toContain(SECRET);
+  expect(dbQuery(`SELECT setting_value FROM plugin_settings WHERE plugin_id=${pluginId} AND setting_key='client_secret'`)).not.toContain(SECRET);
+  await admin.goto(`${BASE}/admin/plugins`);
+  expect(await admin.content()).not.toContain(SECRET);
+
+  // Another provider never receives the secret of this one.
+  await configure({ issuer: `http://127.0.0.1:${PORT}/other`, client_secret: '' });
+  await expect(admin.getByRole('alert')).toBeVisible();
+  expect((await admin.request.get(`${BASE}/login`)).status()).toBe(200);
+});
+
+test('an identity nobody linked does not get in, although address and name match', async ({ page }) => {
+  await externalLogin(page);
+  await expect(alert(page)).toBeVisible();
+  expect(page.url()).toContain('error=oidc_not_linked');
+  expect(await signedIn(page)).toBe(false);
+  const request = provider.lastAuthorization;
+  expect(request?.get('response_type')).toBe('code');
+  expect(request?.get('code_challenge_method')).toBe('S256');
+  expect((request?.get('state') || '').length).toBeGreaterThan(40);
+  expect((request?.get('nonce') || '').length).toBeGreaterThan(40);
+});
+
+test('the owner links the account from the profile, then signs in without password', async ({ page, context }) => {
+  await passwordLogin(page, reader, READER_PASS);
+  await page.goto(`${BASE}/profile`);
+  const card = page.locator('#oidc-login');
+  await card.locator('#oidc-current-password').fill('not-the-password');
+  await card.locator('button[type="submit"]').click();
+  await expect(card.getByRole('alert')).toHaveClass(/alert-error/);
+
+  await card.locator('#oidc-current-password').fill(READER_PASS);
+  await card.locator('button[type="submit"]').click();
+  await page.locator('#approve').click();
+  await expect(card.getByRole('alert')).toHaveClass(/alert-success/);
+  expect(dbQuery(`SELECT linked_by FROM oidc_identities WHERE subject='olga-${RUN}'`)).toBe('owner');
+
+  await context.clearCookies();
+  await page.goto(`${BASE}/login?return_url=${encodeURIComponent('/profile')}`);
+  const before = (await context.cookies()).find((c) => /sess/i.test(c.name))?.value;
+  await button(page).click();
+  await page.locator('#approve').click();
+  await expect(page.locator('#oidc-login')).toBeVisible(); // the page asked for before signing in
+  const cookies = await context.cookies(BASE);
+  expect(cookies.find((c) => /sess/i.test(c.name))?.value).not.toBe(before);
+  expect(cookies.filter((c) => /remember/i.test(c.name) && c.value !== '')).toHaveLength(0);
+  expect(await signedIn(page)).toBe(true);
+});
+
+test('the answer of the provider works once, and only in the browser that asked', async ({ page, browser }) => {
+  await page.goto(`${BASE}/login`);
+  await button(page).click();
+  const answer = (await page.locator('#approve').getAttribute('href')) || '';
+  const thief = await browser.newContext();
+  const stolen = await thief.request.get(answer, { maxRedirects: 0 });
+  expect(stolen.headers().location).toContain('error=oidc_state');
+  await thief.close();
+
+  await page.goto(answer);
+  expect(await signedIn(page)).toBe(true);
+  const again = await page.request.get(answer, { maxRedirects: 0 });
+  expect(again.headers().location).toContain('error=oidc_state');
+});
+
+for (const [label, spoil] of /** @type {[string, (p: any) => void][]} */ ([
+  ['signed with another key', (p) => { p.signWith = 'rogue'; }],
+  ['alg none', (p) => { p.signWith = 'none'; }],
+  ['HMAC with the public key', (p) => { p.signWith = 'hmac'; }],
+  ['wrong nonce', (p) => { p.tamper = (c) => { c.nonce = 'x'; }; }],
+  ['another audience', (p) => { p.tamper = (c) => { c.aud = 'other'; }; }],
+  ['expired', (p) => { p.tamper = (c) => { c.exp = c.iat - 600; }; }],
+  ['userinfo about another person', (p) => { p.tamper = (c) => { c.sub = 'somebody'; }; }],
+])) {
+  test(`ID token refused: ${label}`, async ({ page }) => {
+    spoil(provider);
+    await externalLogin(page);
+    expect(page.url()).toContain('error=oidc_token');
+    await expect(alert(page)).toBeVisible();
+    expect(await signedIn(page)).toBe(false);
+  });
+}
+
+test('cancelled at the provider, or provider down: a message, and the password still works', async ({ page }) => {
+  await externalLogin(page, '#deny');
+  expect(page.url()).toContain('error=oidc_denied');
+  await page.goto(`${BASE}/login`);
+  await button(page).click();
+  const answer = (await page.locator('#approve').getAttribute('href')) || '';
+  provider.down = true;
+  await page.goto(answer);
+  expect(page.url()).toContain('error=oidc_provider');
+  await expect(alert(page)).toBeVisible();
+  await passwordLogin(page, reader, READER_PASS);
+  expect(await signedIn(page)).toBe(true);
+});
+
+test('a return address outside the site is ignored', async ({ page }) => {
+  for (const target of ['https://evil.example/', '//evil.example/', '/\\evil.example']) {
+    await page.context().clearCookies();
+    await page.goto(`${BASE}/auth/oidc/start?return_url=${encodeURIComponent(target)}`);
+    await page.locator('#approve').click();
+    await page.waitForLoadState('domcontentloaded');
+    expect(new URL(page.url()).origin).toBe(new URL(BASE).origin);
+    expect(await signedIn(page)).toBe(true);
+  }
+});
+
+test('groups: residents become staff, and lose it with the group', async ({ page }) => {
+  await configure({ groups_staff: 'residents', groups_premium: 'family', groups_admin: 'bosses' });
+  provider.person.groups = ['residents', 'bosses', 'unknown'];
+  await externalLogin(page);
+  expect(new URL(page.url()).pathname).toContain('/admin/dashboard');
+  expect(userField(reader, 'tipo_utente')).toBe('staff');
+
+  await page.context().clearCookies();
+  provider.person.groups = ['family'];
+  await externalLogin(page);
+  expect(new URL(page.url()).pathname).not.toContain('/admin');
+  expect(userField(reader, 'tipo_utente')).toBe('premium');
+
+  await page.context().clearCookies();
+  provider.person.groups = [];
+  await externalLogin(page);
+  expect(userField(reader, 'tipo_utente')).toBe('standard');
+});
+
+test('a suspended account is refused like with the password', async ({ page }) => {
+  dbQuery(`UPDATE utenti SET stato='sospeso' WHERE email='${reader}'`);
+  try {
+    await externalLogin(page);
+    expect(page.url()).toContain('error=account_suspended');
+    expect(await signedIn(page)).toBe(false);
+  } finally {
+    dbQuery(`UPDATE utenti SET stato='attivo' WHERE email='${reader}'`);
+  }
+});
+
+test('the address of an administrator opens nothing, even with linking by address on', async ({ page }) => {
+  await configure({ link_by_email: true, create_users: true });
+  provider.person = { sub: `intruder-${RUN}`, email: ADMIN_EMAIL, email_verified: true };
+  await externalLogin(page);
+  expect(page.url()).toContain('error=oidc_not_linked');
+  expect(await signedIn(page)).toBe(false);
+  expect(dbQuery(`SELECT COUNT(*) FROM oidc_identities WHERE subject='intruder-${RUN}'`)).toBe('0');
+});
+
+test('a new account: only with a verified address, and waiting for approval', async ({ page }) => {
+  provider.person = { sub: `new-${RUN}`, email: newcomer, email_verified: false, given_name: 'Nova' };
+  await externalLogin(page);
+  expect(page.url()).toContain('error=oidc_email_unverified');
+  expect(userField(newcomer, 'COUNT(*)')).toBe('0');
+
+  provider.person.email_verified = true;
+  await externalLogin(page);
+  expect(userField(newcomer, "CONCAT(tipo_utente, ' ', nome)")).toBe('standard Nova');
+  const approval = dbQuery("SELECT COALESCE((SELECT setting_value FROM system_settings WHERE category='registration' AND setting_key='require_admin_approval' LIMIT 1), '1')") !== '0';
+  expect(userField(newcomer, 'stato')).toBe(approval ? 'sospeso' : 'attivo');
+  expect(await signedIn(page)).toBe(!approval);
+});
+
+test('private mode does not lock the external sign-in out', async ({ page }) => {
+  const read = "SELECT setting_value FROM system_settings WHERE category='advanced' AND setting_key='private_mode'";
+  const old = dbQuery(read);
+  dbQuery("INSERT INTO system_settings (category, setting_key, setting_value) VALUES ('advanced','private_mode','1') ON DUPLICATE KEY UPDATE setting_value='1'");
+  try {
+    await externalLogin(page);
+    expect(await signedIn(page)).toBe(true);
+  } finally {
+    dbQuery(old === ''
+      ? "DELETE FROM system_settings WHERE category='advanced' AND setting_key='private_mode'"
+      : `UPDATE system_settings SET setting_value='${old}' WHERE category='advanced' AND setting_key='private_mode'`);
+  }
+});
+
+test('sign-out: here only, or at the provider too', async ({ page }) => {
+  const signOut = async () => {
+    await page.goto(`${BASE}/profile`);
+    await page.evaluate(() => /** @type {HTMLFormElement} */ (document.querySelector('form[action$="logout"], form[action*="logout"], form[action*="esci"]')).requestSubmit());
+  };
+  await configure();
+  await externalLogin(page);
+  await signOut();
+  await expect(page.locator('#password')).toBeVisible();
+  expect(provider.lastSignOut).toBeNull();
+
+  await configure({ provider_logout: true });
+  await externalLogin(page);
+  await signOut();
+  await expect(page.locator('#signed-out')).toBeVisible();
+  expect(provider.lastSignOut?.get('client_id')).toBe('pinakes');
+  expect((provider.lastSignOut?.get('id_token_hint') || '').split('.')).toHaveLength(3);
+  expect(await signedIn(page)).toBe(false);
+  await page.locator('#back').click();
+  await expect(page.locator('#password')).toBeVisible();
+
+  // A password sign-in has nothing to end at the provider.
+  provider.reset();
+  await passwordLogin(page, reader, READER_PASS);
+  await signOut();
+  await expect(page.locator('#password')).toBeVisible();
+  expect(provider.lastSignOut).toBeNull();
+});
+
+test('the owner unlinks the account', async ({ page }) => {
+  await passwordLogin(page, reader, READER_PASS);
+  await page.goto(`${BASE}/profile`);
+  await page.locator('#oidc-login button[type="submit"]').click();
+  await expect(page.locator('#oidc-login').getByRole('alert')).toHaveClass(/alert-success/);
+  expect(dbQuery(`SELECT COUNT(*) FROM oidc_identities WHERE subject='olga-${RUN}'`)).toBe('0');
+});

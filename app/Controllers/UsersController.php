@@ -1700,7 +1700,7 @@ class UsersController
      * administrators removing each other at the same moment cannot both pass
      * (one of the two waits, then sees the other gone, or deadlocks and fails).
      */
-    private static function anotherActiveAdminExists(mysqli $db, int $exceptId): bool
+    public static function anotherActiveAdminExists(mysqli $db, int $exceptId): bool
     {
         // Counted with the login form's own condition: an administrator that is
         // 'attivo' but whose address was never verified (imported, legacy)

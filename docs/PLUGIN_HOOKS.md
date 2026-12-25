@@ -264,6 +264,49 @@ Hooks::add('login.form.fields', function() {
 }, 10);
 ```
 
+### `login.form.after` (Action)
+**Status:** Implementato
+**File:** `app/Views/auth/login.php`
+
+Contenuto dopo il form di login, fuori dal `<form>` (es. un pulsante per un accesso esterno).
+
+**Parametri:**
+- `$returnUrl` (string|null): l'indirizzo chiesto prima del login, non ancora verificato: va passato da `SafeRedirect` prima di usarlo per un redirect.
+
+### `login.error.message` (Filter)
+**Status:** Implementato
+**File:** `app/Views/auth/login.php`
+
+Testo per un codice `?error=` che la pagina di login non conosce. Il risultato è inserito con l'escape: restituire testo semplice.
+
+**Parametri:**
+- `$message` (string): il messaggio generico
+- `$code` (string): il codice ricevuto nell'indirizzo
+
+### `logout.response` (Filter)
+**Status:** Implementato
+**File:** `app/Controllers/AuthController.php`
+
+Risposta finale del logout, quando la sessione è già stata chiusa. Serve a proseguire l'uscita altrove (es. il provider OpenID Connect).
+
+**Parametri:**
+- `$response` (ResponseInterface): il redirect alla pagina di login
+- `$request` (ServerRequestInterface): Oggetto richiesta
+- `$endedSession` (array): il contenuto della sessione appena chiusa
+
+**Restituisce:** ResponseInterface
+
+La policy `form-action 'self'` impedisce un redirect verso un altro sito come risposta a un form: `oidc-login` risponde con una pagina che prosegue da sola.
+
+### `profile.security.sections` (Action)
+**Status:** Implementato
+**File:** `app/Views/profile/index.php`
+
+Riquadri aggiuntivi nel profilo dell'utente, tra la password e le sessioni attive.
+
+**Parametri:**
+- `$userId` (int): ID dell'utente che ha fatto l'accesso
+
 ### `login.validate` (Filter)
 **Status:** Implementato
 **File:** `app/Controllers/AuthController.php` (login web), `storage/plugins/mobile-api/src/Controllers/AuthController.php` (login dell'app), `storage/plugins/ncip-server/NcipServerPlugin.php`, `storage/plugins/oai-pmh-server/OaiPmhServerPlugin.php`, `storage/plugins/resource-sync/ResourceSyncPlugin.php`, `storage/plugins/viaf-authority/ViafAuthorityPlugin.php` (Basic auth)
@@ -274,7 +317,7 @@ Validazione personalizzata durante il login (reCAPTCHA, 2FA, etc.). Scatta per o
 - `$isValid` (bool): Risultato validazione predefinita
 - `$email` (string): Email fornita
 - `$request` (ServerRequestInterface): Oggetto richiesta
-- `$channel` (string): da dove arriva il login: `'web'` (form del browser), `'mobile'` (API dell'app), `'ncip'` (Basic auth di un client NCIP), `'oai-pmh'`, `'resourcesync'`, `'viaf'` (Basic auth di quei plugin). Argomento aggiunto in coda: un callback che dichiara solo i primi tre parametri continua a funzionare.
+- `$channel` (string): da dove arriva il login: `'web'` (form del browser), `'mobile'` (API dell'app), `'ncip'` (Basic auth di un client NCIP), `'oai-pmh'`, `'resourcesync'`, `'viaf'` (Basic auth di quei plugin), `'oidc'` (ritorno dal provider del plugin `oidc-login`: nessuna password e nessun campo del form). Argomento aggiunto in coda: un callback che dichiara solo i primi tre parametri continua a funzionare.
 
 **Restituisce:** bool - true se valido, false altrimenti
 

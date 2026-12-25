@@ -1,0 +1,180 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * OpenID Connect sign-in (issue #98): which account an identity gets into,
+ * what the groups do to it, and what is stored.
+ *
+ * Runs on the configured database inside one transaction that is rolled back:
+ * no row is left behind. The only thing that stays is the plugin's own table,
+ * created by the real ensureSchema().
+ */
+
+require dirname(__DIR__) . '/vendor/autoload.php';
+require __DIR__ . '/helpers/hardening-sandbox-db.php';
+require dirname(__DIR__) . '/storage/plugins/oidc-login/wrapper.php';
+
+use App\Controllers\AuthController;
+use App\Plugins\OidcLogin\AccountLinker;
+use App\Plugins\OidcLogin\OidcException;
+use App\Support\ConfigStore;
+use App\Support\HookManager;
+
+$passed = 0;
+$failed = 0;
+$check = static function (bool $ok, string $label, string $detail = '') use (&$passed, &$failed): void {
+    echo ($ok ? '  OK   ' : '  FAIL ') . $label . ($ok || $detail === '' ? '' : "  [{$detail}]") . "\n";
+    $ok ? $passed++ : $failed++;
+};
+$refused = static function (callable $work, string $reason, string $label) use ($check): void {
+    try {
+        $work();
+        $check(false, $label, 'accepted');
+    } catch (OidcException $e) {
+        $check($e->reason === $reason, $label, $e->reason . ': ' . $e->getMessage());
+    }
+};
+
+$settings = hardeningDbSettings();
+if ($settings['user'] === '' || $settings['base'] === '') {
+    fwrite(STDERR, "FAIL: no database configured — this suite is mandatory\n");
+    exit(1);
+}
+$db = hardeningSandboxConnect($settings['base']);
+
+const ISSUER = 'https://idp.example/realm';
+
+echo "A. Schema\n";
+$plugin = new OidcLoginPlugin($db, new HookManager($db));
+$check($plugin->ensureSchema()['failed'] === [] && $plugin->ensureSchema()['failed'] === [], 'ensureSchema() is idempotent');
+$tables = array_column($db->query("SHOW TABLES LIKE 'oidc%'")->fetch_all(), 0);
+$check($tables === $plugin->expectedTables(), 'expectedTables() names what is created');
+$manifest = json_decode((string) file_get_contents(dirname(__DIR__) . '/storage/plugins/oidc-login/plugin.json'), true);
+$check($manifest['metadata']['optional'] === true, 'the plugin is optional: off until somebody turns it on');
+
+$db->begin_transaction();
+register_shutdown_function(static function () use ($db): void {
+    try {
+        $db->rollback();
+    } catch (\Throwable) {
+        // the connection is gone, and the transaction with it
+    }
+});
+
+$run = bin2hex(random_bytes(4));
+$user = static fn (string $name, string $type = 'standard', array $extra = []): int => hardeningSeedUser($db, "{$name}-{$run}@example.invalid", 'Passw0rd!', $type, $extra);
+$row = static fn (int $id): array => $db->query("SELECT u.*, i.linked_by, i.managed_role, i.subject FROM utenti u LEFT JOIN oidc_identities i ON i.user_id = u.id WHERE u.id = {$id}")->fetch_assoc();
+$claims = static fn (string $subject, string $name, mixed $verified = true, array $extra = []): array => $extra + ['sub' => $subject . $run, 'email' => "{$name}-{$run}@example.invalid", 'email_verified' => $verified];
+$linker = new AccountLinker($db);
+$users = static fn (): int => (int) $db->query('SELECT COUNT(*) FROM utenti')->fetch_row()[0];
+
+echo "B. Both options off\n";
+$anna = $user('anna');
+$refused(fn () => $linker->resolve(ISSUER, $claims('s-anna', 'anna'), false, false), OidcException::NOT_LINKED, 'same verified address, not linked: refused');
+
+echo "C. Linking by address\n";
+foreach (['false' => false, 'missing' => null, 'the text "true"' => 'true', 'the text "false"' => 'false', 'the number 1' => 1] as $label => $value) {
+    $refused(fn () => $linker->resolve(ISSUER, $claims('s-anna', 'anna', $value), true, true), OidcException::EMAIL_UNVERIFIED, "email_verified is {$label}: refused");
+}
+$check($row($anna)['linked_by'] === null, 'nothing was linked meanwhile');
+$found = $linker->resolve(ISSUER, ['email' => strtoupper("anna-{$run}@example.invalid")] + $claims('s-anna', 'anna'), true, false);
+$check($found === ['user_id' => $anna, 'how' => 'email'] && $row($anna)['linked_by'] === 'email', 'verified address, option on: linked, letter case aside');
+$check($linker->resolve(ISSUER, $claims('s-anna', 'moved', false), false, false) === ['user_id' => $anna, 'how' => 'linked'], 'from then on the subject counts, not the address');
+$refused(fn () => $linker->resolve(ISSUER, $claims('S-ANNA', 'x', false), false, false), OidcException::NOT_LINKED, 'a subject that differs in letter case is another person');
+$refused(fn () => $linker->resolve('https://other.example', $claims('s-anna', 'x', false), false, false), OidcException::NOT_LINKED, 'the same subject at another issuer is another person');
+$refused(fn () => $linker->resolve(ISSUER, $claims('s-thief', 'anna'), true, true), OidcException::NOT_LINKED, 'a second identity with the same address does not get in');
+
+$role = $db->query("INSERT INTO ruoli (nome, permessi) VALUES ('oidc-{$run}', '[]')") ? (int) $db->insert_id : 0;
+foreach ([
+    'administrator' => $user('chief', 'admin'),
+    'staff' => $user('clerk', 'staff'),
+    'reader with a custom role' => $user('helper', 'standard', ['ruolo_id' => $role]),
+    'account whose own address was never verified' => $user('squatter', 'standard', ['email_verificata' => 0]),
+] as $label => $id) {
+    $name = strstr($row($id)['email'], '-', true);
+    $refused(fn () => $linker->resolve(ISSUER, $claims('s-' . $name, $name), true, true), OidcException::NOT_LINKED, "{$label}: never taken over by address");
+    $check($row($id)['linked_by'] === null, "{$label}: no link written");
+}
+$accent = $user('jose');
+$count = $users();
+$refused(fn () => $linker->resolve(ISSUER, ['email' => "josé-{$run}@example.invalid"] + $claims('s-jose', 'jose'), true, true), OidcException::EMAIL_UNVERIFIED, 'address with a lookalike letter');
+$accented = $user('irène');
+$refused(fn () => $linker->resolve(ISSUER, $claims('s-irene', 'irene'), true, true), OidcException::NOT_LINKED, 'plain address, the account has the accented one');
+$check($row($accented)['linked_by'] === null, 'the accented account is not linked');
+$count++;
+$check($row($accent)['linked_by'] === null && $users() === $count, 'nothing linked, nothing created');
+
+$db->query("UPDATE utenti SET tipo_utente = 'staff' WHERE id = {$anna}");
+$refused(fn () => $linker->resolve(ISSUER, $claims('s-anna', 'anna'), true, true), OidcException::LINK_REQUIRED, 'linked by address, made staff by hand since: refused');
+$linker->linkOwn($anna, ISSUER, 's-anna' . $run);
+$check($linker->resolve(ISSUER, $claims('s-anna', 'anna'), true, true)['user_id'] === $anna, 'until the owner confirms the link while signed in');
+
+echo "D. Linking by the owner\n";
+$chief = (int) $db->query("SELECT id FROM utenti WHERE email = 'chief-{$run}@example.invalid'")->fetch_row()[0];
+$linker->linkOwn($chief, ISSUER, 's-chief' . $run);
+$check($linker->resolve(ISSUER, $claims('s-chief', 'x', false), false, false)['user_id'] === $chief, 'an administrator links their own account, no address needed');
+$refused(fn () => $linker->linkOwn($accent, ISSUER, 's-chief' . $run), OidcException::IDENTITY_TAKEN, 'an identity belongs to one account');
+$refused(fn () => $linker->linkOwn($chief, ISSUER, 's-chief-2' . $run), OidcException::OTHER_IDENTITY, 'an account has one identity per provider');
+
+echo "E. Creating accounts\n";
+$refused(fn () => $linker->resolve(ISSUER, $claims('s-new', 'new'), true, false), OidcException::NOT_LINKED, 'option off: nobody is created');
+$approval = (bool) ConfigStore::get('registration.require_admin_approval', true);
+$found = $linker->resolve(ISSUER, $claims('s-new', 'new', true, ['given_name' => " Nova\n", 'family_name' => 'Reader', 'groups' => ['bosses'], 'tipo_utente' => 'admin']), false, true);
+$new = $row($found['user_id']);
+$check($found['how'] === 'created' && $new['tipo_utente'] === 'standard' && $new['nome'] === 'Nova' && $new['cognome'] === 'Reader' && $new['linked_by'] === 'created', 'created as an ordinary reader');
+$check($new['stato'] === ($approval ? 'sospeso' : 'attivo') && (int) $new['email_verificata'] === 1, 'state follows the approval of registrations', (string) $new['stato']);
+$check(AuthController::signInRefusal(['stato' => 'sospeso'] + $new, 'x') === 'account_suspended', 'not approved yet: not let in');
+$check((int) $new['privacy_accettata'] === 0, 'no consent is invented');
+$check($linker->resolve(ISSUER, $claims('s-new', 'new'), false, true) === ['user_id' => (int) $new['id'], 'how' => 'linked'], 'the second time it is found, not created again');
+
+echo "F. Groups\n";
+$map = ['premium' => ['family'], 'staff' => ['residents'], 'admin' => ['bosses']];
+$apply = static function (int $id, array $groups, bool $admin = false, bool $revert = true) use ($linker, $map, $row): array {
+    $linker->applyGroups($id, ISSUER, $groups, $map, $admin, $revert);
+    return [$row($id)['tipo_utente'], $row($id)['managed_role']];
+};
+$reader = $user('reader', 'standard', ['ruolo_id' => $role, 'accesso_digitale' => 1]);
+$linker->linkOwn($reader, ISSUER, 's-reader' . $run);
+$check($apply($reader, ['family']) === ['premium', 'premium'], 'family makes premium');
+$check((int) $row($reader)['ruolo_id'] === $role, 'a custom role stays with a reader');
+$check($apply($reader, ['residents']) === ['staff', 'staff'], 'residents make staff');
+$check($row($reader)['ruolo_id'] === null && (int) $row($reader)['accesso_digitale'] === 0, 'staff has neither custom role nor digital-only access');
+$check($apply($reader, ['residents', 'bosses']) === ['staff', 'staff'], 'administrator without the switch: no');
+$check($apply($reader, [], false, false) === ['staff', 'staff'], 'group gone, setting "keep"');
+$check($apply($reader, []) === ['standard', null], 'group gone, setting "revert"');
+
+$apply($reader, ['residents']);
+$db->query("UPDATE oidc_identities SET linked_by = 'email' WHERE user_id = {$reader}");
+$check($linker->resolve(ISSUER, $claims('s-reader', 'reader'), true, false)['user_id'] === $reader, 'a type given by the group does not break a link made by address');
+$linker->unlink($reader, true);
+$check($row($reader)['tipo_utente'] === 'standard' && !$linker->isLinked($reader), 'unlinking does not keep the type of the group');
+
+echo "G. The last administrator\n";
+$db->query("UPDATE utenti SET stato = 'sospeso' WHERE tipo_utente = 'admin'");
+$boss = $user('boss');
+$linker->linkOwn($boss, ISSUER, 's-boss' . $run);
+$check($apply($boss, ['bosses'], true) === ['admin', 'admin'], 'administrator through a group, switch on');
+$check($apply($boss, [], true) === ['admin', 'admin'], 'group gone, but nobody else could administer: kept');
+$user('ghost', 'admin', ['email_verificata' => 0]);
+$check($apply($boss, [], true) === ['admin', 'admin'], 'an administrator who cannot sign in does not count');
+$linker->unlink($boss, true);
+$check($row($boss)['tipo_utente'] === 'admin', 'unlinking does not demote the last administrator either');
+$linker->linkOwn($boss, ISSUER, 's-boss' . $run);
+$db->query("UPDATE oidc_identities SET managed_role = 'admin' WHERE user_id = {$boss}");
+$user('other', 'admin');
+$check($apply($boss, [], true) === ['standard', null], 'with another active administrator the type goes away');
+
+echo "H. Refusals shared with the password form\n";
+$ok = ['id' => 1, 'stato' => 'attivo', 'email_verificata' => 1];
+foreach ([['stato' => 'sospeso'], ['stato' => 'scaduto'], ['email_verificata' => 0]] as $change) {
+    $account = $change + $ok;
+    $check(AuthController::signInRefusal($account, 'x') !== null && !AuthController::canSignIn($account), 'refused: ' . json_encode($change));
+}
+$check(AuthController::signInRefusal($ok, 'x') === null, 'active and verified: let in');
+
+echo "I. The secret\n";
+$controller = (string) file_get_contents(dirname(__DIR__) . '/app/Controllers/PluginController.php');
+$check(preg_match("/'oidc-login'\\) \\{\\s+unset\\(\\\$settings\\['client_secret'\\]\\);/", $controller) === 1, 'never handed to the plugin list page');
+
+echo "\nPassed: {$passed}  Failed: {$failed}\n";
+exit($failed === 0 ? 0 : 1);
