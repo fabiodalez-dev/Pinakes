@@ -4346,9 +4346,21 @@ class ArchivesPlugin
                 'e' => (string) ($auth['role'] ?? ''),
             ], $this->familyIndicator($auth));
         }
+        if ((int) ($row['published'] ?? 1) !== 1) {
+            $this->writeMarcDatafield($xw, self::UNPUBLISHED_TAG, self::UNPUBLISHED_SUBFIELDS);
+        }
 
         $xw->endElement();
     }
+
+    /**
+     * Local field carried by a unit that is kept off the site, in MARC21 and in
+     * the danMARC2 dialect. Written for unpublished units only: a file without
+     * it says nothing about visibility, and an import then leaves an existing
+     * unit as it is. $2 names the source, 990 being anybody's to use.
+     */
+    private const UNPUBLISHED_TAG = '990';
+    private const UNPUBLISHED_SUBFIELDS = ['a' => 'unpublished', '2' => 'pinakes'];
 
     /**
      * MARC21 Slim namespace — every surface that claims MARC21 (admin
@@ -4430,6 +4442,7 @@ class ArchivesPlugin
      *   parent unit         773 0_ $t $w
      *   collection_name/physical_location 852 $b $c
      *   documents           856 4_ $u (public document route; published units only)
+     *   published = 0       990 $a unpublished $2 pinakes (local field)
      *
      * @param array<string, mixed>       $row
      * @param list<array<string, mixed>> $authorities
@@ -4708,6 +4721,9 @@ class ArchivesPlugin
                     ['y', $doc['name']],
                 ]);
             }
+        }
+        if (!$published) {
+            $this->writeMarcDatafield($xw, self::UNPUBLISHED_TAG, self::UNPUBLISHED_SUBFIELDS);
         }
 
         $xw->endElement(); // record
@@ -5189,6 +5205,7 @@ class ArchivesPlugin
                 'collection_name'      => $this->marcSub($fields, '096', 'c'),
                 'local_classification' => $this->marcSub($fields, '088', 'a')
                                          ?? $this->marcSub($fields, '096', 'a'),
+                'published'            => $this->importedPublishedFlag($fields),
                 'authority_links'      => $links,
             ];
         }
@@ -5542,6 +5559,7 @@ class ArchivesPlugin
             'publisher'            => $this->marcSub($fields, '264', 'b'),
             'collection_name'      => $this->marcSub($fields, '852', 'b'),
             'local_classification' => $this->marcSub($fields, '090', 'a'),
+            'published'            => $this->importedPublishedFlag($fields),
             'authority_links'      => $links,
         ];
     }
@@ -5623,6 +5641,22 @@ class ArchivesPlugin
         return $citation !== '' && $this->marcSub($fields, '524', 'a') === $citation;
     }
 
+    /**
+     * 0 when the record says the unit is not published, null when it says
+     * nothing.
+     *
+     * @param array<string, list<array<string, string>>> $fields
+     */
+    private function importedPublishedFlag(array $fields): ?int
+    {
+        foreach ($fields[self::UNPUBLISHED_TAG] ?? [] as $field) {
+            if (array_intersect_assoc(self::UNPUBLISHED_SUBFIELDS, $field) === self::UNPUBLISHED_SUBFIELDS) {
+                return 0;
+            }
+        }
+        return null;
+    }
+
     private function decodeLevel(?string $code): ?string
     {
         return match ($code) {
@@ -5693,6 +5727,22 @@ class ArchivesPlugin
      */
     private function upsertImportedArchivalUnit(array $r): array
     {
+        // Columns written only when the record has them: a file that does not
+        // carry one leaves the unit's own value alone. Names come from this
+        // list, never from the file.
+        $optional = [];
+        foreach (['published'] as $column) {
+            if (($r[$column] ?? null) !== null) {
+                $optional[$column] = (string) $r[$column];
+            }
+        }
+        $extraColumns = '';
+        $extraUpdates = '';
+        foreach (array_keys($optional) as $column) {
+            $extraColumns .= ', ' . $column;
+            $extraUpdates .= $column . ' = VALUES(' . $column . '), ';
+        }
+        $optionalValues = array_values($optional);
         $sql = 'INSERT INTO archival_units
                   (reference_code, institution_code, level, formal_title,
                    constructed_title, date_start, date_end, extent,
@@ -5700,9 +5750,10 @@ class ArchivesPlugin
                    acquisition_source, access_conditions, reproduction_rules,
                    related_units, finding_aids,
                    specific_material, dimensions, color_mode,
-                   photographer, publisher, collection_name, local_classification)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON DUPLICATE KEY UPDATE
+                   photographer, publisher, collection_name, local_classification' . $extraColumns . ')
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?'
+                . str_repeat(', ?', count($optional)) . ')
+                ON DUPLICATE KEY UPDATE ' . $extraUpdates . '
                   level = VALUES(level),
                   formal_title = VALUES(formal_title),
                   constructed_title = VALUES(constructed_title),
@@ -5750,9 +5801,10 @@ class ArchivesPlugin
         $collectionName      = $r['collection_name']      ?? null;
         $localClassification = $r['local_classification'] ?? null;
 
-        // 23 params: 5s + 2i + 16s = 'sssssiissssssssssssssss' (23 chars)
+        // 23 params: 5s + 2i + 16s = 'sssssiissssssssssssssss' (23 chars),
+        // then the optional columns.
         $stmt->bind_param(
-            'sssssiissssssssssssssss',
+            'sssssiissssssssssssssss' . str_repeat('s', count($optional)),
             $r['reference_code'],
             $r['institution_code'],
             $r['level'],
@@ -5775,7 +5827,8 @@ class ArchivesPlugin
             $photographer,
             $publisher,
             $collectionName,
-            $localClassification
+            $localClassification,
+            ...$optionalValues
         );
         if (!$stmt->execute()) {
             SecureLogger::error('[Archives] upsert exec failed: ' . $stmt->error);
