@@ -176,6 +176,14 @@ final class ProviderClient
             $claims['email_verified'] = $info['email_verified'] ?? false;
         }
         unset($info['email'], $info['email_verified']);
+        if ($groupsMissing) {
+            // Under its whole name: with "realm_access.roles" the ID token may
+            // have a "realm_access" of its own, which would hide this one.
+            $groups = GroupRoles::fromClaims($info, $groupsClaim);
+            if ($groups !== null) {
+                $claims[$groupsClaim] = $groups;
+            }
+        }
         return $claims + $info;
     }
 

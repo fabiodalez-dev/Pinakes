@@ -48,7 +48,10 @@ echo "A. Schema\n";
 $plugin = new OidcLoginPlugin($db, new HookManager($db));
 $check($plugin->ensureSchema()['failed'] === [] && $plugin->ensureSchema()['failed'] === [], 'ensureSchema() is idempotent');
 $tables = array_column($db->query("SHOW TABLES LIKE 'oidc%'")->fetch_all(), 0);
-$check($tables === $plugin->expectedTables(), 'expectedTables() names what is created');
+sort($tables);
+$expected = $plugin->expectedTables();
+sort($expected);
+$check($tables === $expected, 'expectedTables() names what is created');
 $manifest = json_decode((string) file_get_contents(dirname(__DIR__) . '/storage/plugins/oidc-login/plugin.json'), true);
 $check($manifest['metadata']['optional'] === true, 'the plugin is optional: off until somebody turns it on');
 
@@ -63,9 +66,10 @@ register_shutdown_function(static function () use ($db): void {
 
 $run = bin2hex(random_bytes(4));
 $user = static fn (string $name, string $type = 'standard', array $extra = []): int => hardeningSeedUser($db, "{$name}-{$run}@example.invalid", 'Passw0rd!', $type, $extra);
-$row = static fn (int $id): array => $db->query("SELECT u.*, i.linked_by, i.managed_role, i.subject FROM utenti u LEFT JOIN oidc_identities i ON i.user_id = u.id WHERE u.id = {$id}")->fetch_assoc();
+$row = static fn (int $id): array => $db->query("SELECT u.*, i.linked_by, i.subject, a.granted_role FROM utenti u LEFT JOIN oidc_identities i ON i.user_id = u.id LEFT JOIN oidc_accounts a ON a.user_id = u.id WHERE u.id = {$id}")->fetch_assoc();
 $claims = static fn (string $subject, string $name, mixed $verified = true, array $extra = []): array => $extra + ['sub' => $subject . $run, 'email' => "{$name}-{$run}@example.invalid", 'email_verified' => $verified];
 $linker = new AccountLinker($db);
+$link = static fn (int $id, string $issuer, string $subject) => $linker->linkOwn($id, $issuer, $subject, $linker->unlinkCount($id));
 $users = static fn (): int => (int) $db->query('SELECT COUNT(*) FROM utenti')->fetch_row()[0];
 
 echo "B. Both options off\n";
@@ -106,15 +110,15 @@ $check($row($accent)['linked_by'] === null && $users() === $count, 'nothing link
 
 $db->query("UPDATE utenti SET tipo_utente = 'staff' WHERE id = {$anna}");
 $refused(fn () => $linker->resolve(ISSUER, $claims('s-anna', 'anna'), true, true), OidcException::LINK_REQUIRED, 'linked by address, made staff by hand since: refused');
-$linker->linkOwn($anna, ISSUER, 's-anna' . $run);
+$link($anna, ISSUER, 's-anna' . $run);
 $check($linker->resolve(ISSUER, $claims('s-anna', 'anna'), true, true)['user_id'] === $anna, 'until the owner confirms the link while signed in');
 
 echo "D. Linking by the owner\n";
 $chief = (int) $db->query("SELECT id FROM utenti WHERE email = 'chief-{$run}@example.invalid'")->fetch_row()[0];
-$linker->linkOwn($chief, ISSUER, 's-chief' . $run);
+$link($chief, ISSUER, 's-chief' . $run);
 $check($linker->resolve(ISSUER, $claims('s-chief', 'x', false), false, false)['user_id'] === $chief, 'an administrator links their own account, no address needed');
-$refused(fn () => $linker->linkOwn($accent, ISSUER, 's-chief' . $run), OidcException::IDENTITY_TAKEN, 'an identity belongs to one account');
-$refused(fn () => $linker->linkOwn($chief, ISSUER, 's-chief-2' . $run), OidcException::OTHER_IDENTITY, 'an account has one identity per provider');
+$refused(fn () => $link($accent, ISSUER, 's-chief' . $run), OidcException::IDENTITY_TAKEN, 'an identity belongs to one account');
+$refused(fn () => $link($chief, ISSUER, 's-chief-2' . $run), OidcException::OTHER_IDENTITY, 'an account has one identity per provider');
 
 echo "E. Creating accounts\n";
 $refused(fn () => $linker->resolve(ISSUER, $claims('s-new', 'new'), true, false), OidcException::NOT_LINKED, 'option off: nobody is created');
@@ -130,11 +134,16 @@ $check($linker->resolve(ISSUER, $claims('s-new', 'new'), false, true) === ['user
 echo "F. Groups\n";
 $map = ['premium' => ['family'], 'staff' => ['residents'], 'admin' => ['bosses']];
 $apply = static function (int $id, array $groups, bool $admin = false, bool $revert = true) use ($linker, $map, $row): array {
-    $linker->applyGroups($id, ISSUER, $groups, $map, $admin, $revert);
-    return [$row($id)['tipo_utente'], $row($id)['managed_role']];
+    $linker->admit($id, ISSUER, (string) $row($id)['subject'], $groups, $map, $admin, $revert);
+    return [$row($id)['tipo_utente'], $row($id)['granted_role']];
+};
+$linked = static function (string $name, string $type = 'standard', array $extra = []) use ($user, $link, $run): int {
+    $id = $user($name, $type, $extra);
+    $link($id, ISSUER, "s-{$name}" . $run);
+    return $id;
 };
 $reader = $user('reader', 'standard', ['ruolo_id' => $role, 'accesso_digitale' => 1]);
-$linker->linkOwn($reader, ISSUER, 's-reader' . $run);
+$link($reader, ISSUER, 's-reader' . $run);
 $check($apply($reader, ['family']) === ['premium', 'premium'], 'family makes premium');
 $check((int) $row($reader)['ruolo_id'] === $role, 'a custom role stays with a reader');
 $check($apply($reader, ['residents']) === ['staff', 'staff'], 'residents make staff');
@@ -142,27 +151,71 @@ $check($row($reader)['ruolo_id'] === null && (int) $row($reader)['accesso_digita
 $check($apply($reader, ['residents', 'bosses']) === ['staff', 'staff'], 'administrator without the switch: no');
 $check($apply($reader, [], false, false) === ['staff', 'staff'], 'group gone, setting "keep"');
 $check($apply($reader, []) === ['standard', null], 'group gone, setting "revert"');
+$check((int) $row($reader)['ruolo_id'] === $role && (int) $row($reader)['accesso_digitale'] === 1, 'the custom role and the digital access put aside come back');
+$db->query("UPDATE utenti SET ruolo_id = NULL WHERE id = {$reader}");
 
 $apply($reader, ['residents']);
 $db->query("UPDATE oidc_identities SET linked_by = 'email' WHERE user_id = {$reader}");
 $check($linker->resolve(ISSUER, $claims('s-reader', 'reader'), true, false)['user_id'] === $reader, 'a type given by the group does not break a link made by address');
 $linker->unlink($reader, true);
-$check($row($reader)['tipo_utente'] === 'standard' && !$linker->isLinked($reader), 'unlinking does not keep the type of the group');
+$check($row($reader)['tipo_utente'] === 'standard' && $linker->linkState($reader, ISSUER) === 'none', 'unlinking does not keep the type of the group');
 
 echo "G. The last administrator\n";
 $db->query("UPDATE utenti SET stato = 'sospeso' WHERE tipo_utente = 'admin'");
 $boss = $user('boss');
-$linker->linkOwn($boss, ISSUER, 's-boss' . $run);
+$link($boss, ISSUER, 's-boss' . $run);
 $check($apply($boss, ['bosses'], true) === ['admin', 'admin'], 'administrator through a group, switch on');
 $check($apply($boss, [], true) === ['admin', 'admin'], 'group gone, but nobody else could administer: kept');
 $user('ghost', 'admin', ['email_verificata' => 0]);
 $check($apply($boss, [], true) === ['admin', 'admin'], 'an administrator who cannot sign in does not count');
 $linker->unlink($boss, true);
-$check($row($boss)['tipo_utente'] === 'admin', 'unlinking does not demote the last administrator either');
-$linker->linkOwn($boss, ISSUER, 's-boss' . $run);
-$db->query("UPDATE oidc_identities SET managed_role = 'admin' WHERE user_id = {$boss}");
+$check($row($boss)['tipo_utente'] === 'admin' && $linker->linkState($boss, ISSUER) === 'none', 'unlinking does not demote the last administrator either');
+$link($boss, ISSUER, 's-boss' . $run);
 $user('other', 'admin');
-$check($apply($boss, [], true) === ['standard', null], 'with another active administrator the type goes away');
+$check($apply($boss, [], true) === ['standard', null], 'with another active administrator the type goes away, even after unlinking and linking again');
+
+echo "G2. Types set by a person\n";
+$vip = $linked('vip', 'premium');
+$check($apply($vip, ['residents']) === ['staff', 'staff'] && $apply($vip, []) === ['premium', null], 'premium by hand, staff by group: back to premium');
+$clerk2 = $linked('clerk2', 'staff');
+$check($apply($clerk2, ['bosses'], true) === ['admin', 'admin'] && $apply($clerk2, [], true) === ['staff', null], 'staff by hand, administrator by group: back to staff');
+$apply($vip, ['residents']);
+$plugin->typeChangedByHand($vip);
+$check($apply($vip, []) === ['staff', null], 'the same type chosen again by a person stays when the group goes');
+$form = (string) file_get_contents(dirname(__DIR__) . '/app/Controllers/UsersController.php');
+$check(preg_match("/Hooks::do\\('user\\.type\\.changed', \\[\\\$id, \\\$role\\]\\);\\s+\\}\\s+\\\$stmt->execute\\(\\);/", $form) === 1, 'the user form says so, in the transaction of the edit');
+
+echo "G3. Closing the way the types came from\n";
+[$a, $b, $c] = [$linked('wa'), $linked('wb'), $linked('wc', 'staff')];
+$apply($a, ['residents']);
+$apply($b, ['family']);
+$linker->withdrawExcept(['premium']);
+$check([$row($a)['tipo_utente'], $row($b)['tipo_utente'], $row($c)['tipo_utente']] === ['standard', 'premium', 'staff'], 'list of one type emptied: only that type is taken back');
+$linker->withdrawExcept([]);
+$check([$row($b)['tipo_utente'], $row($c)['tipo_utente']] === ['standard', 'staff'], 'all closed: the rest too, never a type set by hand');
+
+echo "G4. Unlinking\n";
+$gone = $user('gone');
+$linker->resolve(ISSUER, $claims('s-gone', 'gone'), true, false);
+$before = $linker->unlinkCount($gone);
+$linker->unlink($gone, true);
+$refused(fn () => $linker->resolve(ISSUER, $claims('s-gone', 'gone'), true, true), OidcException::NOT_LINKED, 'the address alone does not link again what the owner unlinked');
+$refused(fn () => $linker->linkOwn($gone, ISSUER, 's-gone' . $run, $before), OidcException::STATE, 'a link asked for before "unlink" does not land after it');
+$refused(fn () => $linker->admit($gone, ISSUER, 's-gone' . $run, ['residents'], $map, false, true), OidcException::NOT_LINKED, 'nor does a sign-in that had already found the link');
+$check($row($gone)['tipo_utente'] === 'standard', 'and it gives no type');
+$link($gone, ISSUER, 's-gone' . $run);
+$check($linker->resolve(ISSUER, $claims('s-gone', 'gone'), false, false)['user_id'] === $gone, 'the owner can link it again');
+
+echo "G5. A link by address and a custom role\n";
+$weak = $user('weak');
+$linker->resolve(ISSUER, $claims('s-weak', 'weak'), true, false);
+$apply($weak, ['family']);
+$check($linker->linkState($weak, rtrim(ISSUER, '/') . '/') === 'linked' && $linker->linkState($weak, 'https://other.example') === 'confirm', 'profile: linked, or to be made again after a change of provider');
+$db->query("UPDATE utenti SET ruolo_id = {$role} WHERE id = {$weak}");
+$refused(fn () => $linker->resolve(ISSUER, $claims('s-weak', 'weak'), true, false), OidcException::LINK_REQUIRED, 'premium by group with a custom role by hand: refused');
+$check($linker->linkState($weak, ISSUER) === 'confirm', 'and the profile offers to confirm the link');
+$link($weak, ISSUER, 's-weak' . $run);
+$check($linker->linkState($weak, ISSUER) === 'linked' && $linker->linkState($accent, ISSUER) === 'none', 'after which it is an ordinary link');
 
 echo "H. Refusals shared with the password form\n";
 $ok = ['id' => 1, 'stato' => 'attivo', 'email_verificata' => 1];

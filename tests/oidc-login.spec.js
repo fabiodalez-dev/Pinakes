@@ -10,6 +10,7 @@ const { execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const { startProvider } = require('./helpers/oidc-provider');
 const { dbQuery, ensurePluginActive } = require('./helpers/plugin-activation');
+const { flushCache } = require('./helpers/flush-cache');
 
 const BASE = process.env.E2E_BASE_URL || process.env.APP_URL || 'http://localhost:8081';
 const ADMIN_EMAIL = process.env.E2E_ADMIN_EMAIL || '';
@@ -79,8 +80,8 @@ async function configure(change = {}, { submit = 'save_settings' } = {}) {
 test.beforeAll(async ({ browser }) => {
   provider = await startProvider({ port: PORT, clientId: 'pinakes', clientSecret: SECRET });
   const hash = execFileSync('php', ['-r', 'echo password_hash($argv[1], PASSWORD_DEFAULT);', READER_PASS], { encoding: 'utf-8' });
-  dbQuery(`INSERT INTO utenti (codice_tessera, nome, cognome, email, password, tipo_utente, stato, email_verificata)
-           VALUES ('OI${RUN}', 'Olga', 'Reader', '${reader}', '${hash}', 'standard', 'attivo', 1)`);
+  dbQuery(`INSERT INTO utenti (codice_tessera, nome, cognome, telefono, indirizzo, email, password, tipo_utente, stato, email_verificata)
+           VALUES ('OI${RUN}', 'Olga', 'Reader', '000', 'Street 1', '${reader}', '${hash}', 'standard', 'attivo', 1)`);
   wasActive = dbQuery("SELECT is_active FROM plugins WHERE name='oidc-login'") === '1';
   adminContext = await browser.newContext();
   admin = await adminContext.newPage();
@@ -253,6 +254,32 @@ test('groups: residents become staff, and lose it with the group', async ({ page
   expect(userField(reader, 'tipo_utente')).toBe('standard');
 });
 
+test('groups: a type chosen in the user form stays; one from a group goes when its list is emptied', async ({ page }) => {
+  const id = userField(reader, 'id');
+  const choose = async (type) => {
+    await admin.goto(`${BASE}/admin/users/edit/${id}`);
+    await admin.locator('#tipo_utente').selectOption(type);
+    await admin.locator('#user-form button[type="submit"]').click();
+    await expect.poll(() => userField(reader, 'tipo_utente')).toBe(type);
+  };
+  const enter = async (groups) => {
+    await page.context().clearCookies();
+    provider.person.groups = groups;
+    await externalLogin(page);
+    return userField(reader, 'tipo_utente');
+  };
+  expect(await enter(['residents'])).toBe('staff');
+  await choose('premium');
+  await choose('staff');
+  expect(await enter([])).toBe('staff');
+
+  await choose('premium');
+  expect(await enter(['residents'])).toBe('staff');
+  await configure({ groups_premium: 'family' });
+  expect(userField(reader, 'tipo_utente')).toBe('premium');
+  await choose('standard');
+});
+
 test('a suspended account is refused like with the password', async ({ page }) => {
   dbQuery(`UPDATE utenti SET stato='sospeso' WHERE email='${reader}'`);
   try {
@@ -291,13 +318,17 @@ test('private mode does not lock the external sign-in out', async ({ page }) => 
   const read = "SELECT setting_value FROM system_settings WHERE category='advanced' AND setting_key='private_mode'";
   const old = dbQuery(read);
   dbQuery("INSERT INTO system_settings (category, setting_key, setting_value) VALUES ('advanced','private_mode','1') ON DUPLICATE KEY UPDATE setting_value='1'");
+  await flushCache();
   try {
+    const visitor = await page.request.get(`${BASE}/catalogo`, { maxRedirects: 0 });
+    expect(visitor.headers().location).toContain('error=private_mode');
     await externalLogin(page);
     expect(await signedIn(page)).toBe(true);
   } finally {
     dbQuery(old === ''
       ? "DELETE FROM system_settings WHERE category='advanced' AND setting_key='private_mode'"
       : `UPDATE system_settings SET setting_value='${old}' WHERE category='advanced' AND setting_key='private_mode'`);
+    await flushCache();
   }
 });
 
@@ -322,6 +353,15 @@ test('sign-out: here only, or at the provider too', async ({ page }) => {
   await page.locator('#back').click();
   await expect(page.locator('#password')).toBeVisible();
 
+  // The provider was changed meanwhile: its token goes nowhere else.
+  provider.reset();
+  await externalLogin(page);
+  await configure({ provider_logout: true, client_id: 'pinakes-2' });
+  await signOut();
+  await expect(page.locator('#password')).toBeVisible();
+  expect(provider.lastSignOut).toBeNull();
+  await configure({ provider_logout: true });
+
   // A password sign-in has nothing to end at the provider.
   provider.reset();
   await passwordLogin(page, reader, READER_PASS);
@@ -330,10 +370,34 @@ test('sign-out: here only, or at the provider too', async ({ page }) => {
   expect(provider.lastSignOut).toBeNull();
 });
 
-test('the owner unlinks the account', async ({ page }) => {
+test('a link by address on an account with powers: the profile lets its owner confirm it', async ({ page }) => {
+  dbQuery(`UPDATE oidc_identities SET linked_by='email' WHERE subject='olga-${RUN}'`);
+  dbQuery(`UPDATE utenti SET tipo_utente='staff' WHERE email='${reader}'`);
+  await externalLogin(page);
+  expect(page.url()).toContain('error=oidc_link_required');
+  await passwordLogin(page, reader, READER_PASS);
+  await page.goto(`${BASE}/profile`);
+  await page.locator('#oidc-current-password').fill(READER_PASS);
+  await page.locator('#oidc-login form[action$="/link"] button').click();
+  await page.locator('#approve').click();
+  await expect(page.locator('#oidc-login').getByRole('alert')).toHaveClass(/alert-success/);
+  await expect(page.locator('#oidc-current-password')).toHaveCount(0);
+  dbQuery(`UPDATE utenti SET tipo_utente='standard' WHERE email='${reader}'`);
+  await page.context().clearCookies();
+  await externalLogin(page);
+  expect(await signedIn(page)).toBe(true);
+});
+
+test('the owner unlinks the account, and the address alone does not link it again', async ({ page }) => {
   await passwordLogin(page, reader, READER_PASS);
   await page.goto(`${BASE}/profile`);
   await page.locator('#oidc-login button[type="submit"]').click();
   await expect(page.locator('#oidc-login').getByRole('alert')).toHaveClass(/alert-success/);
   expect(dbQuery(`SELECT COUNT(*) FROM oidc_identities WHERE subject='olga-${RUN}'`)).toBe('0');
+
+  await configure({ link_by_email: true });
+  await page.context().clearCookies();
+  await externalLogin(page);
+  expect(page.url()).toContain('error=oidc_not_linked');
+  expect(await signedIn(page)).toBe(false);
 });

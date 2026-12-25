@@ -470,14 +470,14 @@ $actWithUnits = $builder->buildActivity(
 );
 $rels = $actWithUnits['ric:isOrWasRelatedTo'] ?? [];
 $check(count($rels) === 3, 'invalid unit links are skipped');
-$check(($rels[0]['ric:relationHasSource']['@id'] ?? null) === $base . '/archives/activities/10',
-    'activity-side relation source is the activity itself');
-$check(($rels[0]['ric:relationHasTarget']['@type'] ?? null) === 'ric:RecordSet',
-    'activity-side relation target picks the right @type from unit level');
+$check(($rels[0]['ric:relationHasTarget']['@id'] ?? null) === $base . '/archives/activities/10',
+    'activity-side relation target is the activity itself, as on the unit side');
+$check(($rels[0]['ric:relationHasSource']['@type'] ?? null) === 'ric:RecordSet',
+    'activity-side relation source picks the right @type from unit level');
 $check(($rels[0]['ric:relationType'] ?? null) === 'ric:resultsOrResultedFrom',
     'first unit link carries the explicit predicate');
-$check(($rels[1]['ric:relationHasTarget']['rdfs:label'] ?? null) === 'Serie atti',
-    'unit-link target rdfs:label falls back to formal_title when constructed_title is empty');
+$check(($rels[1]['ric:relationHasSource']['rdfs:label'] ?? null) === 'Serie atti',
+    'unit-link source rdfs:label falls back to formal_title when constructed_title is empty');
 $check(($rels[2]['ric:relationType'] ?? null) === 'ric:resultsOrResultedFrom',
     'empty predicate defaults to ric:resultsOrResultedFrom');
 

@@ -154,9 +154,9 @@ $switchField('provider_logout', __('Esci anche dal provider'), __("All'uscita da
         <div class="<?= $cardClass ?>">
 <?php $cardHeader('fa-users', __('Gruppi e tipi di utente')); ?>
             <div class="p-6 space-y-5 max-sm:!p-0">
-                <p class="text-sm text-gray-600"><?= $e(__('Un gruppo per riga, scritto come lo invia il provider. I gruppi non elencati vengono ignorati; se più gruppi corrispondono vale il tipo più alto. I gruppi vengono letti a ogni accesso con il provider, non tra un accesso e il successivo. Un tipo assegnato a mano non viene mai abbassato. Se lasci vuoti tutti gli elenchi i tipi di utente non vengono toccati.')) ?></p>
+                <p class="text-sm text-gray-600"><?= $e(__('Un gruppo per riga, scritto come lo invia il provider. I gruppi non elencati vengono ignorati; se più gruppi corrispondono vale il tipo più alto. I gruppi vengono letti a ogni accesso con il provider, non tra un accesso e il successivo. Un tipo assegnato a mano non viene mai abbassato. Se tutti gli elenchi sono vuoti nessuno riceve un tipo dai gruppi.')) ?></p>
 <?php
-$textField('groups_claim', __('Campo che contiene i gruppi'), __('Di solito "groups"; con i ruoli di Keycloak "realm_access.roles".'), 'groups');
+$textField('groups_claim', __('Campo che contiene i gruppi'), __('Di solito "groups"; con i ruoli di Keycloak "realm_access.roles", dopo aver attivato in Keycloak l\'invio dei ruoli nell\'ID token o in userinfo.'), 'groups');
 $groupField('groups_standard', __('Gruppi per il tipo Standard'));
 $groupField('groups_premium', __('Gruppi per il tipo Premium'));
 $groupField('groups_staff', __('Gruppi per il tipo Staff'));
@@ -166,10 +166,10 @@ $switchField('allow_admin', __('Permetti ai gruppi di rendere amministratore'), 
                 <div>
                     <label for="on_group_loss" class="<?= $labelClass ?>"><?= $e(__('Quando un utente non è più nel gruppo')) ?></label>
                     <select id="on_group_loss" name="on_group_loss" class="<?= $inputClass ?>">
-                        <option value="revert" <?= $settings['on_group_loss'] !== 'keep' ? 'selected' : '' ?>><?= $e(__('Perde il tipo ricevuto dal gruppo (torna al tipo degli altri suoi gruppi, o Standard)')) ?></option>
+                        <option value="revert" <?= $settings['on_group_loss'] !== 'keep' ? 'selected' : '' ?>><?= $e(__('Perde il tipo ricevuto dal gruppo (torna a quello che aveva prima, o a quello più alto dei suoi altri gruppi)')) ?></option>
                         <option value="keep" <?= $settings['on_group_loss'] === 'keep' ? 'selected' : '' ?>><?= $e(__('Mantiene il tipo ricevuto')) ?></option>
                     </select>
-                    <p class="<?= $helpClass ?>"><?= $e(__("L'ultimo amministratore attivo non viene mai declassato.")) ?></p>
+                    <p class="<?= $helpClass ?>"><?= $e(__("L'ultimo amministratore attivo non viene mai declassato.")) ?> <?= $e(__('Se perde il tipo, lo perde subito anche quando svuoti il suo elenco, cambi provider, disattivi il plugin o la persona scollega il suo account.')) ?></p>
                 </div>
             </div>
         </div>

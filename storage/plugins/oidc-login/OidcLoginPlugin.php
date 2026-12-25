@@ -9,6 +9,7 @@ use App\Plugins\OidcLogin\AccountLinker;
 use App\Plugins\OidcLogin\FlowStore;
 use App\Plugins\OidcLogin\GroupRoles;
 use App\Plugins\OidcLogin\IdTokenVerifier;
+use App\Plugins\OidcLogin\LinkNotice;
 use App\Plugins\OidcLogin\OidcException;
 use App\Plugins\OidcLogin\ProviderClient;
 use App\Plugins\OidcLogin\UrlPolicy;
@@ -39,7 +40,7 @@ class OidcLoginPlugin
     private const PATH_LINK = '/auth/oidc/link';
     private const PATH_UNLINK = '/auth/oidc/unlink';
 
-    /** The ID token of this session, for the provider's sign-out page. */
+    /** The ID token of this session and the provider that issued it, for that provider's sign-out page. */
     private const SESSION_ID_TOKEN = 'oidc_id_token';
     /** Outcome to show in the profile card: ['ok' => bool, 'code' => string]. */
     private const SESSION_NOTICE = 'oidc_notice';
@@ -51,6 +52,7 @@ class OidcLoginPlugin
         'login.success' => 'forgetProviderSession',
         'logout.response' => 'logoutResponse',
         'profile.security.sections' => 'renderProfileCard',
+        'user.type.changed' => 'typeChangedByHand',
     ];
 
     private const DEFAULTS = [
@@ -108,9 +110,16 @@ class OidcLoginPlugin
         }, 'OidcLogin::onActivate');
     }
 
-    /** Settings and links stay: turning the plugin on again finds them. */
+    /**
+     * Settings and links stay: turning the plugin on again finds them. The
+     * user types given by the groups do not, unless the setting says to keep
+     * them: nobody would take them back any more.
+     */
     public function onDeactivate(): void
     {
+        if ($this->getSettings()['on_group_loss'] !== 'keep') {
+            (new AccountLinker($this->db))->withdrawExcept([]);
+        }
         $this->deleteHooks($this->pluginId());
     }
 
@@ -125,7 +134,7 @@ class OidcLoginPlugin
     /** @return list<string> */
     public function expectedTables(): array
     {
-        return ['oidc_identities'];
+        return ['oidc_identities', 'oidc_accounts'];
     }
 
     /**
@@ -135,33 +144,49 @@ class OidcLoginPlugin
      * text collation takes "Anna" for "anna" and would let one person of the
      * provider into the account of another.
      *
+     * oidc_accounts is apart from the links because it outlives them: what an
+     * account was before its groups raised it, and that its owner unlinked it.
+     *
      * @return array{created: list<string>, failed: list<string>}
      */
     public function ensureSchema(): array
     {
-        $table = 'oidc_identities';
-        try {
-            $done = $this->db->query(
-                "CREATE TABLE IF NOT EXISTS oidc_identities (
-                    id INT NOT NULL AUTO_INCREMENT,
-                    user_id INT NOT NULL,
-                    issuer VARBINARY(255) NOT NULL,
-                    subject VARBINARY(255) NOT NULL,
-                    linked_by ENUM('owner','email','created') NOT NULL,
-                    managed_role ENUM('standard','premium','staff','admin') DEFAULT NULL COMMENT 'user type given by a group of the provider',
-                    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    last_login_at DATETIME DEFAULT NULL,
-                    PRIMARY KEY (id),
-                    UNIQUE KEY uq_oidc_identity (issuer, subject),
-                    UNIQUE KEY uq_oidc_user_issuer (user_id, issuer),
-                    CONSTRAINT fk_oidc_identities_user FOREIGN KEY (user_id) REFERENCES utenti (id) ON DELETE CASCADE
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
-            ) !== false;
-        } catch (\Throwable $e) {
-            SecureLogger::error('[OidcLogin] CREATE TABLE failed: ' . $e->getMessage());
-            $done = false;
+        $tables = [
+            'oidc_identities' => "CREATE TABLE IF NOT EXISTS oidc_identities (
+                id INT NOT NULL AUTO_INCREMENT,
+                user_id INT NOT NULL,
+                issuer VARBINARY(255) NOT NULL,
+                subject VARBINARY(255) NOT NULL,
+                linked_by ENUM('owner','email','created') NOT NULL,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                last_login_at DATETIME DEFAULT NULL,
+                PRIMARY KEY (id),
+                UNIQUE KEY uq_oidc_identity (issuer, subject),
+                UNIQUE KEY uq_oidc_user_issuer (user_id, issuer),
+                CONSTRAINT fk_oidc_identities_user FOREIGN KEY (user_id) REFERENCES utenti (id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            'oidc_accounts' => "CREATE TABLE IF NOT EXISTS oidc_accounts (
+                user_id INT NOT NULL,
+                granted_role ENUM('standard','premium','staff','admin') DEFAULT NULL COMMENT 'user type given by a group of the provider',
+                own_role ENUM('standard','premium','staff','admin') DEFAULT NULL COMMENT 'user type before that',
+                own_ruolo_id INT DEFAULT NULL COMMENT 'custom role put aside while staff or administrator',
+                own_digital TINYINT(1) NOT NULL DEFAULT 0 COMMENT 'digital access put aside with it',
+                unlinks INT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'times the owner unlinked the account',
+                PRIMARY KEY (user_id),
+                CONSTRAINT fk_oidc_accounts_user FOREIGN KEY (user_id) REFERENCES utenti (id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        ];
+        $result = ['created' => [], 'failed' => []];
+        foreach ($tables as $table => $sql) {
+            try {
+                $done = $this->db->query($sql) !== false;
+            } catch (\Throwable $e) {
+                SecureLogger::error('[OidcLogin] CREATE TABLE failed: ' . $e->getMessage());
+                $done = false;
+            }
+            $result[$done ? 'created' : 'failed'][] = $table;
         }
-        return $done ? ['created' => [$table], 'failed' => []] : ['created' => [], 'failed' => [$table]];
+        return $result;
     }
 
     /** @param array{created: list<string>, failed: list<string>} $result */
@@ -279,9 +304,37 @@ class OidcLoginPlugin
         if (!$manager->hasEncryptionKey()) {
             return __('Impostazioni non salvate: manca la chiave di cifratura. Imposta PLUGIN_ENCRYPTION_KEY nel file .env.');
         }
-        return $manager->setSettingsAtomic($this->pluginId(), $values)
-            ? null
-            : __('Errore nel salvataggio delle impostazioni.');
+        if (!$manager->setSettingsAtomic($this->pluginId(), $values)) {
+            return __('Errore nel salvataggio delle impostazioni.');
+        }
+        if ($values['on_group_loss'] !== 'keep') {
+            try {
+                (new AccountLinker($this->db))->withdrawExcept(
+                    rtrim($issuer, '/') === rtrim($old['issuer'], '/') ? self::givenTypes($values) : []
+                );
+            } catch (\Throwable $e) {
+                SecureLogger::error('[OidcLogin] user types of the groups not taken back: ' . $e->getMessage());
+                return __('Impostazioni salvate, ma i tipi di utente già ricevuti dai gruppi non sono stati ritirati. Salva di nuovo.');
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The user types a group can give with these settings.
+     *
+     * @param array<string, string> $settings
+     * @return list<string>
+     */
+    private static function givenTypes(array $settings): array
+    {
+        if (!self::isConfigured($settings)) {
+            return [];
+        }
+        return array_values(array_filter(
+            array_keys(self::groupMap($settings)),
+            static fn (string $role): bool => $role !== 'admin' || $settings['allow_admin'] === '1'
+        ));
     }
 
     /**
@@ -423,7 +476,7 @@ class OidcLoginPlugin
             $claims = $client->claims($tokens, $flow['nonce'], $groupsClaim);
 
             return $mode === 'link'
-                ? $this->finishLink($response, $issuer, $claims, (int) $context['user_id'])
+                ? $this->finishLink($response, $issuer, $claims, (int) $context['user_id'], (int) $context['unlinks'])
                 : $this->finishSignIn($request, $response, $settings, $issuer, $claims, $tokens['id_token'], $context['return_url'] ?? null);
         } catch (\Throwable $e) {
             return $this->refuse($response, $e, $mode);
@@ -460,6 +513,8 @@ class OidcLoginPlugin
         }
         if ($found['how'] === 'created') {
             $this->notifyNewAccount($account);
+        } elseif ($found['how'] === 'email') {
+            LinkNotice::defer($this->db, (string) $account['email']);
         }
 
         $refusal = AuthController::signInRefusal($account, (string) $account['email']);
@@ -470,32 +525,34 @@ class OidcLoginPlugin
             throw new OidcException(OidcException::DENIED, 'refused by login.validate');
         }
 
+        // With every list empty too: a type given earlier may still have to go.
         $map = self::groupMap($settings);
+        $groups = [];
         if ($map !== []) {
             $groups = GroupRoles::fromClaims($claims, $settings['groups_claim']);
             if ($groups === null) {
                 SecureLogger::warning('[OidcLogin] the provider sent no groups claim: read as "no groups"', ['claim' => $settings['groups_claim'], 'user_id' => $userId]);
             }
-            $linker->applyGroups($userId, $issuer, $groups ?? [], $map, $settings['allow_admin'] === '1', $settings['on_group_loss'] !== 'keep');
-            $account = $this->account($userId);
         }
-        $linker->touch($issuer, (string) $claims['sub']);
+        $linker->admit($userId, $issuer, (string) $claims['sub'], $groups ?? [], $map, $settings['allow_admin'] === '1', $settings['on_group_loss'] !== 'keep');
+        $account = $this->account($userId);
 
         $response = AuthController::completeSignIn($request, $response, $this->db, $account, false, SafeRedirect::localPath($returnUrl), 'oidc');
         FlowStore::clear();
         if ($settings['provider_logout'] === '1') {
-            $_SESSION[self::SESSION_ID_TOKEN] = $idToken;
+            $_SESSION[self::SESSION_ID_TOKEN] = ['token' => $idToken, 'provider' => self::fingerprint($settings)];
         }
         return self::noStore($response);
     }
 
     /** @param array<string, mixed> $claims */
-    private function finishLink(Response $response, string $issuer, array $claims, int $userId): Response
+    private function finishLink(Response $response, string $issuer, array $claims, int $userId, int $unlinks): Response
     {
         if ($userId <= 0 || (int) ($_SESSION['user']['id'] ?? 0) !== $userId) {
             throw new OidcException(OidcException::STATE, 'another account is signed in now');
         }
-        (new AccountLinker($this->db))->linkOwn($userId, $issuer, (string) $claims['sub']);
+        (new AccountLinker($this->db))->linkOwn($userId, $issuer, (string) $claims['sub'], $unlinks);
+        LinkNotice::defer($this->db, (string) $this->account($userId)['email']);
         Log::security('login.oidc_linked_by_owner', ['user_id' => $userId]);
         return self::toProfile($response, true, 'linked');
     }
@@ -511,7 +568,7 @@ class OidcLoginPlugin
             return self::toProfile($response, false, 'wrong_password');
         }
         try {
-            $url = $this->authorizationUrl(['mode' => 'link', 'user_id' => $userId]);
+            $url = $this->authorizationUrl(['mode' => 'link', 'user_id' => $userId, 'unlinks' => (new AccountLinker($this->db))->unlinkCount($userId)]);
         } catch (\Throwable $e) {
             return $this->refuse($response, $e, 'link');
         }
@@ -668,13 +725,18 @@ class OidcLoginPlugin
      */
     public function logoutResponse(Response $response, Request $request, array $endedSession): Response
     {
-        $idToken = $endedSession[self::SESSION_ID_TOKEN] ?? null;
-        $settings = is_string($idToken) ? $this->getSettings() : self::DEFAULTS;
-        if (!is_string($idToken) || $settings['provider_logout'] !== '1' || !self::isConfigured($settings)) {
+        $ended = $endedSession[self::SESSION_ID_TOKEN] ?? null;
+        if (!is_array($ended)) {
+            return $response;
+        }
+        $settings = $this->getSettings();
+        // A provider set up since has no session to end, and must not see the
+        // token of another.
+        if ($settings['provider_logout'] !== '1' || !self::isConfigured($settings) || !hash_equals((string) $ended['provider'], self::fingerprint($settings))) {
             return $response;
         }
         try {
-            $url = self::client($settings)->endSessionUrl(self::postLogoutUri(), $idToken);
+            $url = self::client($settings)->endSessionUrl(self::postLogoutUri(), (string) $ended['token']);
         } catch (OidcException $e) {
             SecureLogger::warning('[OidcLogin] signed out here only: ' . $e->getMessage());
             return $response;
@@ -682,11 +744,19 @@ class OidcLoginPlugin
         return $url === null ? $response : self::continueTo($response, $url);
     }
 
+    /** Hook user.type.changed: a librarian saved another type in the user form. */
+    public function typeChangedByHand(int $userId): void
+    {
+        (new AccountLinker($this->db))->forgetGrant($userId);
+    }
+
     /** Hook profile.security.sections */
     public function renderProfileCard(int $userId): void
     {
         $settings = $this->getSettings();
-        $linked = (new AccountLinker($this->db))->isLinked($userId);
+        $linkState = (new AccountLinker($this->db))->linkState($userId, $settings['issuer']);
+        $linked = $linkState !== 'none';
+        $needsLink = $linkState !== 'linked';
         $notice = $_SESSION[self::SESSION_NOTICE] ?? null;
         unset($_SESSION[self::SESSION_NOTICE]);
         $available = self::isConfigured($settings);

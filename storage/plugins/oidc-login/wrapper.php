@@ -8,4 +8,5 @@ require_once __DIR__ . '/classes/ProviderClient.php';
 require_once __DIR__ . '/classes/FlowStore.php';
 require_once __DIR__ . '/classes/GroupRoles.php';
 require_once __DIR__ . '/classes/AccountLinker.php';
+require_once __DIR__ . '/classes/LinkNotice.php';
 require_once __DIR__ . '/OidcLoginPlugin.php';

@@ -40,14 +40,17 @@ final class GroupRoles
      * What the user type becomes.
      *
      * A type set by a librarian is never lowered: only a type this plugin gave
-     * ($managed equals the current one) goes away with its group, and only
-     * when the setting says so.
+     * ($granted equals the current one) goes away with its group, and only
+     * when the setting says so. What comes back then is the type the account
+     * had before ($own), or that of another of its groups when it is higher.
      *
+     * @param string|null $granted type given by a group, null when none was
+     * @param string|null $own type the account had before the groups raised it
      * @param list<string> $groups
      * @param array<string, list<string>> $map user type => group names
-     * @return array{role: string, managed: ?string}
+     * @return array{role: string, granted: ?string, own: ?string}
      */
-    public static function decide(string $current, ?string $managed, array $groups, array $map, bool $allowAdmin, bool $removeOnLoss): array
+    public static function decide(string $current, ?string $granted, ?string $own, array $groups, array $map, bool $allowAdmin, bool $removeOnLoss): array
     {
         $target = null;
         foreach (self::RANK as $role => $rank) {
@@ -55,15 +58,20 @@ final class GroupRoles
                 $target = $role;
             }
         }
-        $managed = $managed === $current ? $managed : null;
-        $currentRank = self::RANK[$current] ?? 0;
+        if ($granted !== $current) {
+            $granted = $own = null;
+        }
+        $targetRank = $target === null ? -1 : self::RANK[$target];
 
-        if ($target !== null && self::RANK[$target] > $currentRank) {
-            return ['role' => $target, 'managed' => $target];
+        if ($target !== null && $targetRank > (self::RANK[$current] ?? 0)) {
+            return ['role' => $target, 'granted' => $target, 'own' => $own ?? $current];
         }
-        if ($managed !== null && $removeOnLoss && $target !== $current) {
-            return ['role' => $target ?? 'standard', 'managed' => $target];
+        if ($granted !== null && $removeOnLoss && $target !== $current) {
+            $own ??= 'standard';
+            return $target !== null && $targetRank > (self::RANK[$own] ?? 0)
+                ? ['role' => $target, 'granted' => $target, 'own' => $own]
+                : ['role' => $own, 'granted' => null, 'own' => null];
         }
-        return ['role' => $current, 'managed' => $managed];
+        return ['role' => $current, 'granted' => $granted, 'own' => $own];
     }
 }

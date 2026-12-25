@@ -263,28 +263,38 @@ $refused(fn () => $provider($me(['sub' => 'person-1']))->claims($tokens(['at_has
 $atHash = $b64(substr(hash('sha256', 'access', true), 0, 16));
 $check($provider($me(['sub' => 'person-1', 'email' => 'a@example.invalid', 'email_verified' => true]))->claims($tokens(['at_hash' => $atHash]), NONCE, '', NOW)['email_verified'] === true, 'at_hash that matches');
 
+$got = $provider($me(['sub' => 'person-1', 'realm_access' => ['roles' => ['librarians']]]))->claims($tokens(['email' => 'a@example.invalid', 'email_verified' => true, 'realm_access' => ['other' => 'kept']]), NONCE, 'realm_access.roles', NOW);
+$check(GroupRoles::fromClaims($got, 'realm_access.roles') === ['librarians'] && $got['realm_access'] === ['other' => 'kept'], 'nested groups of userinfo are not hidden by the same root in the ID token');
+$got = $provider($me(['sub' => 'person-1', 'realm_access' => ['roles' => ['bosses']]]))->claims($tokens(['realm_access' => ['roles' => ['family']]]), NONCE, 'realm_access.roles', NOW);
+$check(GroupRoles::fromClaims($got, 'realm_access.roles') === ['family'], 'nor do they replace those of the ID token');
+
 echo "H. Groups\n";
 $check(GroupRoles::fromClaims(['groups' => ['a', 1, '', 'b']], 'groups') === ['a', 'b'], 'list of names');
 $check(GroupRoles::fromClaims(['groups' => 'a'], 'groups') === ['a'], 'a single name');
 $check(GroupRoles::fromClaims(['realm_access' => ['roles' => ['x']]], 'realm_access.roles') === ['x'], 'nested claim');
 $check(GroupRoles::fromClaims([], 'groups') === null && GroupRoles::fromClaims(['groups' => []], 'groups') === [], 'absent is not the same as empty');
 $map = ['premium' => ['family'], 'staff' => ['residents'], 'admin' => ['bosses']];
+// current, granted, own, groups, admin switch, revert => role, granted, own
 $cases = [
-    ['listed group raises', 'standard', null, ['family'], false, true, 'premium', 'premium'],
-    ['groups not listed do nothing', 'standard', null, ['others', 'Family'], false, true, 'standard', null],
-    ['the highest type wins', 'standard', null, ['family', 'residents'], false, true, 'staff', 'staff'],
-    ['admin needs its switch', 'standard', null, ['bosses'], false, true, 'standard', null],
-    ['admin with its switch', 'standard', null, ['bosses'], true, true, 'admin', 'admin'],
-    ['a type set by hand is not lowered', 'staff', null, ['family'], false, true, 'staff', null],
-    ['an administrator set by hand is not lowered', 'admin', null, [], true, true, 'admin', null],
-    ['group gone, setting "revert"', 'staff', 'staff', [], false, true, 'standard', null],
-    ['group gone, another one is left', 'staff', 'staff', ['family'], false, true, 'premium', 'premium'],
-    ['group gone, setting "keep"', 'staff', 'staff', [], false, false, 'staff', 'staff'],
-    ['switch for admin turned off later', 'admin', 'admin', ['bosses'], false, true, 'standard', null],
-    ['type changed by hand since: the grant is forgotten', 'premium', 'staff', [], false, true, 'premium', null],
+    ['listed group raises', ['standard', null, null], ['family'], false, true, ['premium', 'premium', 'standard']],
+    ['groups not listed do nothing', ['standard', null, null], ['others', 'Family'], false, true, ['standard', null, null]],
+    ['the highest type wins', ['standard', null, null], ['family', 'residents'], false, true, ['staff', 'staff', 'standard']],
+    ['admin needs its switch', ['standard', null, null], ['bosses'], false, true, ['standard', null, null]],
+    ['admin with its switch', ['standard', null, null], ['bosses'], true, true, ['admin', 'admin', 'standard']],
+    ['a type set by hand is not lowered', ['staff', null, null], ['family'], false, true, ['staff', null, null]],
+    ['an administrator set by hand is not lowered', ['admin', null, null], [], true, true, ['admin', null, null]],
+    ['group gone, setting "revert"', ['staff', 'staff', 'standard'], [], false, true, ['standard', null, null]],
+    ['group gone, another one is left', ['staff', 'staff', 'standard'], ['family'], false, true, ['premium', 'premium', 'standard']],
+    ['group gone, the librarian had made them premium', ['staff', 'staff', 'premium'], [], false, true, ['premium', null, null]],
+    ['the same, with a group for that very type: theirs, not the group\'s', ['staff', 'staff', 'premium'], ['family'], false, true, ['premium', null, null]],
+    ['staff made administrator by a group goes back to staff', ['admin', 'admin', 'staff'], ['family'], true, true, ['staff', null, null]],
+    ['raised twice: the first type is the one remembered', ['premium', 'premium', 'standard'], ['residents'], false, true, ['staff', 'staff', 'standard']],
+    ['group gone, setting "keep"', ['staff', 'staff', 'standard'], [], false, false, ['staff', 'staff', 'standard']],
+    ['switch for admin turned off later', ['admin', 'admin', 'standard'], ['bosses'], false, true, ['standard', null, null]],
+    ['type changed by hand since: the grant is forgotten', ['premium', 'staff', 'standard'], [], false, true, ['premium', null, null]],
 ];
-foreach ($cases as [$label, $current, $managed, $groups, $allowAdmin, $revert, $role, $newManaged]) {
-    $check(GroupRoles::decide($current, $managed, $groups, $map, $allowAdmin, $revert) === ['role' => $role, 'managed' => $newManaged], $label);
+foreach ($cases as [$label, [$current, $granted, $own], $groups, $allowAdmin, $revert, $expected]) {
+    $check(array_values(GroupRoles::decide($current, $granted, $own, $groups, $map, $allowAdmin, $revert)) === $expected, $label);
 }
 
 echo "\nPassed: {$passed}  Failed: {$failed}\n";

@@ -664,7 +664,7 @@ class UsersController
             // email reset do (CredentialRevoker). Only the browser of an operator
             // editing their own account keeps its session.
             $selfEdit = $currentUserId === $id;
-            \App\Support\DbAtomic::run($db, static function () use ($stmt, $db, $id, $patronTypeId, $originalPatronType, $passwordChanged, $selfEdit, $stato, $leavesAdminsSet): void {
+            \App\Support\DbAtomic::run($db, static function () use ($stmt, $db, $id, $role, $patronTypeId, $originalPatronType, $passwordChanged, $selfEdit, $stato, $leavesAdminsSet): void {
                 // The row as it is now, under lock: the read at the start of
                 // the request can be stale (another request may have promoted,
                 // demoted, reactivated or suspended the account since). Both
@@ -682,6 +682,12 @@ class UsersController
                 // LOCKED row is active, whatever the account looked like when
                 // the form was read.
                 $deactivatedNow = is_array($current) && ($current['stato'] ?? '') === 'attivo' && $stato !== 'attivo';
+                // Before the write: a plugin that gives types on its own (oidc-login)
+                // must know this one was chosen by a person. HookManager swallows
+                // what a plugin throws, so nothing here may depend on it.
+                if (is_array($current) && ($current['tipo_utente'] ?? '') !== $role) {
+                    \App\Support\Hooks::do('user.type.changed', [$id, $role]);
+                }
                 $stmt->execute();
                 if ($patronTypeId !== $originalPatronType) {
                     \App\Support\PatronTypeAssignment::save($db, $id, $patronTypeId);

@@ -298,6 +298,12 @@ Risposta finale del logout, quando la sessione è già stata chiusa. Serve a pro
 
 La policy `form-action 'self'` impedisce un redirect verso un altro sito come risposta a un form: `oidc-login` risponde con una pagina che prosegue da sola.
 
+### `user.type.changed` (Action)
+
+A person has chosen another user type for an account in the user form. Runs inside the transaction of the edit, on the locked row and before the write; what a callback throws is logged and does not stop the edit.
+
+**Parameters:** `int $userId`, `string $newType`
+
 ### `profile.security.sections` (Action)
 **Status:** Implementato
 **File:** `app/Views/profile/index.php`

@@ -115,13 +115,7 @@ unset($workspaceHeader);
                         $lvl = (string) $row['level'];
                         $badge = $levelBadge[$lvl] ?? 'bg-gray-100 text-gray-800';
                         $rid = (int) $row['id'];
-                        $dateRange = '';
-                        if (!empty($row['date_start'])) {
-                            $dateRange = (string) $row['date_start'];
-                            if (!empty($row['date_end']) && $row['date_end'] !== $row['date_start']) {
-                                $dateRange .= '–' . (string) $row['date_end'];
-                            }
-                        }
+                        $dateRange = \App\Plugins\Archives\ArchivesPlugin::dateRange($row);
                         ?>
                         <li class="px-6 py-3">
                             <div class="flex items-center gap-3">
