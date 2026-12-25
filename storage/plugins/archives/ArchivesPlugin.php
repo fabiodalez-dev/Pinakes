@@ -9,6 +9,7 @@ namespace App\Plugins\Archives;
 // wrapper.php and there is no PSR-4 autoloader scope for plugin classes.
 require_once __DIR__ . '/RicJsonLdBuilder.php';
 
+use App\Support\DbAtomic;
 use App\Support\HookManager;
 use App\Support\SecureLogger;
 use mysqli;
@@ -4122,12 +4123,20 @@ class ArchivesPlugin
         $result['parsed']             = $parsed['records']     ?? [];
         $result['parsed_authorities'] = $parsed['authorities'] ?? [];
 
+        // Told apart before anything is written, so the dry run shows it too.
+        $importable = [];
+        foreach ($result['parsed'] as $record) {
+            $dateError = $this->importedDateError($record);
+            if ($dateError === null) {
+                $importable[] = $record;
+            } else {
+                $result['errors'][] = ($record['reference_code'] ?? '(no ref)') . ': ' . $dateError;
+            }
+        }
+
         if (!$dryRun) {
-            foreach ($result['parsed'] as $record) {
-                $upsert = $this->upsertImportedArchivalUnit($record);
-                if ($upsert['id'] > 0 && !empty($record['authority_links']) && is_array($record['authority_links'])) {
-                    $this->linkImportedAuthorities($upsert['id'], $record['authority_links']);
-                }
+            foreach ($importable as $record) {
+                $upsert = $this->importArchivalUnitRecord($record);
                 if ($upsert['action'] === 'inserted') {
                     $result['inserted'][] = ['id' => $upsert['id'], 'reference_code' => $record['reference_code'] ?? ''];
                 } elseif ($upsert['action'] === 'updated') {
@@ -4137,10 +4146,17 @@ class ArchivesPlugin
                 }
             }
             foreach ($result['parsed_authorities'] as $auth) {
-                $existing = $this->findAuthorityByName(
-                    (string) $auth['type'],
-                    (string) $auth['authorised_form']
-                );
+                try {
+                    $existing = $this->findAuthorityByName(
+                        (string) $auth['type'],
+                        (string) $auth['authorised_form']
+                    );
+                    $newId = $existing === null ? $this->insertImportedAuthority($auth) : 0;
+                } catch (\Throwable $e) {
+                    SecureLogger::error('[Archives] authority import failed: ' . $e->getMessage());
+                    $existing = null;
+                    $newId = 0;
+                }
                 if ($existing !== null) {
                     $result['skipped_authorities'][] = [
                         'id'              => $existing,
@@ -4148,7 +4164,6 @@ class ArchivesPlugin
                     ];
                     continue;
                 }
-                $newId = $this->insertImportedAuthority($auth);
                 if ($newId > 0) {
                     $result['inserted_authorities'][] = [
                         'id'              => $newId,
@@ -5505,6 +5520,51 @@ class ArchivesPlugin
             'd' => 'item',
             default => null,
         };
+    }
+
+    /**
+     * Import one unit with its names, all or nothing. A record the database
+     * refuses (a value too long, a name it cannot store) comes back as
+     * 'failed' and the caller goes on with the next one.
+     *
+     * @param array<string, mixed> $record
+     * @return array{action: string, id: int}
+     */
+    private function importArchivalUnitRecord(array $record): array
+    {
+        $upsert = ['action' => 'failed', 'id' => 0];
+        try {
+            DbAtomic::run($this->db, function () use ($record, &$upsert): void {
+                $upsert = $this->upsertImportedArchivalUnit($record);
+                $links = $record['authority_links'] ?? null;
+                if ($upsert['id'] > 0 && is_array($links) && $links !== []) {
+                    $this->linkImportedAuthorities($upsert['id'], $links);
+                }
+            }, 'Archives import');
+        } catch (\Throwable $e) {
+            SecureLogger::error(
+                '[Archives] import of ' . (string) ($record['reference_code'] ?? '') . ' failed: ' . $e->getMessage()
+            );
+            return ['action' => 'failed', 'id' => 0];
+        }
+        return $upsert;
+    }
+
+    /**
+     * Why the dates of an imported record cannot be stored, or null. The
+     * columns are SMALLINT: "19500101" in a year position does not fit.
+     *
+     * @param array<string, mixed> $record
+     */
+    private function importedDateError(array $record): ?string
+    {
+        foreach (['date_start', 'date_end'] as $field) {
+            $year = $record[$field] ?? null;
+            if ($year !== null && ((int) $year < -32768 || (int) $year > 32767)) {
+                return __('Anno fuori intervallo (da -32768 a 32767).');
+            }
+        }
+        return null;
     }
 
     /**
