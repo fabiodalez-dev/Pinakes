@@ -89,6 +89,9 @@ $t->check(count($byId) === 3 && $byId[$second] === $set, 'the book picker lists 
 $public = (new ReflectionMethod(\App\Controllers\PublicApiController::class, 'findBooks'))->invoke(new \App\Controllers\PublicApiController(), $db, null, $set, null, null);
 $t->check(count($public) === 3 && array_column($public, 'isbn_set', 'id')[$second] === $set && array_column($public, 'isbn13', 'id')[$second] === null, 'the public API returns every volume and says which code is the one of the set', json_encode(array_column($public, 'isbn_set', 'id')));
 
+$ownOnly = array_values(array_filter($public, static fn (array $b): bool => $b['id'] !== $second && $b['isbn13'] === $set));
+$t->check(count($ownOnly) === 1 && !array_key_exists('isbn_set', $ownOnly[0]), 'a book without one keeps exactly the keys it had');
+
 $t->section('the book form: create');
 $controller = new \App\Controllers\LibriController();
 $submit = static function (string $label, array $fields, ?int $id = null) use ($x, $db, $controller): array {

@@ -216,7 +216,6 @@ class PublicApiController
                 'isbn10' => $row['isbn10'],
                 'isbn13' => $row['isbn13'],
                 'ean' => $row['ean'],
-                'isbn_set' => $row['isbn_set'],
                 'issn' => $row['issn'],
                 'data_acquisizione' => $row['data_acquisizione'],
                 'data_pubblicazione' => $row['data_pubblicazione'],
@@ -265,7 +264,8 @@ class PublicApiController
                 'prestito' => $loanStatus,
                 'recensioni' => $reviews,
                 'prenotazioni_attive' => $reservationsCount
-            ];
+                // Only on a volume of a multi-volume set (#427): every other answer keeps its keys.
+            ] + ($row['isbn_set'] !== null ? ['isbn_set' => $row['isbn_set']] : []);
         }
 
         return $books;

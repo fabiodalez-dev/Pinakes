@@ -141,7 +141,7 @@ active reservation count).
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `ean` | string | Exact match on `libri.ean` |
-| `isbn13` | string | Exact match on `libri.isbn13` |
+| `isbn13` | string | Exact match on `libri.isbn13`, or on `libri.isbn_set` (the ISBN shared by the volumes of a set: every volume is returned, and a book that has one carries it as `isbn_set`) |
 | `isbn10` | string | Exact match on `libri.isbn10` |
 | `author` | string | Partial match (`LIKE %...%`) on author name |
 

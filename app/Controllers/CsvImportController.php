@@ -1045,8 +1045,7 @@ class CsvImportController
             'curatore',
             'colorista',
             'parole_chiave',
-            'classificazione_dewey',
-            'isbn_set'
+            'classificazione_dewey'
         ];
 
         $examples = [
@@ -1076,8 +1075,7 @@ class CsvImportController
                 '',
                 '',
                 'medioevo, giallo, monastero',
-                '853',  // Dewey: Narrativa italiana
-                ''
+                '853'  // Dewey: Narrativa italiana
             ],
             [
                 '',  // id vuoto per nuovo libro
@@ -1105,8 +1103,7 @@ class CsvImportController
                 '',
                 '',
                 'distopia, controllo, totalitarismo',
-                '',  // Dewey vuoto - verrà popolato dallo scraping se abilitato
-                ''
+                ''  // Dewey vuoto - verrà popolato dallo scraping se abilitato
             ],
             [
                 '',  // id vuoto per nuovo libro
@@ -1134,8 +1131,7 @@ class CsvImportController
                 '',
                 '',
                 'dante, medioevo, poesia, inferno, paradiso',
-                '851.1',  // Dewey: Poesia italiana - Dante
-                ''  // Solo per i volumi di un'opera con un unico ISBN
+                '851.1'  // Dewey: Poesia italiana - Dante
             ]
         ];
 
