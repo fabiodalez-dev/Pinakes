@@ -9500,5 +9500,6 @@
   "La gerarchia è in corso di modifica da un'altra operazione: riprova tra qualche secondo.": "La gerarchia è in corso di modifica da un'altra operazione: riprova tra qualche secondo.",
   "Unità eliminata durante l'import: il collegamento non è stato impostato.": "Unità eliminata durante l'import: il collegamento non è stato impostato.",
   "Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.": "Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.",
-  "Avvisi sull'importazione": "Avvisi sull'importazione"
+  "Avvisi sull'importazione": "Avvisi sull'importazione",
+  "ISBN dell'opera completa non salvato: il database non è ancora aggiornato. Completa l'aggiornamento e riprova.": "ISBN dell'opera completa non salvato: il database non è ancora aggiornato. Completa l'aggiornamento e riprova."
 }

@@ -55,6 +55,9 @@ $t->check($reader->setByIdentifiers([$code]) === ['isbn_set' => $code, 'volumes'
 ]], 'and the volumes are listed', json_encode($reader->setByIdentifiers([$code])));
 $t->check($reader->load($two)['isbn_set'] === $code, 'the record says it', json_encode($reader->load($two)['isbn_set'] ?? null));
 
+$alone = $x->book('Alone', ['isbn13' => $x->isbn13(9)]);
+$t->check(!array_key_exists('isbn_set', $reader->load($alone)), 'a book in no set has exactly the keys it had');
+
 $t->section('a duplicate that is another volume');
 $json = ['title' => $x->title('Three'), 'isbn13' => $x->isbn13(3)];
 [$status] = $post($json);
@@ -64,6 +67,8 @@ $json = ['title' => $x->title('Four'), 'isbn13' => $x->isbn13(3)];
 $offer = $body['error']['meta']['set_offer'] ?? $body['meta']['set_offer'] ?? null;
 $existing = $body['error']['meta']['existing'] ?? $body['meta']['existing'] ?? [];
 $t->check($status === 409 && ($existing['title'] ?? '') === $x->title('Three'), 'the second is refused as always', json_encode([$status, $body]));
+$bySet = $body['error']['meta']['by_set'] ?? $body['meta']['by_set'] ?? null;
+$t->check($bySet === false, 'which has the code as its own');
 $t->check($offer === ['isbn_set' => $x->isbn13(3), 'clear' => ['isbn13']], 'with the offer', json_encode($offer));
 $json['isbn_set'] = $offer['isbn_set'] ?? '';
 foreach ($offer['clear'] ?? [] as $field) {
@@ -72,5 +77,9 @@ foreach ($offer['clear'] ?? [] as $field) {
 [$status, $body] = $post($json);
 $id = (int) ($body['data']['id'] ?? 0);
 $t->check($status === 201 && $x->codes($id)['isbn_set'] === $x->isbn13(3) && $x->codes($id)['isbn13'] === null, 'and saved when sent as another volume', json_encode([$status, $x->codes($id)]));
+
+$x->book('Only in set', ['isbn_set' => $x->isbn13(8)]);
+[$status, $body] = $post(['title' => $x->title('New one'), 'isbn13' => $x->isbn13(8)]);
+$t->check($status === 409 && ($body['error']['meta']['by_set'] ?? $body['meta']['by_set'] ?? null) === true, 'a volume that only shares the code is said to be one', json_encode([$status, $body]));
 
 $t->finish();

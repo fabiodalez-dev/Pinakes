@@ -1507,7 +1507,7 @@ class Repo
     {
         $like = '%' . str_replace(['%', '_'], ['\\%', '\\_'], $q) . '%';
         return $this->rows(
-            "SELECT l.id, l.titolo, l.anno_pubblicazione, l.copertina_url,
+            "SELECT l.id, l.titolo, l.numero_serie, l.anno_pubblicazione, l.copertina_url,
                     (SELECT GROUP_CONCAT(" . \App\Support\AuthorName::DISPLAY_SQL_A . " SEPARATOR ', ')
                        FROM libri_autori la JOIN autori a ON a.id = la.autore_id
                       WHERE la.libro_id = l.id

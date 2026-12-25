@@ -169,11 +169,13 @@ trait ImportBookIdentity
 
     /**
      * The volume a row of a set is about: by an identifier of its own when it has
-     * one, else by title and series number among the volumes with that ISBN.
+     * one, else by title and series number among the volumes with that ISBN, else
+     * a book of the catalogue that was recorded without it and joins the set now.
      *
      * @param array<string, mixed> $data
+     * @param bool $foreignId the id of the row is another program's
      */
-    private function findVolume(\mysqli $db, array $data, string $setCode): ?int
+    private function findVolume(\mysqli $db, array $data, string $setCode, bool $foreignId = false): ?int
     {
         $own = $data;
         $own['id'] = $own['external_id'] = null;
@@ -182,7 +184,51 @@ trait ImportBookIdentity
             $own[$column] = null;
         }
         return (self::hasIdentifier($own) ? $this->findExistingBook($db, $own) : null)
-            ?? SetVolumeRow::volume($db, $data, $setCode);
+            ?? SetVolumeRow::volume($db, $data, $setCode, $foreignId)
+            ?? $this->bookJoiningSet($db, $data, $setCode, $foreignId);
+    }
+
+    /**
+     * The book the row names by id and title, or the one without identifiers that
+     * has its title and first author: until now a volume could only be recorded
+     * without the ISBN of the set.
+     *
+     * @param array<string, mixed> $data
+     * @throws \RuntimeException when more than one book could be the one
+     */
+    private function bookJoiningSet(\mysqli $db, array $data, string $setCode, bool $foreignId): ?int
+    {
+        $title = trim((string) ($data['titolo'] ?? ''));
+        $load = static function (int $id) use ($db): ?array {
+            $stmt = $db->prepare('SELECT id, titolo, isbn13, isbn10, ean, isbn_set, numero_serie FROM libri WHERE id = ? AND deleted_at IS NULL LIMIT 1');
+            $stmt->bind_param('i', $id);
+            $stmt->execute();
+            $book = $stmt->get_result()->fetch_assoc();
+            $stmt->close();
+            return is_array($book) ? $book : null;
+        };
+        foreach (['id' => !$foreignId, 'external_id' => false] as $column => $ours) {
+            $id = trim((string) ($data[$column] ?? ''));
+            $book = ctype_digit($id) ? $load((int) $id) : null;
+            if ($book !== null && (self::sameTitle((string) $book['titolo'], $title) || ($ours && $title === ''))
+                && SetVolumeRow::mayJoin($db, $data, $book, $setCode, $ours)) {
+                return (int) $book['id'];
+            }
+        }
+        $found = [];
+        $firstAuthor = trim((string) (preg_split('/[;|]/', (string) ($data['autori'] ?? '')) ?: [''])[0]);
+        foreach ($this->booksByTitleAndAuthor($db, $title, $firstAuthor) as $row) {
+            $book = self::hasIdentifier($row) ? null : $load((int) $row['id']);
+            if ($book !== null && SetVolumeRow::mayJoin($db, $data, $book, $setCode, false)) {
+                $found[(int) $book['id']] = SetVolumeRow::sameNumber($data, $book);
+            }
+        }
+        $numbered = array_filter($found);
+        $found = $numbered !== [] ? $numbered : $found;
+        if (count($found) > 1) {
+            throw new \RuntimeException(SetVolumeRow::ambiguousMessage());
+        }
+        return array_key_first($found);
     }
 
     /**

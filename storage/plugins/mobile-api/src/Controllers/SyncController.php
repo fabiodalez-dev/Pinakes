@@ -99,7 +99,9 @@ final class SyncController
                     }
                     $book['isbn10'] = self::nullable($r['isbn10'] ?? null);
                     $book['ean'] = self::nullable($r['ean'] ?? null);
-                    $book['isbn_set'] = self::nullable($r['isbn_set'] ?? null);
+                    if (self::nullable($r['isbn_set'] ?? null) !== null) {
+                        $book['isbn_set'] = self::nullable($r['isbn_set']);
+                    }
                     $book['pages'] = isset($r['numero_pagine']) ? (int) $r['numero_pagine'] : null;
                     $book['description'] = $description !== '' ? $description : null;
                     $book['location_label'] = \App\Plugins\MobileApi\Support\StaffBookReader::locationLabel($r);

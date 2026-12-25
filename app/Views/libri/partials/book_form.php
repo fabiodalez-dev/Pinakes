@@ -16,6 +16,8 @@ $articleHintState = $articleHintState ?? \App\Support\PeriodicalArticlesHint::AB
 $scaffali = $scaffali ?? [];
 $mensole = $mensole ?? [];
 $libraryThingInstalled = $libraryThingInstalled ?? false;
+// Off until the migration has added the column: what is typed could not be saved.
+$setIsbnAvailable = $setIsbnAvailable ?? true;
 
 $initialAuthors = array_map(static function ($author) {
     return [
@@ -239,7 +241,7 @@ $selectedSeriesType = \App\Support\SeriesLabels::canonical($book['tipo_collana']
             </div>
             <div>
               <label for="isbn_set" class="form-label"><?= __("ISBN dell'opera completa") ?></label>
-              <input id="isbn_set" name="isbn_set" type="text" maxlength="40" class="form-input" value="<?php echo HtmlHelper::e($book['isbn_set'] ?? ''); ?>" aria-describedby="isbn_set_help" />
+              <input id="isbn_set" name="isbn_set" type="text" maxlength="40" class="form-input" value="<?php echo HtmlHelper::e($book['isbn_set'] ?? ''); ?>"<?= $setIsbnAvailable ? '' : ' disabled' ?> aria-describedby="isbn_set_help" />
               <p id="isbn_set_help" class="text-xs text-gray-500 mt-1"><?= __("Solo per opere in più volumi vendute con un unico ISBN: scrivilo qui in ogni volume. Lascia vuoto per tutti gli altri libri.") ?></p>
             </div>
           </div>

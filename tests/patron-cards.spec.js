@@ -241,7 +241,8 @@ test.describe.serial('Library cards (phase 7)', () => {
     expect(pdf.pages).toBe(1);
     expect(pdf.width).toBeGreaterThan(pdf.height);
     expect(pdf.text).toContain(READERS[0].code);
-    expect(pdf.text).not.toContain('QX');
+    // On their own: the run id in names and codes can contain the same two letters.
+    expect(pdf.text).not.toMatch(/(^|\s)QX(\s|$)/);
 
     await saveCardSettings(page, { layout: 'portrait', codeType: 'qr' });
     pdf = await inspectPdf(page, `/admin/users/${ids[0]}/card-pdf`);

@@ -9500,5 +9500,6 @@
   "La gerarchia è in corso di modifica da un'altra operazione: riprova tra qualche secondo.": "Another operation is changing the hierarchy: try again in a few seconds.",
   "Unità eliminata durante l'import: il collegamento non è stato impostato.": "Unit deleted during the import: the link was not set.",
   "Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.": "Parent unit %1$s not found for %2$s: the link was not set.",
-  "Avvisi sull'importazione": "Import notices"
+  "Avvisi sull'importazione": "Import notices",
+  "ISBN dell'opera completa non salvato: il database non è ancora aggiornato. Completa l'aggiornamento e riprova.": "ISBN of the set not saved: the database has not been updated yet. Complete the update and try again."
 }

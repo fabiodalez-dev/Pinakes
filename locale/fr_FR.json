@@ -9500,5 +9500,6 @@
   "La gerarchia è in corso di modifica da un'altra operazione: riprova tra qualche secondo.": "Une autre opération modifie la hiérarchie : réessayez dans quelques secondes.",
   "Unità eliminata durante l'import: il collegamento non è stato impostato.": "Unité supprimée pendant l'import : le lien n'a pas été défini.",
   "Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.": "Unité supérieure %1$s introuvable pour %2$s : le lien n'a pas été défini.",
-  "Avvisi sull'importazione": "Avis sur l'importation"
+  "Avvisi sull'importazione": "Avis sur l'importation",
+  "ISBN dell'opera completa non salvato: il database non è ancora aggiornato. Completa l'aggiornamento e riprova.": "ISBN de l'ensemble non enregistré : la base de données n'est pas encore à jour. Terminez la mise à jour et réessayez."
 }

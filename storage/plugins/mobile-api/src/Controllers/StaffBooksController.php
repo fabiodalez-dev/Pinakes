@@ -883,6 +883,9 @@ final class StaffBooksController
                     'copies_total' => $copies,
                     'location'     => $nullable($existing['location'] ?? null),
                 ],
+                // True when that record is only a volume of the set with the submitted
+                // code: it is not the submitted book, and copies must not go to it.
+                'by_set' => ($existing['by_set'] ?? false) === true,
                 // Send the request again with isbn_set = set_offer.isbn_set and the
                 // fields of set_offer.clear empty to save another volume of the set.
                 'set_offer' => is_array($existing['set_offer'] ?? null) ? $existing['set_offer'] : null]

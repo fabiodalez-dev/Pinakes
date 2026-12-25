@@ -727,13 +727,15 @@ class CsvImportController
         $supplierMissing = false;
         $sharedIsbn = false;
         $updateFields['isbn_set'] = $updateFields['isbn'];
-        $db->begin_transaction();
+        // Before the transaction: what another import has just committed must be seen.
+        $setCode = \App\Support\SetVolumeRow::code($db, $parsedData);
+        $setLock = $setCode !== null ? \App\Support\SetVolumeRow::lock($db, $setCode) : null;
         try {
+            $db->begin_transaction();
             // Resolve the target before creating any related entity. On an
             // existing book an unchecked publisher/genre family must be a
             // true no-op: creating an unlinked editor/genre from the CSV is
             // still a catalogue mutation and leaves orphan rows behind.
-            $setCode = \App\Support\SetVolumeRow::code($db, $parsedData);
             if ($resolveExisting) {
                 $existingBookId = $setCode !== null
                     ? $this->findVolume($db, $parsedData, $setCode)
@@ -752,7 +754,9 @@ class CsvImportController
             }
             if ($setCode !== null) {
                 [$parsedData, $moved] = \App\Support\SetVolumeRow::withSharedCode($db, $parsedData, $setCode, $existingBookId);
-                $sharedIsbn = $moved !== [];
+                // The source is asked by ISBN-13: an EAN that turned out to be the
+                // code of the set says nothing against the volume's own ISBN.
+                $sharedIsbn = in_array('isbn13', $moved, true);
                 // The row had the code of the set where the volume has its own one:
                 // that one stays.
                 if (empty($parsedData['isbn13']) && empty($parsedData['isbn10']) && array_intersect($moved, ['isbn13', 'isbn10']) !== []) {
@@ -928,6 +932,8 @@ class CsvImportController
         } catch (\Throwable $e) {
             $db->rollback();
             throw $e;
+        } finally {
+            \App\Support\SetVolumeRow::unlock($db, $setLock);
         }
         \App\Support\ContentCache::deferBooksChanged();
 

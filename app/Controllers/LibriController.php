@@ -747,6 +747,7 @@ class LibriController
         $fornitori = (new \App\Models\SupplierRepository($db))->options();
         ob_start();
         // Variables are available in the template scope via require
+        $setIsbnAvailable = \App\Support\SharedIsbn::available($db);
         require __DIR__ . '/../Views/libri/crea_libro.php';
         $content = ob_get_clean();
         ob_start();
@@ -876,13 +877,19 @@ class LibriController
      * @param array<string, mixed> $fields
      * @param array<string, mixed> $data
      * @return array<string, mixed>
-     * @throws \InvalidArgumentException when it is not an ISBN or a barcode
+     * @throws \InvalidArgumentException when it is not an ISBN or a barcode, or cannot be stored yet
      */
-    private function withSetIsbn(array $fields, array $data): array
+    private function withSetIsbn(mysqli $db, array $fields, array $data): array
     {
         if (array_key_exists('isbn_set', $data)) {
             $raw = $data['isbn_set'];
-            $fields['isbn_set'] = \App\Support\SharedIsbn::normalize(is_scalar($raw) ? (string) $raw : null);
+            if ($raw !== null && !is_string($raw) && !is_int($raw)) {
+                throw new \InvalidArgumentException(__("ISBN dell'opera completa non valido: servono 10 o 13 cifre, oppure le cifre del codice a barre."));
+            }
+            $fields['isbn_set'] = \App\Support\SharedIsbn::normalize($raw === null ? null : (string) $raw);
+            if ($fields['isbn_set'] !== null && !\App\Support\SharedIsbn::available($db)) {
+                throw new \InvalidArgumentException(\App\Support\SharedIsbn::unavailableMessage());
+            }
         }
         return $fields;
     }
@@ -950,7 +957,8 @@ class LibriController
      * What the client needs to offer "this is another volume of that set": the
      * code to put in isbn_set and the submitted fields that hold it, to be
      * emptied. No offer when the record found belongs to a set with another
-     * ISBN: then the code is that volume's own, and this is a duplicate.
+     * ISBN, nor when it has a second submitted code: then one of them is that
+     * volume's own, and this is a duplicate.
      *
      * @param array<string, mixed> $existing
      * @param array<string, mixed> $fields
@@ -971,7 +979,10 @@ class LibriController
                 continue;
             }
             if ($submitted === $stored || \App\Support\SharedIsbn::ownColumnsWith($existing, $submitted) !== []) {
-                $code ??= $submitted;
+                if ($code !== null && $code !== $submitted) {
+                    return $result;
+                }
+                $code = $submitted;
                 $clear[] = $column;
             }
         }
@@ -1195,7 +1206,7 @@ class LibriController
         }
 
         try {
-            $fields = $this->withSetIsbn($fields, $data);
+            $fields = $this->withSetIsbn($db, $fields, $data);
         } catch (\InvalidArgumentException $e) {
             $response->getBody()->write(json_encode(['error' => 'validation', 'message' => $e->getMessage()], JSON_UNESCAPED_UNICODE));
             return $response->withStatus(400)->withHeader('Content-Type', 'application/json');
@@ -1748,6 +1759,7 @@ class LibriController
         $fornitori = (new \App\Models\SupplierRepository($db))->options();
         ob_start();
         // Variables are available in the template scope via require
+        $setIsbnAvailable = \App\Support\SharedIsbn::available($db);
         require __DIR__ . '/../Views/libri/modifica_libro.php';
         $content = ob_get_clean();
         ob_start();
@@ -1865,7 +1877,7 @@ class LibriController
         }
 
         try {
-            $fields = $this->withSetIsbn($fields, $data);
+            $fields = $this->withSetIsbn($db, $fields, $data);
         } catch (\InvalidArgumentException $e) {
             $response->getBody()->write(json_encode(['error' => 'validation', 'message' => $e->getMessage()], JSON_UNESCAPED_UNICODE));
             return $response->withStatus(400)->withHeader('Content-Type', 'application/json');

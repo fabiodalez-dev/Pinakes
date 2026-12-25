@@ -1361,16 +1361,13 @@ class SRUServer
 
         // A multi-volume set is found by the ISBN its volumes share (#427): the
         // answer is a list. The records do not present it as their own ISBN.
-        $set = \App\Support\SharedIsbn::canonical($clean);
-        $inSet = $set !== null && \App\Support\SharedIsbn::available($this->db)
-            ? "l.isbn_set = '" . $this->db->real_escape_string($set) . "'"
-            : null;
+        $volumes = \App\Support\SharedIsbn::volumeIds($this->db, [$clean]);
+        $match = "(l.isbn10 = '{$escaped}' OR l.isbn13 = '{$escaped}'"
+            . ($volumes !== [] ? ' OR l.id IN (' . implode(',', $volumes) . ')' : '') . ')';
 
-        if ($relation === '!=') {
-            return "(l.isbn10 <> '{$escaped}' AND l.isbn13 <> '{$escaped}')";
-        }
-
-        return "(l.isbn10 = '{$escaped}' OR l.isbn13 = '{$escaped}'" . ($inSet !== null ? " OR {$inSet}" : '') . ')';
+        // "Not this ISBN" is every record the other search leaves out, those
+        // without an ISBN included: a comparison with NULL is not true.
+        return $relation === '!=' ? "(NOT COALESCE({$match}, 0))" : $match;
     }
 
     private function compileNumericClause(string $column, string $relation, string $value): string
@@ -1977,6 +1974,7 @@ class SRUServer
                  WHERE l.deleted_at IS NULL AND {$holdingOnly} AND l.isbn10 <> '' AND l.isbn10 {cmp}",
                 "SELECT l.isbn13 AS term, l.id AS record_id FROM libri l
                  WHERE l.deleted_at IS NULL AND {$holdingOnly} AND l.isbn13 <> '' AND l.isbn13 {cmp}",
+                ...$this->setIsbnTermSources($holdingOnly),
             ],
             'dc.title', 'cql.anywhere' => ["
                 SELECT l.titolo AS term, l.id AS record_id FROM libri l
@@ -1984,6 +1982,28 @@ class SRUServer
             "],
             default => null,
         };
+    }
+
+    /**
+     * The ISBN of a multi-volume set (#427) in both forms, for each of the records
+     * a search by it returns: its volumes and the one that has it as its ISBN-13.
+     *
+     * @return list<string>
+     */
+    private function setIsbnTermSources(string $holdingOnly): array
+    {
+        if (!\App\Support\SharedIsbn::available($this->db)) {
+            return [];
+        }
+        $ofSet = \App\Support\SharedIsbn::isbn10Sql('l.isbn_set');
+        $own = \App\Support\SharedIsbn::isbn10Sql('l.isbn13');
+        $from = "FROM libri l WHERE l.deleted_at IS NULL AND {$holdingOnly}";
+        return [
+            "SELECT l.isbn_set AS term, l.id AS record_id {$from} AND l.isbn_set <> '' AND l.isbn_set {cmp}",
+            "SELECT {$ofSet} AS term, l.id AS record_id {$from} AND {$ofSet} {cmp}",
+            "SELECT {$own} AS term, l.id AS record_id {$from} AND {$own} {cmp}
+                AND EXISTS (SELECT 1 FROM libri v WHERE v.isbn_set = l.isbn13 AND v.deleted_at IS NULL)",
+        ];
     }
 
     /**

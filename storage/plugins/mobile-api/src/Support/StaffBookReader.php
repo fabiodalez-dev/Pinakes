@@ -91,7 +91,8 @@ final class StaffBookReader
             'isbn10'           => self::nullable($row['isbn10'] ?? null),
             'isbn13'           => self::nullable($row['isbn13'] ?? null),
             'ean'              => self::nullable($row['ean'] ?? null),
-            'isbn_set'         => self::nullable($row['isbn_set'] ?? null),
+            // Only for a volume of a set: every other book has the keys it always had.
+            ...(self::nullable($row['isbn_set'] ?? null) !== null ? ['isbn_set' => self::nullable($row['isbn_set'])] : []),
             'issn'             => self::nullable($row['issn'] ?? null),
             'year'             => isset($row['anno_pubblicazione']) ? (int) $row['anno_pubblicazione'] : null,
             'pub_date'         => self::nullable($row['data_pubblicazione'] ?? null),

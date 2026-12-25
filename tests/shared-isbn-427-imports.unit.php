@@ -150,16 +150,113 @@ $back = array_map(static fn (array $r): int => $row($r)['id'], $standard);
 $t->check($back === array_reverse($ids) && array_map($x->codes(...), $ids) === $snapshot, 'read back into the same catalogue nothing changes', json_encode([$back, $ids]));
 $back = array_map(static fn (array $r): int => $lt($r)['id'], $thing);
 $t->check($back === array_reverse($ids) && array_map($x->codes(...), $ids) === $snapshot, 'the LibraryThing file too', json_encode([$back, $ids, array_map($x->codes(...), $ids)]));
-$gone = static fn (): bool => (bool) $db->query('UPDATE libri SET deleted_at = NOW(), isbn13 = NULL, isbn10 = NULL, ean = NULL WHERE id IN (' . implode(',', $ids) . ')');
-$gone();
+$gone = static fn (array $ids): bool => (bool) $db->query('UPDATE libri SET deleted_at = NOW(), isbn13 = NULL, isbn10 = NULL, ean = NULL WHERE id IN (' . implode(',', $ids) . ')');
+$gone($ids);
 $state = [];
 $new = array_map(static fn (array $r): int => $row($r)['id'], $standard);
 $t->check(count(array_unique($new)) === 3 && array_map($x->codes(...), array_reverse($new)) == $snapshot, 'into an empty one the CSV gives the same three volumes', json_encode(array_map($x->codes(...), $new)));
-$ids = $new;
-$gone();
+$gone($new);
 $importer = new \App\Controllers\LibraryThingImportController();
-$new = array_map(static fn (array $r): int => $lt($r, $importer)['id'], $thing);
-$t->check(count(array_unique($new)) === 3, 'and the LibraryThing file three volumes', json_encode(array_map($x->codes(...), $new)));
+$results = array_map(static fn (array $r): array => $lt($r, $importer), $thing);
+$new = array_column($results, 'id');
+$t->check(count(array_unique($new)) === 3 && array_unique(array_column($results, 'action')) === ['created'], 'and the LibraryThing file three new volumes', json_encode(array_map($x->codes(...), $new)));
+
+$words = [
+    $x->book('Words', ['isbn13' => $x->isbn13(72), 'collana' => $series, 'numero_serie' => 'speciale']),
+    $x->book('Words', ['isbn_set' => $x->isbn13(72), 'collana' => $series, 'numero_serie' => 'appendice']),
+];
+$t->check(array_column($export($words, 'librarything'), 'ISBN') === ['', $x->isbn13(72)], 'nor when a number would not be read back', json_encode(array_column($export($words, 'librarything'), 'ISBN')));
+
+$t->section('a book already in the catalogue joins the set');
+$author = $x->title('Author');
+$db->query("INSERT INTO autori (nome) VALUES ('" . $db->real_escape_string($author) . "')");
+$authorId = (int) $db->insert_id;
+$written = static function (string $label, array $columns) use ($x, $db, $authorId): int {
+    $id = $x->book($label, $columns);
+    $db->query("INSERT INTO libri_autori (libro_id, autore_id, ruolo) VALUES ({$id}, {$authorId}, 'principale')");
+    return $id;
+};
+$state = [];
+$code = $x->isbn13(73);
+$one = $x->book('Join one', ['isbn13' => $code]);
+$two = $x->book('Join two');
+$r = $row(['id' => (string) $two, 'titolo' => $x->title('Join two'), 'isbn13' => '', 'ean' => '', 'isbn_set' => $code]);
+$t->check($r['id'] === $two && $x->codes($two)['isbn_set'] === $code, 'CSV: by its id and title', json_encode([$r, $x->codes($two)]));
+$three = $written('Join three', []);
+$r = $row(['titolo' => $x->title('Join three'), 'autori' => $author, 'isbn_set' => $code]);
+$t->check($r['id'] === $three && $x->codes($three)['isbn_set'] === $code, 'CSV: without an id, by title and first author', json_encode([$r, $x->codes($three)]));
+$four = $written('Join four', []);
+$r = $lt(['Title' => $x->title('Join four'), 'Primary Author' => $author, 'ISBNs' => $code]);
+$t->check($r['id'] === $four && $x->codes($four)['isbn_set'] === $code, 'LibraryThing: the same', json_encode([$r, $x->codes($four)]));
+$same = [$written('Join same', ['numero_serie' => '1']), $written('Join same', ['numero_serie' => '2'])];
+$r = $row(['titolo' => $x->title('Join same'), 'autori' => $author, 'numero_serie' => '2', 'isbn_set' => $code]);
+$t->check($r['id'] === $same[1] && $x->codes($same[0])['isbn_set'] === null, 'the number picks the volume among those with one title', json_encode($r));
+$r = $row(['titolo' => $x->title('Join same'), 'autori' => $author, 'numero_serie' => '3', 'isbn_set' => $code]);
+$t->check($r['action'] === 'created', 'and a new number is a new volume', json_encode($r));
+$edition = $written('Join edition', ['isbn13' => $x->isbn13(74)]);
+$r = $row(['titolo' => $x->title('Join edition'), 'autori' => $author, 'isbn_set' => $code]);
+$t->check($r['action'] === 'created' && $x->codes($edition)['isbn_set'] === null, 'a book with an ISBN of its own is another edition', json_encode($r));
+$twins = [$written('Join twin', []), $written('Join twin', [])];
+$t->check($refused(static fn () => $row(['titolo' => $x->title('Join twin'), 'autori' => $author, 'isbn_set' => $code])), 'two that could be it: refused');
+$five = $written('Join five', []);
+$counters = [];
+$r = (new \App\Support\Marc\MarcBookImporter($db, \App\Support\Marc\MarcBookImporter::MODE_FILL, false))->import(['titolo' => $x->title('Join five'), 'autori' => [$author], 'isbn13' => $code], $counters);
+$t->check($r['id'] === $five && $x->codes($five)['isbn_set'] === $code, 'MARC: by title and first author', json_encode([$r, $x->codes($five)]));
+
+$t->section('which volume of the set');
+$state = [];
+$code = $x->isbn13(75);
+$plain = $x->book('Which', ['isbn13' => $code]);
+$numbered = $x->book('Which', ['isbn_set' => $code, 'numero_serie' => '2']);
+$t->check($refused(static fn () => $row(['titolo' => $x->title('Which'), 'isbn13' => $code])), 'CSV: a row without a number is not the volume without one');
+$t->check($refused(static fn () => $lt(['Title' => $x->title('Which'), 'ISBNs' => $code])), 'LibraryThing: the same');
+$r = $lt(['Book Id' => (string) $plain, 'Title' => $x->title('Which'), 'ISBNs' => $code, 'Series' => $x->title('W') . ' ; 2']);
+$t->check($r['id'] === $numbered, 'LibraryThing: the number comes before a Book Id that may be of another program', json_encode($r));
+$code = $x->isbn13(76);
+$a = $x->book('Own', ['isbn_set' => $code, 'isbn13' => $x->isbn13(77)]);
+$state = [];
+$r = $row(['titolo' => $x->title('Own'), 'isbn13' => $x->isbn13(78), 'isbn_set' => $code]);
+$t->check($r['action'] === 'created' && $x->codes($a)['isbn13'] === $x->isbn13(77), 'a volume with the same title and another ISBN is another volume', json_encode($r));
+
+$t->section('the code of the set next to an identifier of the volume');
+$code = $x->isbn13(82);
+$holder = $x->book('Next one', ['isbn13' => $code]);
+$x->book('Next member', ['isbn_set' => $code]);
+$barcode = static function (string $prefix) use ($x): string {
+    $code = $prefix . substr($x->isbn13(83), 2, 10);
+    $sum = 0;
+    foreach (str_split($code) as $i => $digit) {
+        $sum += (int) $digit * ($i % 2 === 0 ? 1 : 3);
+    }
+    return $code . (10 - $sum % 10) % 10;
+};
+$ean = $barcode('40');
+$b = $x->book('Next two', ['ean' => $ean]);
+$r = $lt(['Title' => $x->title('Next two'), 'ISBNs' => $code, 'Barcode' => $ean]);
+$t->check($r['id'] === $b && $x->codes($b)['isbn_set'] === $code && $x->codes($b)['ean'] === $ean, 'LibraryThing: found by its EAN, the book is given the code of the set', json_encode([$r, $x->codes($b)]));
+$counters = [];
+$r = (new \App\Support\Marc\MarcBookImporter($db, \App\Support\Marc\MarcBookImporter::MODE_OVERWRITE, false))->import(['titolo' => $x->title('Next two'), 'isbn13' => $code, 'ean' => $ean], $counters);
+$t->check($r['id'] === $b && $x->codes($holder)['isbn13'] === $code, 'MARC: the preview and the import agree on it', json_encode($r));
+$c = $x->book('Next three', ['ean' => $barcode('41')]);
+$d = $x->book('Next four', ['isbn13' => $x->isbn13(84)]);
+$t->check($refused(static fn () => (new \App\Support\Marc\MarcBookImporter($db, \App\Support\Marc\MarcBookImporter::MODE_FILL, false))->import(['titolo' => $x->title('Next'), 'isbn13' => $x->isbn13(84), 'ean' => $barcode('41')], $counters)), 'MARC: two identifiers of two books are still refused');
+$state = [];
+$r = $row(['titolo' => $x->title('Next five'), 'isbn13' => $x->isbn13(85), 'ean' => $code]);
+$t->check($r['shared_isbn'] === false && $x->codes($r['id'])['isbn13'] === $x->isbn13(85) && $x->codes($r['id'])['isbn_set'] === $code, 'CSV: the ISBN of the volume can still be looked up when only the EAN is the one of the set', json_encode([$r, $x->codes($r['id'])]));
+
+$t->section('two imports at once');
+$other = new mysqli();
+$other->real_connect((string) ($_ENV['E2E_DB_HOST'] ?? getenv('E2E_DB_HOST') ?: 'localhost'), (string) getenv('E2E_DB_USER'), (string) getenv('E2E_DB_PASS'), (string) getenv('E2E_DB_NAME'), (int) (getenv('E2E_DB_PORT') ?: 3306), getenv('E2E_DB_SOCKET') ?: null);
+$name = 'pinakes-set:' . md5($db->query('SELECT DATABASE()')->fetch_row()[0] . "\0" . $code);
+$held = static fn (): bool => $other->query("SELECT IS_USED_LOCK('{$name}')")->fetch_row()[0] !== null;
+$during = false;
+$csv->importParsedRow($db, ['titolo' => $x->title('At once'), 'isbn_set' => $code], [], $state, null, true, static function () use (&$during, $held): void {
+    $during = $held();
+});
+$t->check($during && !$held(), 'the volume is looked for and added under a lock, free again afterwards');
+$refused(static fn () => $csv->importParsedRow($db, ['titolo' => '', 'isbn_set' => $code], [], $state));
+$t->check(!$held(), 'free after a refused row too');
+$other->close();
 
 $t->section('MARC records');
 $code = $x->isbn13(80);

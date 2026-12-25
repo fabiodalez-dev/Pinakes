@@ -38,6 +38,12 @@ final class SharedIsbn
         return $known[$db];
     }
 
+    /** Why a set ISBN cannot be saved before the migration: never dropped in silence. */
+    public static function unavailableMessage(): string
+    {
+        return __("ISBN dell'opera completa non salvato: il database non è ancora aggiornato. Completa l'aggiornamento e riprova.");
+    }
+
     /**
      * What to show as the identifier of a book in a list: its own one, else the
      * ISBN of the set.
@@ -68,8 +74,8 @@ final class SharedIsbn
 
     /**
      * The condition of an "ISBN or EAN" filter box (part of a code, or quoted):
-     * the three identifiers as always, and isbn_set. A whole ISBN-10 also finds
-     * the set stored under its ISBN-13.
+     * the three identifiers as always, and isbn_set. A whole ISBN finds every
+     * volume of its set, in whichever form it is typed.
      *
      * @return array{sql: string, params: list<string>, types: string}|null
      */
@@ -80,13 +86,44 @@ final class SharedIsbn
             $columns[] = "{$alias}.isbn_set";
         }
         $condition = ExactSearch::filterCondition($columns, $value);
-        $isbn = IsbnFormatter::typedIsbn($value);
-        if ($condition !== null && $isbn !== null && self::available($db)) {
-            $condition['sql'] = "({$condition['sql']} OR {$alias}.isbn_set = ?)";
-            $condition['params'][] = (string) self::canonical($isbn);
-            $condition['types'] .= 's';
+        return $condition === null ? null : self::orVolumes($db, $condition, $value, "{$alias}.");
+    }
+
+    /**
+     * The condition of a search box, also true for every volume of the set whose
+     * ISBN was typed, in either form and with or without quotes. The record that
+     * has the code as its own ISBN-13 is one of them when the ISBN-10 is typed.
+     *
+     * @template T of array{sql: string, params: list<string>, types: string}
+     * @param T $condition
+     * @return T
+     */
+    public static function orVolumes(\mysqli $db, array $condition, string $value, string $prefix = 'l.'): array
+    {
+        $ids = self::volumeIds($db, [$value]);
+        if ($ids !== []) {
+            $condition['sql'] = "({$condition['sql']} OR {$prefix}id IN (" . implode(',', $ids) . '))';
         }
         return $condition;
+    }
+
+    /**
+     * The ids of the volumes of the sets with these codes, as somebody typed them.
+     * Empty when none is the code of a set.
+     *
+     * @param array<array-key, string|null> $codes
+     * @return list<int>
+     */
+    public static function volumeIds(\mysqli $db, array $codes): array
+    {
+        $ids = [];
+        foreach ($codes as $code) {
+            $code = self::canonical(ExactSearch::quotedValue((string) $code) ?? $code);
+            foreach ($code !== null ? self::volumes($db, $code) : [] as $volume) {
+                $ids[(int) $volume['id']] = true;
+            }
+        }
+        return array_keys($ids);
     }
 
     /**
@@ -103,7 +140,9 @@ final class SharedIsbn
         if ($input === '') {
             return null;
         }
-        $code = IsbnFormatter::typedIsbn($input) ?? strtoupper((string) preg_replace('/[\p{Pd}\s]/u', '', $input));
+        // The label and the separators go whether or not the check digit is right.
+        $code = (string) preg_replace('/\A[\s\x{00A0}]*ISBN(?:-?1[03])?[\s\x{00A0}]*:?/iu', '', $input);
+        $code = strtoupper((string) preg_replace('/[\p{Pd}\p{Z}\s.\x{00AD}]/u', '', $code));
         if (preg_match('/\A\d{9}[\dX]\z/', $code) === 1) {
             return IsbnFormatter::isbn10ToIsbn13($code) ?? $code;
         }

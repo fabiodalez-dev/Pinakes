@@ -537,6 +537,7 @@ class LibraryThingImportController
             $chunkRecords = (new Statement())->offset(1 + $chunkStart)->limit($chunkSize)->process($reader);
             foreach ($chunkRecords as $rawData) {
                 $parsedData = [];
+                $setLock = null;
                 try {
                     // Validate column count
                     if (count($rawData) !== count($headers)) {
@@ -552,6 +553,10 @@ class LibraryThingImportController
                         throw new \Exception(__('Titolo mancante'));
                     }
 
+                    // Before the transaction: what another import has just committed
+                    // must be seen.
+                    $setCode = \App\Support\SetVolumeRow::code($db, $parsedData);
+                    $setLock = $setCode !== null ? \App\Support\SetVolumeRow::lock($db, $setCode) : null;
                     $db->begin_transaction();
 
                     // What this row creates is counted only once its
@@ -653,6 +658,8 @@ class LibraryThingImportController
                     }
 
                     $db->commit();
+                    \App\Support\SetVolumeRow::unlock($db, $setLock);
+                    $setLock = null;
                     \App\Support\ContentCache::deferBooksChanged();
 
                     $importData['publishers_created'] += $rowPublishersCreated;
@@ -721,6 +728,7 @@ class LibraryThingImportController
 
                 } catch (\Throwable $e) {
                     $db->rollback();
+                    \App\Support\SetVolumeRow::unlock($db, $setLock);
                     $title = $parsedData['titolo'] ?? ($rawData[1] ?? '');
                     $importData['errors'][] = [
                         'line' => $lineNumber,
@@ -1725,7 +1733,7 @@ class LibraryThingImportController
         // number say which volume it is, and the code goes to isbn_set.
         $setCode = \App\Support\SetVolumeRow::code($db, $data);
         $existingBookId = $setCode !== null
-            ? $this->findVolume($db, $data, $setCode)
+            ? $this->findVolume($db, $data, $setCode, true)
             : $this->findExistingBook($db, $data);
         if ($setCode === null && $existingBookId !== null) {
             $setCode = $this->codeOfAnotherVolume($db, $data, $existingBookId, $this->writtenBookIds);
@@ -1782,6 +1790,9 @@ class LibraryThingImportController
             }
             $data = $this->withStoredSeriesNumber($db, $existingBookId, $data);
             $this->updateBook($db, $existingBookId, $data, $editorId, $genreId);
+            if ($moved !== []) {
+                \App\Support\SetVolumeRow::store($db, $existingBookId, $setCode);
+            }
             // REG-2 (review): keep collane / libri_collane in sync the same
             // way CsvImportController::syncImportedSeries does, so LT-imported
             // books appear in /admin/series and getBookMemberships finds them.

@@ -362,11 +362,12 @@ final class SearchIndexBuilder
             return null;
         }
 
-        return [
+        $dot = strpos($column, '.');
+        return SharedIsbn::orVolumes($db, [
             'sql' => '(' . implode(' AND ', $parts) . ')',
             'params' => $params,
             'types' => $types,
-        ];
+        ], $searchQuery, $dot === false ? '' : substr($column, 0, $dot + 1));
     }
 
     /**
@@ -440,11 +441,12 @@ final class SearchIndexBuilder
             return null;
         }
 
-        return [
+        $dot = strpos($column, '.');
+        return SharedIsbn::orVolumes($db, [
             'sql' => '(' . implode(' AND ', $parts) . ')',
             'params' => $params,
             'types' => $types,
-        ];
+        ], $searchQuery, $dot === false ? '' : substr($column, 0, $dot + 1));
     }
 
     /**
@@ -489,6 +491,8 @@ final class SearchIndexBuilder
         $keywordsExpr = self::decodedSearchExpr("{$prefix}parole_chiave");
         $descExpr = self::decodedSearchExpr(self::descriptionExpr($db, $prefix));
         $hasJunction = SchemaInfo::hasLibriEditori($db);
+        $hasSetIsbn = SharedIsbn::available($db);
+        $volumes = SharedIsbn::volumeIds($db, [$searchQuery]);
         $terms = [];
         $params = [];
         $types = '';
@@ -501,11 +505,12 @@ final class SearchIndexBuilder
 
             $terms[] = '(CASE WHEN (' . $m("{$prefix}isbn10")
                 . ' OR ' . $m("{$prefix}isbn13")
-                . ' OR ' . $m("{$prefix}ean") . ') THEN 120 ELSE 0 END)';
-            $params[] = $like;
-            $params[] = $like;
-            $params[] = $like;
-            $types .= 'sss';
+                . ' OR ' . $m("{$prefix}ean")
+                . ($hasSetIsbn ? ' OR ' . $m("{$prefix}isbn_set") : '')
+                . ($volumes !== [] ? " OR {$prefix}id IN (" . implode(',', $volumes) . ')' : '') . ') THEN 120 ELSE 0 END)';
+            $codes = $hasSetIsbn ? 4 : 3;
+            array_push($params, ...array_fill(0, $codes, $like));
+            $types .= str_repeat('s', $codes);
 
             $terms[] = "(CASE WHEN " . $m($titleExpr) . " THEN 100 ELSE 0 END)";
             $params[] = $like;

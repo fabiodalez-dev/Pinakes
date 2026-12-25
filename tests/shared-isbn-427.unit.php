@@ -24,7 +24,8 @@ $t->check(SharedIsbn::normalize(' 0-306-40615-2 ') === '9780306406157', 'an ISBN
 $t->check(SharedIsbn::normalize('ISBN 978-0-306-40615-7') === '9780306406157', 'label and dashes are dropped');
 $t->check(SharedIsbn::normalize('036000291452') === '0036000291452', 'a UPC becomes an EAN-13');
 $t->check(SharedIsbn::normalize('  ') === null && SharedIsbn::normalize(null) === null, 'empty is null');
-foreach (['abc', '12345', '97803064061570000', "9780306406157' OR 1"] as $bad) {
+$t->check(SharedIsbn::normalize('ISBN 978-0-306-40615-0') === '9780306406150' && SharedIsbn::normalize('ISBN: 9780306406150') === SharedIsbn::normalize('9780306406150'), 'the label is dropped from a misprinted code too');
+foreach (['abc', 'ISBN', '12345', '97803064061570000', "9780306406157' OR 1"] as $bad) {
     try {
         SharedIsbn::normalize($bad);
         $refused = false;
@@ -67,7 +68,7 @@ $find = static function (string $q) use ($db, $ids): array {
     return $ids($stmt->get_result()->fetch_all(MYSQLI_ASSOC));
 };
 $t->check($find($set) === [$first, $tenth, $second], 'the catalogue search finds every volume by the ISBN of the set', json_encode($find($set)));
-$t->check($find($x->isbn10(1)) === [$tenth, $second], 'and by its ISBN-10', json_encode($find($x->isbn10(1))));
+$t->check($find($x->isbn10(1)) === [$first, $tenth, $second], 'and by its ISBN-10, the first one included', json_encode($find($x->isbn10(1))));
 $legacy = (new ReflectionMethod(SearchIndexBuilder::class, 'buildLegacyCondition'))->invoke(null, $db, 'l.search_index', $set);
 $stmt = $db->prepare("SELECT l.id FROM libri l WHERE {$legacy['sql']} AND l.deleted_at IS NULL ORDER BY l.id");
 $stmt->bind_param($legacy['types'], ...$legacy['params']);
@@ -83,11 +84,26 @@ $list = static function (string $isbn) use ($db, $request, $ids): array {
 };
 $t->check($list($set) === [$first, $tenth, $second], 'the ISBN filter of the admin list finds every volume', json_encode($list($set)));
 $t->check($list(substr($set, 0, 8)) !== [], 'a partial code still works');
+$t->check($list($x->isbn10(1)) === [$first, $tenth, $second] && $list('"' . $x->isbn10(1) . '"') === [$first, $tenth, $second], 'the ISBN-10 finds them too, with or without quotes', json_encode([$list($x->isbn10(1)), $list('"' . $x->isbn10(1) . '"')]));
+$t->check(SharedIsbn::volumeIds($db, [$x->isbn10(2), $x->isbn13(2)]) === [], 'for a book in no set the filter is the one it was');
+$mention = $x->book('Mentions it', ['descrizione' => "Compare {$set} and " . $x->isbn10(1)]);
+foreach ([$set, $x->isbn10(1)] as $typed) {
+    $order = SearchIndexBuilder::buildRelevanceOrder($db, $typed);
+    $stmt = $db->prepare("SELECT l.id, {$order['score_sql']} AS score FROM libri l WHERE l.id IN ({$first},{$second},{$mention}) AND l.deleted_at IS NULL");
+    $stmt->bind_param($order['types'], ...$order['params']);
+    $stmt->execute();
+    $score = array_column($stmt->get_result()->fetch_all(MYSQLI_ASSOC), 'score', 'id');
+    $t->check($score[$first] >= 120 && $score[$second] >= 120 && $score[$mention] < 120, "{$typed}: the volumes come before a book that only mentions it", json_encode($score));
+}
+$db->query("UPDATE libri SET deleted_at = NOW() WHERE id = {$mention}");
 $response = (new \App\Controllers\SearchController())->books($request('/api/search/libri', ['q' => $set]), (new ResponseFactory())->createResponse(), $db);
 $byId = array_column(json_decode((string) $response->getBody(), true), 'isbn', 'id');
 $t->check(count($byId) === 3 && $byId[$second] === $set, 'the book picker lists them, with the ISBN of the set', json_encode($byId));
 $public = (new ReflectionMethod(\App\Controllers\PublicApiController::class, 'findBooks'))->invoke(new \App\Controllers\PublicApiController(), $db, null, $set, null, null);
 $t->check(count($public) === 3 && array_column($public, 'isbn_set', 'id')[$second] === $set && array_column($public, 'isbn13', 'id')[$second] === null, 'the public API returns every volume and says which code is the one of the set', json_encode(array_column($public, 'isbn_set', 'id')));
+
+$public10 = (new ReflectionMethod(\App\Controllers\PublicApiController::class, 'findBooks'))->invoke(new \App\Controllers\PublicApiController(), $db, null, null, $x->isbn10(1), null);
+$t->check(array_column($public10, 'id') == array_column($public, 'id'), 'the public API gives the same volumes for the ISBN-10', json_encode([array_column($public10, 'id'), array_column($public, 'id')]));
 
 $ownOnly = array_values(array_filter($public, static fn (array $b): bool => $b['id'] !== $second && $b['isbn13'] === $set));
 $t->check(count($ownOnly) === 1 && !array_key_exists('isbn_set', $ownOnly[0]), 'a book without one keeps exactly the keys it had');
@@ -121,6 +137,13 @@ $t->check($again['status'] === 409 && $again['json']['existing_book']['set_offer
 $bad = $submit('Opera 4', ['isbn_set' => 'not a code']);
 $t->check($bad['status'] === 400 && $bad['json']['error'] === 'validation', 'a set ISBN that is not a code is refused with a reason', json_encode($bad));
 
+$t->check($submit('Opera 5', ['isbn_set' => ['x']])['status'] === 400, 'so is a value that is not text');
+$ownA = $x->isbn13(6);
+$ownB = $x->isbn13(7);
+$x->book('Both', ['isbn_set' => $ownA, 'isbn13' => $ownB]);
+$both = $submit('Both again', ['isbn13' => $ownA, 'ean' => $ownB]);
+$t->check($both['status'] === 409 && $both['json']['existing_book']['set_offer'] === null, 'no offer when a second code is the own ISBN of that volume', json_encode($both['json']));
+
 $onlySet = $x->isbn13(5);
 $a = $submit('Later 1', ['isbn_set' => $onlySet]);
 $b = $submit('Later 2', ['isbn_set' => $onlySet]);
@@ -136,6 +159,10 @@ $t->check($editOne['status'] === 302 && $x->codes($one['id'])['isbn13'] === $cod
 $keep = $submit('Opera 2 bis', [], $two['id']);
 $t->check($keep['status'] === 302 && $x->codes($two['id'])['isbn_set'] === $code, 'a client that does not know the field leaves it alone');
 $t->check($x->row($two['id'])['titolo'] === $x->title('Opera 2 bis'), 'while the rest is saved');
+(new \App\Models\BookRepository($db))->updateOptionals($two['id'], ['scraped_ean' => $code]);
+$t->check($x->codes($two['id'])['ean'] === null, 'nor does the scraped EAN bring the code back when the field was not sent');
+$submit('Opera 2 bis', ['isbn_set' => ['x']], $two['id']);
+$t->check($x->codes($two['id'])['isbn_set'] === $code, 'a value that is not text does not clear it');
 $move = $submit('Plain', ['isbn13' => $code], $plain);
 $t->check($move['status'] === 409 && $move['json']['existing_book']['set_offer']['isbn_set'] === $code, 'an existing book given the ISBN of the set gets the same offer', json_encode($move['json']));
 $submit('Opera 2', ['isbn_set' => ''], $two['id']);
@@ -164,11 +191,31 @@ $sruIds = static function (string $relation, string $value) use ($sru, $db): arr
     $clause = (new ReflectionMethod($sru, 'compileIsbnClause'))->invoke($sru, $relation, $value);
     return array_map('intval', array_column($db->query("SELECT l.id FROM libri l WHERE {$clause} AND l.deleted_at IS NULL ORDER BY l.id")->fetch_all(MYSQLI_ASSOC), 'id'));
 };
-$t->check($sruIds('=', $code) === $listed && $sruIds('=', $x->isbn10(40)) === [$listed[1]], 'SRU: an ISBN search finds every volume', json_encode([$sruIds('=', $code), $sruIds('=', $x->isbn10(40))]));
+$t->check($sruIds('=', $code) === $listed && $sruIds('=', $x->isbn10(40)) === $listed, 'SRU: an ISBN search finds every volume', json_encode([$sruIds('=', $code), $sruIds('=', $x->isbn10(40))]));
+
+$outside = $x->book('No ISBN');
+$others = $sruIds('!=', $code);
+$t->check(array_intersect($listed, $others) === [] && in_array($outside, $others, true) && $sruIds('!=', $x->isbn10(40)) === $others, 'SRU: "not this ISBN" is all the others, those without one included');
+$scan = (new ReflectionMethod($sru, 'scanTermSources'))->invoke($sru, 'bath.isbn');
+foreach ([$code, $x->isbn10(40)] as $term) {
+    $browsed = (new ReflectionMethod($sru, 'scanTerms'))->invoke($sru, $scan, '>=', $term, 1);
+    $t->check($browsed === [['value' => $term, 'frequency' => 2]], "SRU: the browse list has {$term} with both volumes", json_encode($browsed));
+}
 
 require_once $t->root . '/storage/plugins/book-club/src/Repo.php';
 $picked = (new \App\Plugins\BookClub\Repo($db))->searchCatalog($code);
 $t->check(array_map('intval', array_column($picked, 'id')) === $listed, 'the book club picker lists every volume', json_encode($picked));
+
+spl_autoload_register(static function (string $class) use ($t): void {
+    $file = $t->root . '/storage/plugins/book-club/src/' . str_replace('\\', '/', substr($class, 21)) . '.php';
+    if (str_starts_with($class, 'App\\Plugins\\BookClub\\') && is_file($file)) {
+        require_once $file;
+    }
+});
+$twin = static fn (int $id, ?string $number, string $title = 'Twin'): array => ['id' => $id, 'titolo' => $title, 'numero_serie' => $number, 'autori' => 'A', 'anno_pubblicazione' => '1990'];
+$labels = array_column((new ReflectionMethod(\App\Plugins\BookClub\PublicController::class, 'bookChoices'))->invoke(null, [$twin(1, '1'), $twin(2, '2'), $twin(3, '7', 'Alone')]), 'label', 'id');
+$t->check($labels[1] !== $labels[2] && str_contains($labels[2], '2 — A (1990)') && $labels[3] === 'Alone — A (1990)', 'where two volumes would read the same it says which, the other labels are as they were', json_encode($labels, JSON_UNESCAPED_UNICODE));
+$t->check(array_column($picked, 'numero_serie') === ['1', '2'], 'the picker has the number for it');
 
 require_once $t->root . '/storage/plugins/desiderata/DesiderataPlugin.php';
 $desiderata = new \DesiderataPlugin($db, new \App\Support\HookManager($db));
@@ -179,5 +226,21 @@ $rows = $rows['data'] ?? $rows;
 $t->check(array_map('intval', array_column((array) $rows, 'id')) === $listed, 'the donation picker too', json_encode($rows));
 $db->query('UPDATE libri SET is_desiderata = 1 WHERE deleted_at IS NULL AND id = ' . $listed[1]);
 $t->check(array_map('intval', array_column($desiderata->wanted($code), 'id')) === [$listed[1]], 'and the list of wanted books', json_encode(array_column($desiderata->wanted($code), 'id')));
+
+$t->section('before the migration');
+$known = (new ReflectionMethod(SharedIsbn::class, 'available'))->getStaticVariables()['known'] ?? null;
+$known[$db] = false;
+$before = $x->count();
+$early = $submit('Early', ['isbn_set' => $x->isbn13(8)]);
+$t->check($early['status'] === 400 && $x->count() === $before, 'an ISBN of the set that cannot be stored is refused, not dropped', json_encode($early));
+$t->check($submit('Early', ['isbn_set' => ''])['status'] === 302, 'a book without one is saved as always');
+$told = false;
+try {
+    \App\Support\SetVolumeRow::code($db, ['isbn_set' => $x->isbn13(8)]);
+} catch (RuntimeException) {
+    $told = true;
+}
+$t->check($told && \App\Support\SetVolumeRow::code($db, ['isbn13' => $x->isbn13(8)]) === null, 'the same for a row of a file');
+$known[$db] = true;
 
 $t->finish();

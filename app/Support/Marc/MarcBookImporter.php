@@ -136,43 +136,50 @@ final class MarcBookImporter
         }
         $parsed = $this->pipeline->normalizeImportRow(MarcBookData::toImportRow($data));
         $title = (string) ($parsed['titolo'] ?? '');
-        // Identifiers that belong to two different books (the ISBN of one,
-        // the EAN or other ISBN form of another) name no single book: fill
-        // would write one work's data into the other, overwrite would trip
-        // the unique keys. Skip mode only leaves the first match as it is.
-        if ($this->mode !== self::MODE_SKIP && count($this->identifierMatches($parsed, 2) ?? []) > 1) {
-            throw new \RuntimeException(__('Gli identificativi del record (ISBN, EAN) appartengono a libri diversi del catalogo: record non importato.'));
-        }
-        $existingId = $this->findExisting($parsed);
-
-        if ($existingId !== null && $this->mode === self::MODE_SKIP) {
-            $counters['skipped']++;
-            return ['action' => 'skipped', 'id' => $existingId, 'title' => $title];
-        }
-        if ($existingId === null && $title === '') {
-            throw new \RuntimeException(__('Titolo mancante'));
-        }
-
-        $existing = $existingId !== null ? $this->loadBook($existingId) : null;
-        if ($existingId !== null && $existing === null) {
-            throw new \RuntimeException('Unable to read the existing book');
-        }
-        $families = [];
-        if ($existing !== null) {
-            [$families, $parsed] = self::plan($this->mode, $data, $parsed, $existing);
-        }
-
-        $result = $this->pipeline->importParsedRow(
-            $this->db,
-            $parsed,
-            $families,
-            $counters,
-            $existingId,
-            false,
-            $checkpoint === null ? null : static function (array $result, array $counted) use ($checkpoint, $existing, $title): void {
-                $checkpoint(['result' => $result + ['title' => $title], 'existing' => $existing], $counted);
+        $setCode = \App\Support\SetVolumeRow::code($this->db, $parsed);
+        $setLock = $setCode !== null ? \App\Support\SetVolumeRow::lock($this->db, $setCode) : null;
+        try {
+            // Identifiers that belong to two different books (the ISBN of one,
+            // the EAN or other ISBN form of another) name no single book: fill
+            // would write one work's data into the other, overwrite would trip
+            // the unique keys. Skip mode only leaves the first match as it is.
+            if ($this->mode !== self::MODE_SKIP && count($this->identifierMatches(self::withoutCode($parsed, $setCode), 2) ?? []) > 1) {
+                throw new \RuntimeException(__('Gli identificativi del record (ISBN, EAN) appartengono a libri diversi del catalogo: record non importato.'));
             }
-        );
+            $existingId = $this->findExisting($parsed);
+
+            if ($existingId !== null && $this->mode === self::MODE_SKIP) {
+                $counters['skipped']++;
+                return ['action' => 'skipped', 'id' => $existingId, 'title' => $title];
+            }
+            if ($existingId === null && $title === '') {
+                throw new \RuntimeException(__('Titolo mancante'));
+            }
+
+            $existing = $existingId !== null ? $this->loadBook($existingId) : null;
+            if ($existingId !== null && $existing === null) {
+                throw new \RuntimeException('Unable to read the existing book');
+            }
+            $families = [];
+            if ($existing !== null) {
+                [$families, $parsed] = self::plan($this->mode, $data, $parsed, $existing);
+            }
+
+            $result = $this->pipeline->importParsedRow(
+                $this->db,
+                $parsed,
+                $families,
+                $counters,
+                $existingId,
+                false,
+                $checkpoint === null ? null : static function (array $result, array $counted) use ($checkpoint, $existing, $title): void {
+                    $checkpoint(['result' => $result + ['title' => $title], 'existing' => $existing], $counted);
+                }
+            );
+        } finally {
+            // Not kept while a cover is downloaded.
+            \App\Support\SetVolumeRow::unlock($this->db, $setLock);
+        }
         return $this->complete($data, ['result' => $result + ['title' => $title], 'existing' => $existing], $counters, $warnings);
     }
 
@@ -279,18 +286,30 @@ final class MarcBookImporter
         // The ISBN of a multi-volume set does not say which volume it is (#427).
         $setCode = \App\Support\SetVolumeRow::code($this->db, $parsed);
         if ($setCode !== null) {
-            $own = $parsed;
-            foreach (\App\Support\SharedIsbn::ownColumnsWith($parsed, $setCode) as $column) {
-                $own[$column] = null;
-            }
-            return $this->identifierMatches($own, 1)[0]
-                ?? \App\Support\SetVolumeRow::volume($this->db, $parsed, $setCode);
+            $byOwn = $this->identifierMatches(self::withoutCode($parsed, $setCode), 1);
+            return $byOwn[0]
+                ?? \App\Support\SetVolumeRow::volume($this->db, $parsed, $setCode)
+                ?? ($byOwn === null ? $this->findByTitleAndAuthor($parsed, $setCode) : null);
         }
         $byIdentifier = $this->identifierMatches($parsed, 1);
         if ($byIdentifier !== null) {
             return $byIdentifier[0] ?? null;
         }
         return $this->findByTitleAndAuthor($parsed);
+    }
+
+    /**
+     * The record without the ISBN of the set, which names no single book.
+     *
+     * @param array<string, mixed> $parsed
+     * @return array<string, mixed>
+     */
+    private static function withoutCode(array $parsed, ?string $setCode): array
+    {
+        foreach ($setCode !== null ? \App\Support\SharedIsbn::ownColumnsWith($parsed, $setCode) : [] as $column) {
+            $parsed[$column] = null;
+        }
+        return $parsed;
     }
 
     /**
@@ -354,9 +373,13 @@ final class MarcBookImporter
      * The book (not deleted) with the record's exact title whose principal
      * author is the record's first author.
      *
+     * For a record with the ISBN of a set only a book without identifiers that can
+     * still join it, and only when there is one.
+     *
      * @param array<string, mixed> $parsed
+     * @throws \RuntimeException when more than one book could be the volume
      */
-    private function findByTitleAndAuthor(array $parsed): ?int
+    private function findByTitleAndAuthor(array $parsed, ?string $setCode = null): ?int
     {
         $title = trim((string) ($parsed['titolo'] ?? ''));
         $authors = array_values(array_filter(array_map('trim', explode(';', (string) ($parsed['autori'] ?? '')))));
@@ -378,13 +401,13 @@ final class MarcBookImporter
         }
         $titleCond = \App\Support\ExactSearch::equalsCondition('l.titolo', $title);
         $stmt = $this->db->prepare(
-            'SELECT l.id FROM libri l
+            'SELECT ' . ($setCode === null ? 'l.id' : 'DISTINCT l.id, l.isbn13, l.isbn10, l.ean, l.isbn_set, l.numero_serie') . ' FROM libri l
                JOIN libri_autori la ON la.libro_id = l.id
               WHERE l.deleted_at IS NULL
                 AND la.autore_id = ?
                 AND la.ruolo = \'principale\'
                 AND ' . $titleCond['sql'] . '
-              ORDER BY l.id LIMIT 1'
+              ORDER BY l.id' . ($setCode === null ? ' LIMIT 1' : '')
         );
         if ($stmt === false) {
             throw new \RuntimeException('Unable to prepare the duplicate lookup');
@@ -392,9 +415,18 @@ final class MarcBookImporter
         $params = [$authorId, ...$titleCond['params']];
         $stmt->bind_param('i' . $titleCond['types'], ...$params);
         $stmt->execute();
-        $row = $stmt->get_result()->fetch_assoc();
+        $rows = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
         $stmt->close();
-        return $row ? (int) $row['id'] : null;
+        if ($setCode !== null) {
+            $rows = array_values(array_filter($rows, fn (array $book): bool => empty($book['isbn13']) && empty($book['isbn10']) && empty($book['ean'])
+                && \App\Support\SetVolumeRow::mayJoin($this->db, $parsed, $book, $setCode, false)));
+            $numbered = array_values(array_filter($rows, static fn (array $book): bool => \App\Support\SetVolumeRow::sameNumber($parsed, $book)));
+            $rows = $numbered !== [] ? $numbered : $rows;
+            if (count($rows) > 1) {
+                throw new \RuntimeException(\App\Support\SetVolumeRow::ambiguousMessage());
+            }
+        }
+        return $rows !== [] ? (int) $rows[0]['id'] : null;
     }
 
     /**
