@@ -3959,74 +3959,78 @@ class ArchivesPlugin
 
     /**
      * GET /admin/archives/export.xml?ids=1,2,3 — bulk export. Without `ids`,
-     * exports all non-deleted archival_units (capped at 1000).
+     * exports all non-deleted archival_units.
      */
     public function exportCollectionAction(
         ServerRequestInterface $request,
         ResponseInterface $response
     ): ResponseInterface {
-        $params = $request->getQueryParams();
-        $idsParam = (string) ($params['ids'] ?? '');
-        $ids = [];
-        if ($idsParam !== '') {
-            foreach (explode(',', $idsParam) as $raw) {
-                $n = (int) trim($raw);
-                if ($n > 0) { $ids[] = $n; }
-            }
-        }
-
-        $rows = [];
-        if (empty($ids)) {
-            $result = $this->db->query(
-                "SELECT * FROM archival_units WHERE deleted_at IS NULL
-                  ORDER BY FIELD(level,'fonds','series','file','item'), reference_code
-                  LIMIT 1000"
-            );
-            if ($result instanceof \mysqli_result) {
-                while ($r = $result->fetch_assoc()) { $rows[] = $r; }
-                $result->free();
-            }
-        } else {
-            $placeholders = implode(',', array_fill(0, count($ids), '?'));
-            $stmt = $this->db->prepare(
-                "SELECT * FROM archival_units
-                  WHERE id IN ($placeholders) AND deleted_at IS NULL
-                  ORDER BY FIELD(level,'fonds','series','file','item'), reference_code"
-            );
-            if ($stmt !== false) {
-                $types = str_repeat('i', count($ids));
-                $stmt->bind_param($types, ...$ids);
-                $stmt->execute();
-                $result = $stmt->get_result();
-                if ($result instanceof \mysqli_result) {
-                    while ($r = $result->fetch_assoc()) { $rows[] = $r; }
-                    $result->free();
-                }
-                $stmt->close();
-            }
-        }
-
-        $unitIds = array_map(fn(array $r): int => (int) $r['id'], $rows);
-        $authoritiesMap = $this->fetchAuthoritiesForUnits($unitIds);
-
         $danmarc = $this->wantsDanmarc($request);
         $xw = new \XMLWriter();
         $xw->openMemory();
         $xw->setIndent(true);
         $xw->startDocument('1.0', 'UTF-8');
         $xw->startElementNs(null, 'collection', self::MARC21_NS);
-        foreach ($rows as $row) {
-            $auth = $authoritiesMap[(int) $row['id']] ?? [];
-            if ($danmarc) {
-                $this->writeArchivalUnitDanmarcRecord($xw, $row, $auth);
-            } else {
-                $this->writeArchivalUnitMarc21Record($xw, $row, $auth);
+        foreach ($this->exportUnitBatches($request) as $rows) {
+            $authoritiesMap = $this->fetchAuthoritiesForUnits(array_map(static fn(array $r): int => (int) $r['id'], $rows));
+            foreach ($rows as $row) {
+                $auth = $authoritiesMap[(int) $row['id']] ?? [];
+                if ($danmarc) {
+                    $this->writeArchivalUnitDanmarcRecord($xw, $row, $auth);
+                } else {
+                    $this->writeArchivalUnitMarc21Record($xw, $row, $auth);
+                }
             }
+            $response->getBody()->write($xw->outputMemory());
         }
         $xw->endElement();
         $xw->endDocument();
 
         return $this->xmlResponse($response, $xw->outputMemory(), 'archives_export.xml');
+    }
+
+    /** Units a bulk export reads at a time. */
+    private const EXPORT_BATCH = 500;
+
+    /**
+     * The live units a bulk export covers, in batches: the ones in `?ids=1,2,3`
+     * or, without it, all of them. Fonds first, then by reference code.
+     *
+     * The ids are listed once up front, so a unit added or removed while the
+     * file is being written cannot shift the batches.
+     *
+     * @return \Generator<int, list<array<string, mixed>>>
+     */
+    private function exportUnitBatches(ServerRequestInterface $request): \Generator
+    {
+        $order = " ORDER BY FIELD(level,'fonds','series','file','item'), reference_code, id";
+        $idsParam = (string) ($request->getQueryParams()['ids'] ?? '');
+        $wanted = array_values(array_filter(
+            array_map(static fn(string $raw): int => (int) trim($raw), explode(',', $idsParam)),
+            static fn(int $id): bool => $id > 0
+        ));
+        $where = 'deleted_at IS NULL';
+        if ($wanted !== []) {
+            // Integers only (cast above).
+            $where .= ' AND id IN (' . implode(',', $wanted) . ')';
+        }
+        $ids = [];
+        $result = $this->db->query('SELECT id FROM archival_units WHERE ' . $where . $order);
+        if ($result instanceof \mysqli_result) {
+            while ($r = $result->fetch_assoc()) { $ids[] = (int) $r['id']; }
+            $result->free();
+        }
+        foreach (array_chunk($ids, self::EXPORT_BATCH) as $chunk) {
+            $rows = [];
+            $result = $this->db->query(
+                'SELECT * FROM archival_units WHERE id IN (' . implode(',', $chunk) . ') AND deleted_at IS NULL' . $order
+            );
+            if ($result instanceof \mysqli_result) {
+                while ($r = $result->fetch_assoc()) { $rows[] = $r; }
+                $result->free();
+            }
+            yield $rows;
+        }
     }
 
     /**
@@ -10153,7 +10157,7 @@ class ArchivesPlugin
 
     /**
      * GET /admin/archives/export.ead3?ids=1,2,3 — EAD3 XML bulk export.
-     * Without ?ids= exports all non-deleted archival_units (capped at 1000).
+     * Without ?ids= exports all non-deleted archival_units.
      *
      * EAD3 is an alternative to MARCXML used by many national archives and
      * aggregators. This serialisation follows the Library of Congress EAD3
@@ -10163,47 +10167,6 @@ class ArchivesPlugin
         ServerRequestInterface $request,
         ResponseInterface $response
     ): ResponseInterface {
-        $params  = $request->getQueryParams();
-        $idsParam = (string) ($params['ids'] ?? '');
-        $ids = [];
-        if ($idsParam !== '') {
-            foreach (explode(',', $idsParam) as $raw) {
-                $n = (int) trim($raw);
-                if ($n > 0) { $ids[] = $n; }
-            }
-        }
-
-        $rows = [];
-        if (empty($ids)) {
-            $result = $this->db->query(
-                "SELECT * FROM archival_units WHERE deleted_at IS NULL
-                  ORDER BY FIELD(level,'fonds','series','file','item'), reference_code
-                  LIMIT 1000"
-            );
-            if ($result instanceof \mysqli_result) {
-                while ($r = $result->fetch_assoc()) { $rows[] = $r; }
-                $result->free();
-            }
-        } else {
-            $placeholders = implode(',', array_fill(0, count($ids), '?'));
-            $stmt = $this->db->prepare(
-                "SELECT * FROM archival_units
-                  WHERE id IN ($placeholders) AND deleted_at IS NULL
-                  ORDER BY FIELD(level,'fonds','series','file','item'), reference_code"
-            );
-            if ($stmt !== false) {
-                $types = str_repeat('i', count($ids));
-                $stmt->bind_param($types, ...$ids);
-                $stmt->execute();
-                $result = $stmt->get_result();
-                if ($result instanceof \mysqli_result) {
-                    while ($r = $result->fetch_assoc()) { $rows[] = $r; }
-                    $result->free();
-                }
-                $stmt->close();
-            }
-        }
-
         $xw = new \XMLWriter();
         $xw->openMemory();
         $xw->setIndent(true);
@@ -10213,18 +10176,18 @@ class ArchivesPlugin
         // schema) used to group multiple <ead> documents in a single XML file.
         // EAD3 has no standard bulk-export wrapper; tools that consume this file
         // can strip the outer element and process each <ead> child independently.
-        // Pre-fetch all unit files and authorities in one query each to avoid N+1.
-        $allUnitIds        = array_map(fn(array $r): int => (int) $r['id'], $rows);
-        $allUnitFiles      = $this->fetchUnitFilesForUnits($allUnitIds);
-        $allUnitFiles      = array_replace(array_fill_keys($allUnitIds, []), $allUnitFiles);
-        $ead3AuthoritiesMap = $this->fetchAuthoritiesForUnits($allUnitIds);
-
         $xw->startElement('eadlist');
         $xw->writeAttribute('xmlns:xsi', 'http://www.w3.org/2001/XMLSchema-instance');
-        foreach ($rows as $row) {
-            $auth         = $ead3AuthoritiesMap[(int) $row['id']] ?? [];
-            $rowUnitFiles = $allUnitFiles[(int) $row['id']] ?? null;
-            $this->writeEad3Document($xw, $row, $auth, $rowUnitFiles);
+        foreach ($this->exportUnitBatches($request) as $rows) {
+            // One query per batch for files and authorities, to avoid N+1.
+            $unitIds   = array_map(static fn(array $r): int => (int) $r['id'], $rows);
+            $unitFiles = $this->fetchUnitFilesForUnits($unitIds);
+            $unitAuth  = $this->fetchAuthoritiesForUnits($unitIds);
+            foreach ($rows as $row) {
+                $unitId = (int) $row['id'];
+                $this->writeEad3Document($xw, $row, $unitAuth[$unitId] ?? [], $unitFiles[$unitId] ?? []);
+            }
+            $response->getBody()->write($xw->outputMemory());
         }
         $xw->endElement(); // eadlist
         $xw->endDocument();
