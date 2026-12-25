@@ -869,23 +869,28 @@ final class StaffBooksController
             }
             $nullable = static fn (mixed $v): ?string => is_scalar($v) && trim((string) $v) !== '' ? trim((string) $v) : null;
 
+            // A record that is only a volume of the set with the submitted code is
+            // not the submitted book. It is not in `existing`: a client that does
+            // not know by_set offers to add copies to what it finds there.
+            $bySet = ($existing['by_set'] ?? false) === true;
+            $record = [
+                'id'           => $existingId,
+                'title'        => (string) ($existing['title'] ?? ''),
+                'isbn10'       => $nullable($existing['isbn10'] ?? null),
+                'isbn13'       => $nullable($existing['isbn13'] ?? null),
+                'ean'          => $nullable($existing['ean'] ?? null),
+                'copies_total' => $copies,
+                'location'     => $nullable($existing['location'] ?? null),
+            ];
+
             return ResponseEnvelope::error(
                 $response,
                 'duplicate',
                 $message ?? __('Esiste già un libro con lo stesso identificatore (ISBN/EAN).'),
                 409,
-                ['existing' => [
-                    'id'           => $existingId,
-                    'title'        => (string) ($existing['title'] ?? ''),
-                    'isbn10'       => $nullable($existing['isbn10'] ?? null),
-                    'isbn13'       => $nullable($existing['isbn13'] ?? null),
-                    'ean'          => $nullable($existing['ean'] ?? null),
-                    'copies_total' => $copies,
-                    'location'     => $nullable($existing['location'] ?? null),
-                ],
-                // True when that record is only a volume of the set with the submitted
-                // code: it is not the submitted book, and copies must not go to it.
-                'by_set' => ($existing['by_set'] ?? false) === true,
+                ['existing' => $bySet ? null : $record,
+                'by_set' => $bySet,
+                'set_volume' => $bySet ? $record + ['series_number' => $nullable($existing['series_number'] ?? null)] : null,
                 // Send the request again with isbn_set = set_offer.isbn_set and the
                 // fields of set_offer.clear empty to save another volume of the set.
                 'set_offer' => is_array($existing['set_offer'] ?? null) ? $existing['set_offer'] : null]

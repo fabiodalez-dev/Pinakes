@@ -162,7 +162,7 @@ final class MarcBookImporter
             }
             $families = [];
             if ($existing !== null) {
-                [$families, $parsed] = self::plan($this->mode, $data, $parsed, $existing);
+                [$families, $parsed] = $this->planVolume($data, $parsed, $existing, $setCode);
             }
 
             $result = $this->pipeline->importParsedRow(
@@ -207,7 +207,7 @@ final class MarcBookImporter
         $parsed = $this->pipeline->normalizeImportRow(MarcBookData::toImportRow($data));
         $existing = is_array($pending['existing'] ?? null) ? $pending['existing'] : null;
         if ($existing !== null) {
-            [, $parsed] = self::plan($this->mode, $data, $parsed, $existing);
+            [, $parsed] = $this->planVolume($data, $parsed, $existing, \App\Support\SetVolumeRow::code($this->db, $parsed));
         }
         try {
             \App\Support\Hooks::do('book.save.after', [$bookId, $parsed]);
@@ -289,7 +289,7 @@ final class MarcBookImporter
             $byOwn = $this->identifierMatches(self::withoutCode($parsed, $setCode), 1);
             return $byOwn[0]
                 ?? \App\Support\SetVolumeRow::volume($this->db, $parsed, $setCode)
-                ?? ($byOwn === null ? $this->findByTitleAndAuthor($parsed, $setCode) : null);
+                ?? $this->findByTitleAndAuthor($parsed, $setCode);
         }
         $byIdentifier = $this->identifierMatches($parsed, 1);
         if ($byIdentifier !== null) {
@@ -548,6 +548,32 @@ final class MarcBookImporter
                     $parsed[$column] = '';
                 }
             }
+        }
+        return [$families, $parsed];
+    }
+
+    /**
+     * plan() for a record with the ISBN of a set: that code goes to isbn_set
+     * first, so it is neither compared with the ISBN the volume has of its own
+     * nor dropped with it. In fill mode a volume of another set stays there.
+     *
+     * @param array<string, string|list<string>> $data
+     * @param array<string, mixed> $parsed
+     * @param array<string, mixed> $existing
+     * @return array{0: array<string, bool>, 1: array<string, mixed>}
+     */
+    private function planVolume(array $data, array $parsed, array $existing, ?string $setCode): array
+    {
+        $moved = [];
+        if ($setCode !== null) {
+            [$parsed, $moved] = \App\Support\SetVolumeRow::withSharedCode($this->db, $parsed, $setCode, (int) $existing['id']);
+            foreach ($moved as $column) {
+                $data[$column] = '';
+            }
+        }
+        [$families, $parsed] = self::plan($this->mode, $data, $parsed, $existing);
+        if ($moved !== []) {
+            $families['isbn_set'] = $this->mode === self::MODE_OVERWRITE || empty($existing['isbn_set']);
         }
         return [$families, $parsed];
     }

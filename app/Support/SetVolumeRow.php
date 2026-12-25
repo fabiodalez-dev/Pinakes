@@ -67,6 +67,14 @@ final class SetVolumeRow
                 $candidates[] = ['id' => (int) $volume['id'], 'number' => self::number($volume), 'holder' => $holder];
             }
         }
+        // Without a title, a row that names by id a book outside the set is about
+        // that book, unless its number is the one of a volume.
+        $id = trim((string) ($row['id'] ?? ''));
+        if ($title === '' && !$foreignId && ctype_digit($id) && (int) $id > 0
+            && !in_array((int) $id, array_map(static fn (array $v): int => (int) $v['id'], $volumes), true)
+            && ($number === '' || !in_array($number, $numbers, true))) {
+            return null;
+        }
         if ($number !== '' && $candidates !== []) {
             $same = array_values(array_filter($candidates, static fn (array $c): bool => $c['number'] === $number));
             // Every volume with this title has another number: this one is new.

@@ -29,10 +29,11 @@ return (static function () use ($root): object {
     $pass = getenv('E2E_DB_PASS') ?: ($env['DB_PASS'] ?? ($env['DB_PASSWORD'] ?? ''));
     $name = getenv('E2E_DB_NAME') ?: ($env['DB_NAME'] ?? '');
     $socket = getenv('E2E_DB_SOCKET') ?: ($env['DB_SOCKET'] ?? '');
+    $connect = static fn (): mysqli => $socket !== '' && file_exists($socket)
+        ? new mysqli(null, $user, $pass, $name, 0, $socket)
+        : new mysqli(getenv('E2E_DB_HOST') ?: ($env['DB_HOST'] ?? '127.0.0.1'), $user, $pass, $name, (int) (getenv('E2E_DB_PORT') ?: ($env['DB_PORT'] ?? 3306)));
     try {
-        $db = $socket !== '' && file_exists($socket)
-            ? new mysqli(null, $user, $pass, $name, 0, $socket)
-            : new mysqli(getenv('E2E_DB_HOST') ?: ($env['DB_HOST'] ?? '127.0.0.1'), $user, $pass, $name, (int) (getenv('E2E_DB_PORT') ?: ($env['DB_PORT'] ?? 3306)));
+        $db = $connect();
         $db->set_charset('utf8mb4');
         \App\Support\DateHelper::synchronizeDatabaseSession($db);
     } catch (Throwable $e) {
@@ -40,7 +41,7 @@ return (static function () use ($root): object {
         exit(1);
     }
 
-    $t = new class($db, $root) {
+    $t = new class($db, $root, $connect) {
         public int $passed = 0;
         public int $failed = 0;
         public string $run;
@@ -50,7 +51,8 @@ return (static function () use ($root): object {
         /** @var list<string> directories ensureDir() created, deepest first */
         private array $createdDirs = [];
 
-        public function __construct(public mysqli $db, public string $root)
+        /** @param Closure(): mysqli $connect a second connection to the same database */
+        public function __construct(public mysqli $db, public string $root, public Closure $connect)
         {
             $this->run = bin2hex(random_bytes(5));
         }

@@ -931,13 +931,18 @@ class LibriController
         if ($volumes === []) {
             return null;
         }
-        // The volume with the submitted title, when there is one: it is the likely duplicate.
-        $title = mb_strtolower((string) ($fields['titolo'] ?? ''), 'UTF-8');
+        // The likely duplicate: the volume with the submitted title, and among
+        // more than one the volume with the submitted number, or without any.
+        $submitted = $fields + ($current ?? []);
+        $title = mb_strtolower((string) ($submitted['titolo'] ?? ''), 'UTF-8');
         $volume = $volumes[0];
+        $best = -1;
         foreach ($volumes as $candidate) {
-            if (mb_strtolower(\App\Support\HtmlHelper::decode((string) $candidate['titolo']), 'UTF-8') === $title) {
+            $likeness = (mb_strtolower(\App\Support\HtmlHelper::decode((string) $candidate['titolo']), 'UTF-8') === $title ? 4 : 0)
+                + (\App\Support\SetVolumeRow::sameNumber($submitted, $candidate) ? 2 : (trim((string) ($candidate['numero_serie'] ?? '')) === '' ? 1 : 0));
+            if ($likeness > $best) {
+                $best = $likeness;
                 $volume = $candidate;
-                break;
             }
         }
         $stmt = $db->prepare('SELECT l.collocazione, l.posizione_progressiva, s.codice AS scaffale_codice, m.numero_livello AS mensola_livello
@@ -962,12 +967,18 @@ class LibriController
      *
      * @param array<string, mixed> $existing
      * @param array<string, mixed> $fields
-     * @return array{isbn_set: string, by_set: bool, set_offer: array{isbn_set: string, clear: list<string>}|null}
+     * @return array{isbn_set: string, by_set: bool, series_number: string, set_offer: array{isbn_set: string, clear: list<string>}|null}
      */
     private function setIsbnOffer(mysqli $db, array $existing, array $fields): array
     {
         $stored = (string) ($existing['isbn_set'] ?? '');
-        $result = ['isbn_set' => $stored, 'by_set' => (bool) $existing['by_set'], 'set_offer' => null];
+        $result = [
+            'isbn_set' => $stored,
+            'by_set' => (bool) $existing['by_set'],
+            // To tell the volumes with one title apart.
+            'series_number' => $existing['by_set'] ? (string) ($existing['numero_serie'] ?? '') : '',
+            'set_offer' => null,
+        ];
         if (!\App\Support\SharedIsbn::available($db)) {
             return $result;
         }

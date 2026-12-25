@@ -108,6 +108,12 @@ $t->check(array_column($public10, 'id') == array_column($public, 'id'), 'the pub
 $ownOnly = array_values(array_filter($public, static fn (array $b): bool => $b['id'] !== $second && $b['isbn13'] === $set));
 $t->check(count($ownOnly) === 1 && !array_key_exists('isbn_set', $ownOnly[0]), 'a book without one keeps exactly the keys it had');
 
+$ten = $x->isbn10(1);
+$found = static fn (string $typed): array => SharedIsbn::volumeIds($db, [$typed]);
+$halves = '"' . substr($ten, 0, 5) . '" "' . substr($ten, 5) . '"';
+$t->check($found('"' . $ten . '"') !== [] && $found('"' . $ten . '"') === $found($ten) && $found(substr($ten, 0, 5) . ' ' . substr($ten, 5)) === $found($ten), 'an ISBN in quotes or with spaces is the ISBN');
+$t->check($found($halves) === [], 'two quoted parts are two conditions, not one ISBN', json_encode($found($halves)));
+
 $t->section('the book form: create');
 $controller = new \App\Controllers\LibriController();
 $submit = static function (string $label, array $fields, ?int $id = null) use ($x, $db, $controller): array {
@@ -150,6 +156,12 @@ $b = $submit('Later 2', ['isbn_set' => $onlySet]);
 $hit = $submit('Later 2', ['isbn13' => $onlySet]);
 $t->check($hit['status'] === 409 && $hit['json']['existing_book']['id'] === $b['id'] && $hit['json']['existing_book']['by_set'] === true
     && $hit['json']['existing_book']['set_offer'] === ['isbn_set' => $onlySet, 'clear' => ['isbn13']], 'the ISBN of a set nobody has as its own is reported too, with the volume of the same title', json_encode($hit['json']));
+$numbered = $x->isbn13(8);
+$n1 = $x->book('Same title', ['isbn_set' => $numbered, 'numero_serie' => '1']);
+$n2 = $x->book('Same title', ['isbn_set' => $numbered, 'numero_serie' => '2']);
+$hit = $submit('Same title', ['isbn13' => $numbered, 'numero_serie' => '2'])['json']['existing_book'] ?? [];
+$t->check(($hit['id'] ?? 0) === $n2 && ($hit['series_number'] ?? '') === '2' && ($hit['set_offer']['isbn_set'] ?? '') === $numbered, 'among volumes with one title the number says which, and the offer stays', json_encode($hit));
+$t->check(($submit('Same title', ['isbn13' => $numbered])['json']['existing_book']['id'] ?? 0) === $n1, 'without a number it is the first of them');
 $declared = $submit('Later 0', ['isbn13' => $onlySet, 'isbn_set' => $onlySet]);
 $t->check($declared['status'] === 302, 'one volume can have it in both fields when it says so', json_encode($declared));
 
@@ -200,6 +212,24 @@ $scan = (new ReflectionMethod($sru, 'scanTermSources'))->invoke($sru, 'bath.isbn
 foreach ([$code, $x->isbn10(40)] as $term) {
     $browsed = (new ReflectionMethod($sru, 'scanTerms'))->invoke($sru, $scan, '>=', $term, 1);
     $t->check($browsed === [['value' => $term, 'frequency' => 2]], "SRU: the browse list has {$term} with both volumes", json_encode($browsed));
+}
+
+// Whatever form the first volume is recorded in, browse and search agree.
+$browse = static fn (string $term): array => (new ReflectionMethod($sru, 'scanTerms'))->invoke($sru, $scan, '>=', $term, 1);
+$tenOnly = $x->book('Ten only 1', ['isbn10' => $x->isbn10(41)]);
+$t->check(($browse($x->isbn13(41))[0]['value'] ?? '') !== $x->isbn13(41), 'SRU: the other form of the ISBN of a single book is no term of its own');
+$withTen = [$tenOnly, $x->book('Ten only 2', ['isbn_set' => $x->isbn13(41)])];
+foreach ([$x->isbn13(41), $x->isbn10(41)] as $term) {
+    $t->check($sruIds('=', $term) === $withTen && $browse($term) === [['value' => $term, 'frequency' => 2]], "SRU: {$term} counts the volume that only has an ISBN-10", json_encode([$sruIds('=', $term), $browse($term)]));
+}
+$misprint = substr($x->isbn13(42), 0, 12) . (((int) substr($x->isbn13(42), -1) + 5) % 10);
+$wrong = $x->book('Misprint', ['isbn_set' => $misprint]);
+$t->check($sruIds('=', $misprint) === [$wrong] && $browse($misprint) === [['value' => $misprint, 'frequency' => 1]], 'SRU: a set with a misprinted ISBN is found and browsed by it');
+$t->check(($browse($x->isbn10(42))[0]['value'] ?? '') !== $x->isbn10(42) && !str_contains((string) ($x->row($wrong)['search_index'] ?? ''), $x->isbn10(42)), 'and gets no ISBN-10 made up from it', json_encode($browse($x->isbn10(42))));
+if ($db->query("SHOW COLUMNS FROM libri LIKE 'is_desiderata'")->num_rows > 0) {
+    $seen = $x->book('Seen', ['isbn13' => $x->isbn13(43)]);
+    $x->book('Hidden', ['isbn_set' => $x->isbn13(43), 'is_desiderata' => 1]);
+    $t->check($sruIds('=', $x->isbn13(43)) === [$seen] && $sruIds('=', $x->isbn10(43)) === [] && ($browse($x->isbn10(43))[0]['value'] ?? '') !== $x->isbn10(43), 'SRU: a wanted volume does not show through the terms of the others', json_encode([$sruIds('=', $x->isbn10(43)), $browse($x->isbn10(43))]));
 }
 
 require_once $t->root . '/storage/plugins/book-club/src/Repo.php';

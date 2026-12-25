@@ -91,7 +91,7 @@ final class StaffOpenApi
                 'responses'   => $responses + $common,
             ], $extra);
         };
-        $duplicate = ['409' => $err('`duplicate`: meta.existing describes the record that already exists; meta.by_set is true when that record is a volume of the multi-volume set with the submitted code and not necessarily the submitted book; meta.set_offer ({isbn_set, clear}, or null) says how to save the book as another volume of a set sold with one ISBN.')];
+        $duplicate = ['409' => $err('`duplicate`: meta.existing describes the record that already exists; meta.by_set is true when no record has the submitted code as its own and it is the ISBN of a multi-volume set: meta.existing is then null and meta.set_volume describes the most similar volume of that set, not necessarily the submitted book; meta.set_offer ({isbn_set, clear}, or null) says how to save the book as another volume of a set sold with one ISBN.')];
 
         return [
             '/staff/lookups' => ['get' => $op('staff', 'staffLookups', 'Value lists for the staff book form (ETag)', [

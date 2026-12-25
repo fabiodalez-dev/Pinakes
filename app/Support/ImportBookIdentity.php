@@ -174,8 +174,9 @@ trait ImportBookIdentity
      *
      * @param array<string, mixed> $data
      * @param bool $foreignId the id of the row is another program's
+     * @param array<int, true> $written the books this import has created
      */
-    private function findVolume(\mysqli $db, array $data, string $setCode, bool $foreignId = false): ?int
+    private function findVolume(\mysqli $db, array $data, string $setCode, bool $foreignId = false, array $written = []): ?int
     {
         $own = $data;
         $own['id'] = $own['external_id'] = null;
@@ -183,7 +184,11 @@ trait ImportBookIdentity
         foreach (SharedIsbn::ownColumnsWith($data, $setCode) as $column) {
             $own[$column] = null;
         }
-        return (self::hasIdentifier($own) ? $this->findExistingBook($db, $own) : null)
+        $byOwn = self::hasIdentifier($own) ? $this->findExistingBook($db, $own) : null;
+        if ($byOwn !== null && $this->codeOfAnotherVolume($db, $data, $byOwn, $written) !== null) {
+            $byOwn = null; // a second code the volumes of the file share: not this one's
+        }
+        return $byOwn
             ?? SetVolumeRow::volume($db, $data, $setCode, $foreignId)
             ?? $this->bookJoiningSet($db, $data, $setCode, $foreignId);
     }
@@ -229,6 +234,25 @@ trait ImportBookIdentity
             throw new \RuntimeException(SetVolumeRow::ambiguousMessage());
         }
         return array_key_first($found);
+    }
+
+    /**
+     * The ISBN of the set the row belongs to: SetVolumeRow::code(), or the one it
+     * shares with a volume this import has already created. To be asked before the
+     * transaction starts, so that the lock of the set is held from then on.
+     *
+     * @param array<string, mixed> $data
+     * @param array<int, true> $written the books this import has created
+     */
+    private function setCodeOfRow(\mysqli $db, array $data, array $written): ?string
+    {
+        $code = SetVolumeRow::code($db, $data);
+        if ($code !== null || $written === [] || trim((string) ($data['collana'] ?? '')) === ''
+            || trim((string) ($data['numero_serie'] ?? '')) === '' || !self::hasIdentifier($data)) {
+            return $code;
+        }
+        $bookId = $this->findExistingBook($db, $data);
+        return $bookId !== null ? $this->codeOfAnotherVolume($db, $data, $bookId, $written) : null;
     }
 
     /**

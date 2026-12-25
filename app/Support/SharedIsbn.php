@@ -112,14 +112,15 @@ final class SharedIsbn
      * Empty when none is the code of a set.
      *
      * @param array<array-key, string|null> $codes
+     * @param bool $public only what the public catalogue shows, as if the rest did not exist
      * @return list<int>
      */
-    public static function volumeIds(\mysqli $db, array $codes): array
+    public static function volumeIds(\mysqli $db, array $codes, bool $public = false): array
     {
         $ids = [];
         foreach ($codes as $code) {
-            $code = self::canonical(ExactSearch::quotedValue((string) $code) ?? $code);
-            foreach ($code !== null ? self::volumes($db, $code) : [] as $volume) {
+            $code = self::canonical(ExactSearch::singlePhrase((string) $code) ?? $code);
+            foreach ($code !== null ? self::volumes($db, $code, $public) : [] as $volume) {
                 $ids[(int) $volume['id']] = true;
             }
         }
@@ -293,7 +294,8 @@ final class SharedIsbn
     /**
      * SQL for the ISBN-10 of an ISBN-13 column, NULL where there is none. The
      * search index stores both: a set entered by its ISBN-10 is kept as ISBN-13
-     * and must still be found by the number the reader has in hand.
+     * and must still be found by the number the reader has in hand. As in
+     * forms(), a misprinted ISBN-13 (wrong check digit) has none.
      */
     public static function isbn10Sql(string $column): string
     {
@@ -301,8 +303,13 @@ final class SharedIsbn
             static fn (int $i): string => (10 - $i) . " * SUBSTRING({$column}, " . ($i + 4) . ', 1)',
             range(0, 8)
         ));
-        return "IF({$column} REGEXP '^978[0-9]{10}$', CONCAT(SUBSTRING({$column}, 4, 9),"
-            . " ELT(1 + MOD(11 - MOD({$sum}, 11), 11), '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'X')), NULL)";
+        $check = implode(' + ', array_map(
+            static fn (int $i): string => ($i % 2 === 1 ? 1 : 3) . " * SUBSTRING({$column}, {$i}, 1)",
+            range(1, 13)
+        ));
+        // Nested, so that the sums are only made on thirteen digits.
+        return "IF({$column} REGEXP '^978[0-9]{10}$', IF(MOD({$check}, 10) = 0, CONCAT(SUBSTRING({$column}, 4, 9),"
+            . " ELT(1 + MOD(11 - MOD({$sum}, 11), 11), '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'X')), NULL), NULL)";
     }
 
     private function __construct()

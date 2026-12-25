@@ -726,9 +726,10 @@ class CsvImportController
         }
         $supplierMissing = false;
         $sharedIsbn = false;
-        $updateFields['isbn_set'] = $updateFields['isbn'];
+        $updateFields['isbn_set'] = (bool) ($updateFields['isbn_set'] ?? $updateFields['isbn']);
         // Before the transaction: what another import has just committed must be seen.
-        $setCode = \App\Support\SetVolumeRow::code($db, $parsedData);
+        $written = $resolveExisting ? ($importData['written_volumes'] ?? []) : [];
+        $setCode = $this->setCodeOfRow($db, $parsedData, $written);
         $setLock = $setCode !== null ? \App\Support\SetVolumeRow::lock($db, $setCode) : null;
         try {
             $db->begin_transaction();
@@ -738,12 +739,8 @@ class CsvImportController
             // still a catalogue mutation and leaves orphan rows behind.
             if ($resolveExisting) {
                 $existingBookId = $setCode !== null
-                    ? $this->findVolume($db, $parsedData, $setCode)
+                    ? $this->findVolume($db, $parsedData, $setCode, false, $written)
                     : $this->findExistingBook($db, $parsedData);
-                if ($setCode === null && $existingBookId !== null) {
-                    $setCode = $this->codeOfAnotherVolume($db, $parsedData, $existingBookId, $importData['written_volumes'] ?? []);
-                    $existingBookId = $setCode !== null ? null : $existingBookId;
-                }
                 // Found without the id of the book, by a row that has no identifier:
                 // that is no reason to erase the ones the book has.
                 if ($existingBookId !== null && !self::hasIdentifier($parsedData)

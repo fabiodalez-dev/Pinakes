@@ -244,9 +244,48 @@ $state = [];
 $r = $row(['titolo' => $x->title('Next five'), 'isbn13' => $x->isbn13(85), 'ean' => $code]);
 $t->check($r['shared_isbn'] === false && $x->codes($r['id'])['isbn13'] === $x->isbn13(85) && $x->codes($r['id'])['isbn_set'] === $code, 'CSV: the ISBN of the volume can still be looked up when only the EAN is the one of the set', json_encode([$r, $x->codes($r['id'])]));
 
+$t->section('a row that finds its book another way');
+$state = [];
+$code = $x->isbn13(86);
+$x->book('Way one', ['isbn13' => $code]);
+$x->book('Way member', ['isbn_set' => $code, 'numero_serie' => '4']);
+$b = $x->book('Way two');
+$r = $row(['id' => (string) $b, 'isbn_set' => $code], ['titolo' => false]);
+$t->check($r['id'] === $b && $x->codes($b)['isbn_set'] === $code && $x->row($b)['titolo'] === $x->title('Way two'), 'CSV: by its id alone, when the title is not to be updated', json_encode([$r, $x->codes($b)]));
+$t->check($refused(static fn () => $row(['isbn_set' => $code], ['titolo' => false])), 'CSV: with neither id nor title it is still refused');
+$gone([$c = $x->book('Way gone')]);
+$noBook = false;
+try {
+    $row(['id' => (string) $c, 'isbn_set' => $code], ['titolo' => false]);
+} catch (\Throwable) {
+    $noBook = true;
+}
+$t->check($noBook, 'CSV: nor is the id of a deleted book enough');
+
+$marcFill = new \App\Support\Marc\MarcBookImporter($db, \App\Support\Marc\MarcBookImporter::MODE_FILL, false);
+$marcOver = new \App\Support\Marc\MarcBookImporter($db, \App\Support\Marc\MarcBookImporter::MODE_OVERWRITE, false);
+$counters = [];
+$b = $written('Way three', []);
+$r = $marcFill->import(['titolo' => $x->title('Way three'), 'autori' => [$author], 'isbn13' => $code, 'ean' => $barcode('42')], $counters);
+$t->check($r['id'] === $b && $x->codes($b)['isbn_set'] === $code, 'MARC: a new identifier does not hide the book with its title and author', json_encode([$r, $x->codes($b)]));
+foreach (['fill' => [$marcFill, '43', 87], 'overwrite' => [$marcOver, '44', 88]] as $mode => [$marcImporter, $prefix, $n]) {
+    $ean = $barcode($prefix);
+    $b = $x->book("Way {$mode}", ['ean' => $ean, 'isbn13' => $x->isbn13($n), 'isbn10' => $mode === 'fill' ? null : $x->isbn10($n)]);
+    $before = $x->codes($b);
+    $r = $marcImporter->import(['titolo' => $x->title("Way {$mode}"), 'isbn13' => $code, 'ean' => $ean], $counters);
+    $t->check($r['id'] === $b && $x->codes($b) === array_merge($before, ['isbn_set' => $code]), "MARC {$mode}: the volume joins the set and keeps its own ISBN", json_encode([$r, $before, $x->codes($b)]));
+}
+$b = $x->book('Way other set', ['ean' => $barcode('45'), 'isbn_set' => $x->isbn13(89)]);
+$marcFill->import(['titolo' => $x->title('Way other set'), 'isbn13' => $code, 'ean' => $barcode('45')], $counters);
+$t->check($x->codes($b)['isbn_set'] === $x->isbn13(89), 'MARC fill: a volume of another set stays in it');
+
+$b = $x->book('Way logged', ['ean' => $barcode('46')]);
+$lt(['Title' => $x->title('Way logged'), 'ISBNs' => $code, 'Barcode' => $barcode('46')]);
+$log = (string) json_encode($db->query("SELECT * FROM log_modifiche WHERE tabella = 'libri' AND record_id = {$b}")->fetch_all(MYSQLI_ASSOC));
+$t->check(str_contains($log, 'isbn_set') && str_contains($log, $code), 'LibraryThing: the activity log has the change of the set', substr($log, 0, 400));
+
 $t->section('two imports at once');
-$other = new mysqli();
-$other->real_connect((string) ($_ENV['E2E_DB_HOST'] ?? getenv('E2E_DB_HOST') ?: 'localhost'), (string) getenv('E2E_DB_USER'), (string) getenv('E2E_DB_PASS'), (string) getenv('E2E_DB_NAME'), (int) (getenv('E2E_DB_PORT') ?: 3306), getenv('E2E_DB_SOCKET') ?: null);
+$other = ($t->connect)();
 $name = 'pinakes-set:' . md5($db->query('SELECT DATABASE()')->fetch_row()[0] . "\0" . $code);
 $held = static fn (): bool => $other->query("SELECT IS_USED_LOCK('{$name}')")->fetch_row()[0] !== null;
 $during = false;
@@ -256,6 +295,24 @@ $csv->importParsedRow($db, ['titolo' => $x->title('At once'), 'isbn_set' => $cod
 $t->check($during && !$held(), 'the volume is looked for and added under a lock, free again afterwards');
 $refused(static fn () => $csv->importParsedRow($db, ['titolo' => '', 'isbn_set' => $code], [], $state));
 $t->check(!$held(), 'free after a refused row too');
+$inferred = $x->isbn13(90);
+$name = 'pinakes-set:' . md5($db->query('SELECT DATABASE()')->fetch_row()[0] . "\0" . $inferred);
+$state = [];
+$during = null;
+$watch = static function () use (&$during, $other, &$name): void {
+    $during = $other->query("SELECT IS_USED_LOCK('{$name}')")->fetch_row()[0] !== null;
+};
+$first = $csv->importParsedRow($db, ['titolo' => $x->title('Inferred 1'), 'isbn13' => $inferred, 'collana' => $x->title('Inf'), 'numero_serie' => '1'], [], $state, null, true, $watch);
+$second = $csv->importParsedRow($db, ['titolo' => $x->title('Inferred 2'), 'isbn13' => $inferred, 'collana' => $x->title('Inf'), 'numero_serie' => '2'], [], $state, null, true, $watch);
+$t->check($second['action'] === 'created' && $during === true, 'a set told only by the numbers of the file is locked too', json_encode([$first, $second, $during]));
+$other->query("INSERT INTO libri SET titolo = '" . $db->real_escape_string($x->title('Inferred 3')) . "', isbn_set = '{$inferred}', numero_serie = '3', copie_totali = 1, copie_disponibili = 1");
+$theirs = (int) $other->insert_id;
+$third = $csv->importParsedRow($db, ['titolo' => $x->title('Inferred 3'), 'isbn13' => $inferred, 'collana' => $x->title('Inf'), 'numero_serie' => '3'], [], $state);
+$t->check($third['id'] === $theirs, 'and the volume another import has just added is found, not added again', json_encode($third));
+$shared = ['isbn13' => $x->isbn13(91), 'ean' => $barcode('47'), 'collana' => $x->title('Inf')];
+$one = $csv->importParsedRow($db, $shared + ['titolo' => $x->title('Shared 1'), 'numero_serie' => '1'], [], $state);
+$refused(static fn () => $csv->importParsedRow($db, $shared + ['titolo' => $x->title('Shared 2'), 'numero_serie' => '2'], [], $state));
+$t->check($x->row($one['id'])['titolo'] === $x->title('Shared 1'), 'two volumes that also share a barcode: the first is not written over');
 $other->close();
 
 $t->section('MARC records');

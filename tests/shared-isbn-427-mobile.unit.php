@@ -81,5 +81,7 @@ $t->check($status === 201 && $x->codes($id)['isbn_set'] === $x->isbn13(3) && $x-
 $x->book('Only in set', ['isbn_set' => $x->isbn13(8)]);
 [$status, $body] = $post(['title' => $x->title('New one'), 'isbn13' => $x->isbn13(8)]);
 $t->check($status === 409 && ($body['error']['meta']['by_set'] ?? $body['meta']['by_set'] ?? null) === true, 'a volume that only shares the code is said to be one', json_encode([$status, $body]));
+$meta = $body['error']['meta'] ?? $body['meta'] ?? [];
+$t->check(array_key_exists('existing', $meta) && $meta['existing'] === null && ($meta['set_volume']['title'] ?? '') === $x->title('Only in set'), 'and is not in "existing", where a client would add copies to it', json_encode($meta));
 
 $t->finish();

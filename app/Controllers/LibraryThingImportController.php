@@ -555,7 +555,7 @@ class LibraryThingImportController
 
                     // Before the transaction: what another import has just committed
                     // must be seen.
-                    $setCode = \App\Support\SetVolumeRow::code($db, $parsedData);
+                    $setCode = $this->setCodeOfRow($db, $parsedData, $this->writtenBookIds);
                     $setLock = $setCode !== null ? \App\Support\SetVolumeRow::lock($db, $setCode) : null;
                     $db->begin_transaction();
 
@@ -1731,14 +1731,10 @@ class LibraryThingImportController
     {
         // A row with the ISBN of a multi-volume set (#427): title and series
         // number say which volume it is, and the code goes to isbn_set.
-        $setCode = \App\Support\SetVolumeRow::code($db, $data);
+        $setCode = $this->setCodeOfRow($db, $data, $this->writtenBookIds);
         $existingBookId = $setCode !== null
-            ? $this->findVolume($db, $data, $setCode, true)
+            ? $this->findVolume($db, $data, $setCode, true, $this->writtenBookIds)
             : $this->findExistingBook($db, $data);
-        if ($setCode === null && $existingBookId !== null) {
-            $setCode = $this->codeOfAnotherVolume($db, $data, $existingBookId, $this->writtenBookIds);
-            $existingBookId = $setCode !== null ? null : $existingBookId;
-        }
         $moved = [];
         if ($setCode !== null) {
             [$data, $moved] = \App\Support\SetVolumeRow::withSharedCode($db, $data, $setCode, $existingBookId);
@@ -1789,10 +1785,7 @@ class LibraryThingImportController
                 $data['_keep_columns'][] = 'genere_id';
             }
             $data = $this->withStoredSeriesNumber($db, $existingBookId, $data);
-            $this->updateBook($db, $existingBookId, $data, $editorId, $genreId);
-            if ($moved !== []) {
-                \App\Support\SetVolumeRow::store($db, $existingBookId, $setCode);
-            }
+            $this->updateBook($db, $existingBookId, $data, $editorId, $genreId, $moved !== [] ? $setCode : null);
             // REG-2 (review): keep collane / libri_collane in sync the same
             // way CsvImportController::syncImportedSeries does, so LT-imported
             // books appear in /admin/series and getBookMemberships finds them.
@@ -1955,7 +1948,7 @@ class LibraryThingImportController
         return $sql;
     }
 
-    private function updateBook(\mysqli $db, int $bookId, array $data, ?int $editorId, ?int $genreId): void
+    private function updateBook(\mysqli $db, int $bookId, array $data, ?int $editorId, ?int $genreId, ?string $setCode = null): void
     {
         $activityBefore = \App\Support\ActivityLog::loadBookSnapshot($db, $bookId);
         $stmt = $db->prepare('SELECT isbn10, isbn13 FROM libri WHERE id = ? AND deleted_at IS NULL LIMIT 1');
@@ -2146,6 +2139,9 @@ class LibraryThingImportController
                 }
             }
             // If row exists but unchanged, that's fine — continue
+        }
+        if ($setCode !== null) {
+            \App\Support\SetVolumeRow::store($db, $bookId, $setCode);
         }
 
         $activityAfter = \App\Support\ActivityLog::loadBookSnapshot($db, $bookId);

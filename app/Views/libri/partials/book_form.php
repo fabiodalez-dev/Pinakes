@@ -3137,6 +3137,7 @@ async function handleDuplicateBook(existingBook) {
                 <p class="font-semibold mb-2"><i class="fas fa-book mr-2"></i>${escapeHtml(__('Libro Esistente:'))}</p>
                 <p class="text-gray-700 mb-1"><strong>${escapeHtml(__('ID:'))}</strong> #${existingBook.id}</p>
                 <p class="text-gray-700 mb-1"><strong>${escapeHtml(__('Titolo:'))}</strong> ${escapeHtml(existingBook.title)}</p>
+                ${existingBook.series_number ? `<p class="text-gray-700 mb-1"><strong>${escapeHtml(__('Numero Serie'))}:</strong> ${escapeHtml(existingBook.series_number)}</p>` : ''}
                 ${existingBook.isbn13 ? `<p class="text-gray-700 mb-1"><strong>${escapeHtml(__('ISBN-13:'))}</strong> ${escapeHtml(existingBook.isbn13)}</p>` : ''}
                 ${existingBook.ean ? `<p class="text-gray-700 mb-1"><strong>${escapeHtml(__('EAN:'))}</strong> ${escapeHtml(existingBook.ean)}</p>` : ''}
                 ${existingBook.isbn_set ? `<p class="text-gray-700 mb-1"><strong>${escapeHtml(__("ISBN dell'opera completa"))}:</strong> ${escapeHtml(existingBook.isbn_set)}</p>` : ''}
@@ -3385,7 +3386,7 @@ function initializeFormValidation() {
             return;
         }
 
-        const isbnSet = form.querySelector('input[name="isbn_set"]').value.replace(/^\s*ISBN(?:-?1[03])?\s*:?/i, '').replace(/[\p{Pd}\s.]/gu, '').toUpperCase();
+        const isbnSet = form.querySelector('input[name="isbn_set"]').value.replace(/^\s*ISBN(?:-?1[03])?\s*:?/i, '').replace(/[\p{Pd}\s.\u00AD]/gu, '').toUpperCase();
         if (isbnSet && !/^(\d{9}[\dX]|\d{8}|\d{12,14})$/.test(isbnSet)) {
             Swal.fire({
                 icon: 'error',
