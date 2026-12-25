@@ -478,13 +478,13 @@ class PluginManager
                     // hook registration to skip DB writes.
                     if ((int) ($row['is_active'] ?? 0) === 1) {
                         try {
-                            $upgradeInstance = $this->instantiatePlugin([
+                            $loadUpgrade = fn (): object => $this->instantiatePlugin([
                                 'id'        => (int) $row['id'],
                                 'name'      => $pluginName,
                                 'path'      => $pluginName,
                                 'main_file' => $pluginMeta['main_file'] ?? 'wrapper.php',
                             ]);
-                            if (!$this->reactivate((int) $row['id'], $upgradeInstance)) {
+                            if (!$this->reactivate((int) $row['id'], $loadUpgrade)) {
                                 $this->syncInactivePluginSchema((int) $row['id'], $pluginName, $pluginMeta);
                             }
                         } catch (\Throwable $e) {
@@ -1441,9 +1441,13 @@ class PluginManager
      * Run onActivate() again on a plugin that was read as active: after an
      * upgrade, or to repair it. Whoever has turned it off since then wins.
      *
+     * New code comes as a closure that loads it: loading already acts, as
+     * setPluginId() may register hooks and move files, and has to wait too.
+     *
+     * @param object|\Closure(): object $plugin
      * @return bool false when the plugin is off by now
      */
-    private function reactivate(int $pluginId, object $instance): bool
+    private function reactivate(int $pluginId, object $plugin): bool
     {
         if (!$this->takeTurn($pluginId)) {
             throw new PluginBusyException('the plugin is being turned on or off');
@@ -1452,6 +1456,7 @@ class PluginManager
             if ((int) ($this->getPlugin($pluginId)['is_active'] ?? 0) !== 1) {
                 return false;
             }
+            $instance = $plugin instanceof \Closure ? $plugin() : $plugin;
             if (method_exists($instance, 'onActivate')) {
                 $instance->onActivate();
             }
@@ -2787,7 +2792,7 @@ class PluginManager
             return;
         }
 
-        $this->reactivate($pluginId, $this->instantiatePlugin($plugin));
+        $this->reactivate($pluginId, fn (): object => $this->instantiatePlugin($plugin));
 
         self::clearPluginCache();
         SecureLogger::info('[PluginManager] Pending plugin update lifecycle completed', [

@@ -24,9 +24,9 @@ $check = static function (bool $cond, string $label) use (&$failed, &$passed): v
 $source = file_get_contents(__DIR__ . '/../app/Support/PluginManager.php');
 
 echo "PluginManager bundled upgrade lifecycle:\n";
-$check($source !== false && str_contains($source, '$this->instantiatePlugin(['), 'upgrade path instantiates one plugin instance');
-$check($source !== false && str_contains($source, "\$this->reactivate((int) \$row['id'], \$upgradeInstance)"), 'upgrade path reruns onActivate');
-$check($source !== false && preg_match('/private function reactivate\(.+?takeTurn\(.+?is_active.+?\$instance->onActivate\(\);.+?endTurn\(/s', $source) === 1, 'reactivate() waits for its turn, reads is_active again and runs onActivate');
+$check($source !== false && str_contains($source, '$loadUpgrade = fn (): object => $this->instantiatePlugin(['), 'upgrade path instantiates one plugin instance');
+$check($source !== false && str_contains($source, "\$this->reactivate((int) \$row['id'], \$loadUpgrade)"), 'upgrade path reruns onActivate');
+$check($source !== false && preg_match('/private function reactivate\(.+?takeTurn\(.+?is_active.+?\$plugin\(\).+?\$instance->onActivate\(\);.+?endTurn\(/s', $source) === 1, 'reactivate() waits for its turn, reads is_active again, loads the new code and runs onActivate');
 $check($source !== false && str_contains($source, 'UPDATE plugins SET version = ? WHERE id = ?'), 'failed upgrade rolls version back');
 $check($source !== false && str_contains($source, "bind_param('si', \$dbVersion, \$updId)"), 'rollback restores previous DB version for the same plugin id');
 $check($source !== false && str_contains($source, 'onActivate failed during upgrade'), 'failed lifecycle logs an explicit error');
@@ -49,7 +49,7 @@ $check($source !== false && str_contains($source, 'isSafePluginFilePath'), 'mani
 $check($source !== false && str_contains($source, '$this->finalizePendingPluginUpdates();'), 'fresh bootstrap finalizes active ZIP updates');
 $finalizeMethodAt = $source !== false ? strpos($source, 'private function finalizePendingPluginUpdate(array $state)') : false;
 $finalizeEndAt = $finalizeMethodAt !== false ? strpos($source, 'private function deletePendingPluginBackup', $finalizeMethodAt) : false;
-$onActivateInFinalizeAt = $finalizeMethodAt !== false ? strpos($source, '$this->reactivate($pluginId, $this->instantiatePlugin($plugin));', $finalizeMethodAt) : false;
+$onActivateInFinalizeAt = $finalizeMethodAt !== false ? strpos($source, '$this->reactivate($pluginId, fn (): object => $this->instantiatePlugin($plugin));', $finalizeMethodAt) : false;
 $check(
     $onActivateInFinalizeAt !== false && $finalizeEndAt !== false && $onActivateInFinalizeAt < $finalizeEndAt,
     'fresh bootstrap runs the replacement lifecycle (onActivate inside finalizePendingPluginUpdate)'

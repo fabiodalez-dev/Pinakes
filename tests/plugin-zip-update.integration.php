@@ -156,6 +156,9 @@ class {{CLASS}}
     public function setPluginId(int $pluginId): void
     {
         $this->pluginId = $pluginId;
+        // Loading is an act too: some plugins register hooks or move files here.
+        $this->db->query("DELETE FROM plugin_data WHERE plugin_id = {$pluginId} AND data_key = 'loaded_version'");
+        $this->db->query("INSERT INTO plugin_data (plugin_id, data_key, data_value, data_type) VALUES ({$pluginId}, 'loaded_version', '{{VERSION}}', 'string')");
     }
 
 {{LIFECYCLE}}
@@ -164,6 +167,7 @@ PHP;
     $wrapper = strtr($wrapperTemplate, [
         '{{CLASS}}' => $className,
         '{{TABLE}}' => $tableName,
+        '{{VERSION}}' => $version,
         '{{LIFECYCLE}}' => str_replace('{{TABLE}}', $tableName, $lifecycleMethod),
     ]);
     $zip->addFromString($slug . '/plugin.json', $manifest);
@@ -308,6 +312,10 @@ try {
     $schemaWhileBusy = (int) $db->query(
         "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '{$tableName}'"
     )->fetch_row()[0];
+    $loadedVersion = static fn (): string => (string) ($db->query("SELECT data_value FROM plugin_data WHERE plugin_id = {$pluginId} AND data_key = 'loaded_version'")->fetch_row()[0] ?? '');
+    if ($loadedVersion() === '1.1.0') {
+        throw new RuntimeException('The new code of a busy plugin was loaded before its turn.');
+    }
     if (!is_file($pendingMarker) || $schemaWhileBusy !== 0 || $waiting != ['version' => '1.1.0', 'is_active' => 1]
         || (glob($pluginsDir . '/.' . $slug . '.backup-*') ?: []) === []) {
         throw new RuntimeException('A busy plugin lost its pending update.');
@@ -320,7 +328,7 @@ try {
     )->fetch_row()[0];
     $legacyHooks = (int) $db->query("SELECT COUNT(*) FROM plugin_hooks WHERE plugin_id = {$pluginId} AND hook_name = 'test.update.legacy'")->fetch_row()[0];
     $updatedHooks = (int) $db->query("SELECT COUNT(*) FROM plugin_hooks WHERE plugin_id = {$pluginId} AND hook_name = 'test.update.v2' AND callback_method = 'handleUpdated'")->fetch_row()[0];
-    if ($schemaAfterBootstrap !== 1 || $legacyHooks !== 0 || $updatedHooks !== 1) {
+    if ($loadedVersion() !== '1.1.0' || $schemaAfterBootstrap !== 1 || $legacyHooks !== 0 || $updatedHooks !== 1) {
         throw new RuntimeException('Fresh bootstrap did not apply replacement schema and hook lifecycle.');
     }
     if (is_file($pendingMarker) || (glob($pluginsDir . '/.' . $slug . '.backup-*') ?: []) !== []) {
