@@ -161,9 +161,10 @@ final class StaffBooksController
 
         try {
             $reader = new StaffBookReader($this->db);
-            $existing = $reader->findByIdentifiers(array_values(array_filter([
+            $codes = array_values(array_filter([
                 $identifier['isbn10'], $identifier['isbn13'], $identifier['ean'],
-            ], static fn (?string $c): bool => $c !== null)));
+            ], static fn (?string $c): bool => $c !== null));
+            $existing = $reader->findByIdentifiers($codes);
 
             $query = $identifier['kind'] === 'isbn' ? (string) $identifier['isbn13'] : (string) $identifier['ean'];
             $mock = (new ServerRequestFactory())
@@ -205,6 +206,7 @@ final class StaffBooksController
                 'identifier'      => $identifier,
                 'found'           => $found,
                 'existing'        => $existing,
+                'set'             => $reader->setByIdentifiers($codes),
                 'preview'         => $found ? self::mapPreview($body, $identifier) : null,
                 'sources_checked' => $sources,
             ]);
@@ -880,7 +882,10 @@ final class StaffBooksController
                     'ean'          => $nullable($existing['ean'] ?? null),
                     'copies_total' => $copies,
                     'location'     => $nullable($existing['location'] ?? null),
-                ]]
+                ],
+                // Send the request again with isbn_set = set_offer.isbn_set and the
+                // fields of set_offer.clear empty to save another volume of the set.
+                'set_offer' => is_array($existing['set_offer'] ?? null) ? $existing['set_offer'] : null]
             );
         }
         if ($status === 503) {

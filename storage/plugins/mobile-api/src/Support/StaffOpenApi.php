@@ -91,7 +91,7 @@ final class StaffOpenApi
                 'responses'   => $responses + $common,
             ], $extra);
         };
-        $duplicate = ['409' => $err('`duplicate`: meta.existing describes the record that already exists.')];
+        $duplicate = ['409' => $err('`duplicate`: meta.existing describes the record that already exists; meta.set_offer ({isbn_set, clear}, or null) says how to save the book as another volume of a set sold with one ISBN.')];
 
         return [
             '/staff/lookups' => ['get' => $op('staff', 'staffLookups', 'Value lists for the staff book form (ETag)', [
@@ -314,6 +314,12 @@ final class StaffOpenApi
                 ]],
                 'found'    => ['type' => 'boolean'],
                 'existing' => ['oneOf' => [['type' => 'null'], ['$ref' => '#/components/schemas/ExistingBook']]],
+                'set'      => ['type' => ['object', 'null'], 'description' => 'The code is the ISBN shared by the volumes of a multi-volume set: these are the ones in the catalogue. A new volume is created with this value in isbn_set and without it in isbn10/isbn13/ean.', 'properties' => [
+                    'isbn_set' => ['type' => 'string'],
+                    'volumes'  => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => [
+                        'id' => ['type' => 'integer'], 'title' => ['type' => 'string'], 'series_number' => $s,
+                    ]]],
+                ]],
                 'preview'  => ['oneOf' => [['type' => 'null'], ['$ref' => '#/components/schemas/IsbnPreview']]],
                 'sources_checked' => ['type' => 'array', 'items' => ['type' => 'string']],
             ]],
@@ -335,7 +341,7 @@ final class StaffOpenApi
             ]],
             'StaffBook' => ['type' => 'object', 'properties' => [
                 'id' => ['type' => 'integer'], 'title' => ['type' => 'string'], 'subtitle' => $s,
-                'isbn10' => $s, 'isbn13' => $s, 'ean' => $s, 'issn' => $s, 'year' => $i, 'pub_date' => $s, 'edition' => $s,
+                'isbn10' => $s, 'isbn13' => $s, 'ean' => $s, 'isbn_set' => $s, 'issn' => $s, 'year' => $i, 'pub_date' => $s, 'edition' => $s,
                 'place' => $s, 'pages' => $i, 'language' => $s, 'format' => $s, 'media_type' => $s, 'description' => $s,
                 'keywords' => $s, 'notes' => $s, 'series' => $s, 'series_number' => $s, 'dewey' => $s,
                 'price' => ['type' => ['number', 'null']], 'acquisition_date' => $s, 'acquisition_type' => $s, 'inventory_base' => $s,
@@ -364,6 +370,7 @@ final class StaffOpenApi
             ]],
             'StaffBookWrite' => ['type' => 'object', 'description' => 'title is required on POST. On PUT absent keys keep their value and null clears it; `copies` is create-only (use /copies afterwards).', 'properties' => [
                 'title' => ['type' => 'string', 'maxLength' => 255], 'subtitle' => $s, 'isbn10' => $s, 'isbn13' => $s, 'ean' => $s, 'issn' => $s,
+                'isbn_set' => $s + ['description' => 'ISBN printed on a whole multi-volume set, the same on every volume.'],
                 'year' => $i, 'pub_date' => $s, 'edition' => $s, 'place' => $s, 'pages' => $i, 'language' => $s, 'format' => $s,
                 'media_type' => ['type' => ['string', 'null'], 'enum' => ['libro', 'disco', 'audiolibro', 'dvd', 'altro', null]],
                 'description' => $s, 'keywords' => $s, 'notes' => $s, 'series' => $s, 'series_number' => $s, 'dewey' => $s,
@@ -441,7 +448,7 @@ final class StaffOpenApi
                     'changed_at' => ['type' => 'string'],
                     'book' => ['allOf' => [['$ref' => '#/components/schemas/BookSummary']], 'type' => 'object', 'description' => 'Present for upserts only.', 'properties' => [
                         'isbn10' => $s, 'ean' => $s, 'pages' => $i, 'description' => ['type' => ['string', 'null'], 'maxLength' => 2000],
-                        'location_label' => $s, 'is_wanted' => ['type' => 'boolean'], 'updated_at' => $s,
+                        'location_label' => $s, 'isbn_set' => $s, 'is_wanted' => ['type' => 'boolean'], 'updated_at' => $s,
                     ]],
                 ]]],
                 'server_time' => ['type' => 'string', 'description' => 'Database clock (Y-m-d H:i:s) of this pass: the next `since`.'],
