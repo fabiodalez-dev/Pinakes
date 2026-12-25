@@ -21,6 +21,8 @@ namespace Z39Server;
  */
 class SoggettarioClient
 {
+    private const USER_AGENT = 'Pinakes Library System/1.0 (+https://github.com/fabiodalez-dev/Pinakes)';
+
     private const BASE = 'https://thes.bncf.firenze.sbn.it/';
     private const SEARCH = 'ricerca.php';
 
@@ -113,7 +115,7 @@ class SoggettarioClient
             CURLOPT_MAXREDIRS => 3,
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_USERAGENT => 'Pinakes Library System/1.0',
+            CURLOPT_USERAGENT => self::USER_AGENT,
             CURLOPT_HTTPHEADER => ['Accept: text/html', 'Accept-Language: it-IT,it;q=0.9'],
         ]);
         $response = $this->execute($ch);

@@ -172,11 +172,17 @@
   function applyFilter(input) {
     var list = document.getElementById(input.getAttribute('data-pk-filter-list'));
     if (!list) return;
-    var q = input.value.trim().toLowerCase();
+    // A list the server already searched (accents, order of the words) is shown whole.
+    var words = input.hasAttribute('data-pk-filter-remote') ? [] : fold(input.value).split(/[\s,]+/).filter(Boolean);
     list.querySelectorAll('.filter-option').forEach(function (opt) {
-      opt.classList.toggle('is-filtered-out', q !== '' && optionName(opt).toLowerCase().indexOf(q) === -1);
+      var name = fold(optionName(opt));
+      opt.classList.toggle('is-filtered-out', !words.every(function (word) { return name.indexOf(word) !== -1; }));
     });
     if (typeof window.updateFacetOverflowCue === 'function') window.updateFacetOverflowCue(list);
+  }
+  // Same reading as the server's search: every word, in any order, no accents.
+  function fold(text) {
+    return String(text).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   }
   // The name only: the option also holds its book count
   // (.count-badge), which must not match a typed number.
@@ -247,9 +253,13 @@
     document.querySelectorAll('[data-pk-count-of]').forEach(function (el) {
       var list = document.getElementById(el.getAttribute('data-pk-count-of'));
       if (!list) return;
-      var n = list.querySelectorAll('.filter-option').length;
+      var all = list.querySelectorAll('.filter-option').length;
+      var part = el.getAttribute('data-pk-count-label-part');
+      // "N of M": N is what the finder leaves in sight.
+      var n = part ? list.querySelectorAll('.filter-option:not(.is-filtered-out)').length : all;
       var label = (n === 1 && el.getAttribute('data-pk-count-label-one')) || el.getAttribute('data-pk-count-label') || '%d';
-      el.textContent = label.replace('%d', String(n));
+      var total = Math.max(all, Number(el.getAttribute('data-pk-count-total')) || 0);
+      el.textContent = part && total > n ? part.replace('%1$d', String(n)).replace('%2$d', String(total)) : label.replace('%d', String(n));
       el.hidden = n === 0;
     });
   }
@@ -258,7 +268,7 @@
     var start = function () {
       document.querySelectorAll('[data-pk-count-of]').forEach(function (el) {
         var list = document.getElementById(el.getAttribute('data-pk-count-of'));
-        if (list) new MutationObserver(recount).observe(list, { childList: true });
+        if (list) new MutationObserver(recount).observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
       });
       recount();
     };

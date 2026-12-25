@@ -8100,6 +8100,7 @@
   "Non riesco a stabilire come è finito questo aggiornamento. La versione installata ora è %s: controlla il registro degli aggiornamenti.": "Je ne peux pas déterminer comment cette mise à jour s'est terminée. La version installée est maintenant %s : consultez l'historique des mises à jour.",
   "%1$d copia disponibile su %2$d": "%1$d exemplaire disponible sur %2$d",
   "%d autori": "%d auteurs",
+  "%1$d su %2$d autori": "%1$d sur %2$d auteurs",
   "%d autore": "%d auteur",
   "%s titoli in catalogo": "%s titres au catalogue",
   "Aggiungi ai preferiti": "Ajouter aux favoris",
