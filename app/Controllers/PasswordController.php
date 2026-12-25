@@ -139,6 +139,7 @@ class PasswordController
         }
 
         $csrf_token = Csrf::ensureToken();
+        $resetUserId = (int) $user['id'];
         ob_start();
         require __DIR__ . '/../Views/auth/reset-password.php';
         $html = ob_get_clean();
@@ -206,7 +207,7 @@ class PasswordController
             // the account back. Nothing is kept: whoever is at this page holds
             // a link sent to the address, not necessarily the owner's browser.
             try {
-                \App\Support\CredentialRevoker::atomically($db, static function () use ($db, $hash, $uid): void {
+                \App\Support\CredentialRevoker::atomically($db, static function () use ($db, $hash, $uid, $data): void {
                     $stmt = $db->prepare("UPDATE utenti SET password = ?, token_reset_password = NULL, data_token_reset = NULL WHERE id = ?");
                     if ($stmt === false) {
                         throw new \RuntimeException($db->error);
@@ -216,6 +217,11 @@ class PasswordController
                     $stmt->close();
 
                     \App\Support\CredentialRevoker::revokeAll($db, $uid, false);
+                    // Ways in that a plugin added. A filter, not an action: an
+                    // action's failure is swallowed, this one must undo the reset.
+                    if (\App\Support\Hooks::apply('password.reset', true, [$uid, $data]) === false) {
+                        throw new \RuntimeException('a plugin could not revoke its own access');
+                    }
                 });
             } catch (\Throwable $e) {
                 \App\Support\SecureLogger::error(

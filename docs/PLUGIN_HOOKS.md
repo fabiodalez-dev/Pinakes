@@ -302,7 +302,19 @@ La policy `form-action 'self'` impedisce un redirect verso un altro sito come ri
 
 A person has chosen another user type for an account in the user form. Runs inside the transaction of the edit, on the locked row and before the write; what a callback throws is logged and does not stop the edit.
 
-**Parameters:** `int $userId`, `string $newType`
+**Parameters:** `int $userId`, `string $newType`, `bool $byHolder` (the holder of the account changed it on their own)
+
+### `password.reset.form` (Action)
+
+Extra fields inside the form of the password reset page (`app/Views/auth/reset-password.php`), before its button. The page is reached with a valid token only.
+
+**Parameters:** `int $userId`
+
+### `password.reset` (Filter)
+
+Runs inside the transaction that writes the new password, after the sessions and tokens of the account were revoked: a plugin that added a way in closes it here. Returning `false` undoes the reset and leaves the token valid; what a callback throws is logged and does not, so catch it and return `false`.
+
+**Parameters:** `bool $ok`, `int $userId`, `array $form` (the submitted fields)
 
 ### `profile.security.sections` (Action)
 **Status:** Implementato

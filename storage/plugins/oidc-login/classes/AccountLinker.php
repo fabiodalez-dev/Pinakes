@@ -22,7 +22,12 @@ final class AccountLinker
     private const IDENTITY_SQL = 'SELECT i.id, i.user_id, i.issuer, i.linked_by, a.granted_role, u.tipo_utente, u.ruolo_id
           FROM oidc_identities i JOIN utenti u ON u.id = i.user_id LEFT JOIN oidc_accounts a ON a.user_id = i.user_id';
 
-    public function __construct(private readonly mysqli $db)
+    /**
+     * @param \Closure|null $stillValid called first inside every transaction
+     *        that links or signs in; throws when the settings the request
+     *        started with are no longer in force
+     */
+    public function __construct(private readonly mysqli $db, private readonly ?\Closure $stillValid = null)
     {
     }
 
@@ -31,7 +36,7 @@ final class AccountLinker
      * settings allow. Throws OidcException otherwise.
      *
      * @param array<string, mixed> $claims verified claims
-     * @return array{user_id: int, how: 'linked'|'email'|'created'}
+     * @return array{user_id: int, identity: int, how: 'linked'|'email'|'created'}
      */
     public function resolve(string $issuer, array $claims, bool $linkByEmail, bool $createUsers): array
     {
@@ -39,7 +44,7 @@ final class AccountLinker
         $identity = $this->findBySubject($issuer, $subject);
         if ($identity !== null) {
             $this->refuseWeakLink($identity);
-            return ['user_id' => (int) $identity['user_id'], 'how' => 'linked'];
+            return ['user_id' => (int) $identity['user_id'], 'identity' => (int) $identity['id'], 'how' => 'linked'];
         }
         if (!$linkByEmail && !$createUsers) {
             throw new OidcException(OidcException::NOT_LINKED, 'identity not linked');
@@ -68,7 +73,7 @@ final class AccountLinker
                 throw new OidcException(OidcException::NOT_LINKED, 'the account cannot be linked', $e);
             }
             $this->refuseWeakLink($identity);
-            return ['user_id' => (int) $identity['user_id'], 'how' => 'linked'];
+            return ['user_id' => (int) $identity['user_id'], 'identity' => (int) $identity['id'], 'how' => 'linked'];
         }
     }
 
@@ -82,6 +87,7 @@ final class AccountLinker
     {
         try {
             DbAtomic::run($this->db, function () use ($userId, $issuer, $subject, $unlinks): void {
+                $this->requireValid();
                 $account = $this->lock($userId);
                 if ($account === null || (int) $account['unlinks'] !== $unlinks) {
                     throw new OidcException(OidcException::STATE, 'the account was unlinked after this link was asked for');
@@ -180,57 +186,93 @@ final class AccountLinker
     /**
      * The last step before the session is opened: bring the user type in line
      * with the groups and make sure the link still stands, on the rows as they
-     * are now. An "unlink" that came first wins.
+     * are now. An "unlink" that came first wins, even when the same identity
+     * was linked again since: that is another link, with another id.
      *
+     * @param int $identityId the link resolve() found
      * @param list<string> $groups
      * @param array<string, list<string>> $map
      */
-    public function admit(int $userId, string $issuer, string $subject, array $groups, array $map, bool $allowAdmin, bool $removeOnLoss): void
+    public function admit(int $userId, int $identityId, array $groups, array $map, bool $allowAdmin, bool $removeOnLoss): void
     {
-        DbAtomic::run($this->db, function () use ($userId, $issuer, $subject, $groups, $map, $allowAdmin, $removeOnLoss): void {
+        DbAtomic::run($this->db, function () use ($userId, $identityId, $groups, $map, $allowAdmin, $removeOnLoss): void {
+            $this->requireValid();
             $account = $this->lock($userId);
-            $stmt = $this->db->prepare('UPDATE oidc_identities SET last_login_at = NOW() WHERE issuer = ? AND subject = ? AND user_id = ?');
-            $stmt->bind_param('ssi', $issuer, $subject, $userId);
+            $stmt = $this->db->prepare('UPDATE oidc_identities SET last_login_at = NOW() WHERE id = ? AND user_id = ?');
+            $stmt->bind_param('ii', $identityId, $userId);
             $stmt->execute();
             $stmt->close();
             // Not affected_rows: it is 0 for a second sign-in in one second.
-            $identity = $this->findBySubject($issuer, $subject, true);
-            if ($account === null || $identity === null || (int) $identity['user_id'] !== $userId) {
+            $identity = $account === null ? null : $this->findLink($identityId, $userId, true);
+            if ($account === null || $identity === null) {
                 throw new OidcException(OidcException::NOT_LINKED, 'unlinked during the sign-in');
             }
+            // Before the groups change the type: afterwards, powers given by
+            // hand since resolve() would pass for the groups' own.
+            $this->refuseWeakLink($identity);
             $this->settle($userId, $account, $groups, $map, $allowAdmin, $removeOnLoss);
         }, 'OidcLogin::admit');
 
         // After the commit: a type that went away stays away even when what
         // is left (a custom role given back) needs the owner's confirmation.
-        $identity = $this->findBySubject($issuer, $subject);
-        if ($identity !== null) {
-            $this->refuseWeakLink($identity);
+        // The link is read again too: whoever unlinked in the meantime expects
+        // no session to be opened from here on.
+        $identity = $this->findLink($identityId, $userId);
+        if ($identity === null) {
+            throw new OidcException(OidcException::NOT_LINKED, 'unlinked during the sign-in');
         }
+        $this->refuseWeakLink($identity);
     }
 
     /**
      * Take back the types given by groups, except those in $stillGiven: the
      * administrator has closed the way they came from (list emptied, provider
-     * changed, plugin turned off).
+     * changed, plugin turned off). All or none: called in the transaction that
+     * closes that way, so that a failure leaves both as they were.
      *
      * @param list<string> $stillGiven
      */
     public function withdrawExcept(array $stillGiven): void
     {
-        $rows = $this->db->query('SELECT user_id, granted_role FROM oidc_accounts WHERE granted_role IS NOT NULL')->fetch_all(MYSQLI_ASSOC);
-        foreach ($rows as $row) {
-            if (in_array($row['granted_role'], $stillGiven, true)) {
-                continue;
-            }
-            $userId = (int) $row['user_id'];
-            DbAtomic::run($this->db, function () use ($userId, $stillGiven): void {
+        DbAtomic::run($this->db, function () use ($stillGiven): void {
+            // A locking read, to see what was given up to this moment.
+            $rows = $this->db->query('SELECT user_id, granted_role FROM oidc_accounts WHERE granted_role IS NOT NULL ORDER BY user_id LOCK IN SHARE MODE')->fetch_all(MYSQLI_ASSOC);
+            foreach ($rows as $row) {
+                if (in_array($row['granted_role'], $stillGiven, true)) {
+                    continue;
+                }
+                $userId = (int) $row['user_id'];
                 $account = $this->lock($userId);
                 if ($account !== null && !in_array($account['granted_role'], $stillGiven, true)) {
                     $this->settle($userId, $account, [], [], false, true);
                 }
-            }, 'OidcLogin::withdrawExcept');
-        }
+            }
+        }, 'OidcLogin::withdrawExcept');
+    }
+
+    /**
+     * The holder of the account has chosen another type for themselves in the
+     * user form, which staff may do. When the power to do so came from a
+     * group, so does the choice: it goes away with the group. A choice within
+     * what the account had on its own is a person's like any other.
+     */
+    public function chosenByHolder(int $userId, string $type): void
+    {
+        DbAtomic::run($this->db, function () use ($userId, $type): void {
+            $account = $this->lock($userId);
+            if ($account === null || $account['granted_role'] === null) {
+                return;
+            }
+            $own = (string) ($account['own_role'] ?? 'standard');
+            if ((GroupRoles::RANK[$type] ?? 0) <= (GroupRoles::RANK[$own] ?? 0)) {
+                $this->forgetGrant($userId);
+                return;
+            }
+            $stmt = $this->db->prepare('UPDATE oidc_accounts SET granted_role = ? WHERE user_id = ?');
+            $stmt->bind_param('si', $type, $userId);
+            $stmt->execute();
+            $stmt->close();
+        }, 'OidcLogin::chosenByHolder');
     }
 
     /** A librarian has set the type by hand: from now on it is theirs, whatever it is. */
@@ -240,6 +282,13 @@ final class AccountLinker
         $stmt->bind_param('i', $userId);
         $stmt->execute();
         $stmt->close();
+    }
+
+    private function requireValid(): void
+    {
+        if ($this->stillValid !== null) {
+            ($this->stillValid)();
+        }
     }
 
     /**
@@ -326,9 +375,20 @@ final class AccountLinker
     }
 
     /** @return array<string, mixed>|null */
-    private function findBySubject(string $issuer, string $subject, bool $forUpdate = false): ?array
+    private function findLink(int $id, int $userId, bool $forUpdate = false): ?array
     {
-        $stmt = $this->db->prepare(self::IDENTITY_SQL . ' WHERE i.issuer = ? AND i.subject = ?' . ($forUpdate ? ' FOR UPDATE' : ''));
+        $stmt = $this->db->prepare(self::IDENTITY_SQL . ' WHERE i.id = ? AND i.user_id = ?' . ($forUpdate ? ' FOR UPDATE' : ''));
+        $stmt->bind_param('ii', $id, $userId);
+        $stmt->execute();
+        $row = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
+        return is_array($row) ? $row : null;
+    }
+
+    /** @return array<string, mixed>|null */
+    private function findBySubject(string $issuer, string $subject): ?array
+    {
+        $stmt = $this->db->prepare(self::IDENTITY_SQL . ' WHERE i.issuer = ? AND i.subject = ?');
         $stmt->bind_param('ss', $issuer, $subject);
         $stmt->execute();
         $row = $stmt->get_result()->fetch_assoc();
@@ -372,12 +432,13 @@ final class AccountLinker
 
     /**
      * @param array<string, mixed> $claims
-     * @return array{user_id: int, how: 'email'|'created'}
+     * @return array{user_id: int, identity: int, how: 'email'|'created'}
      */
     private function linkOrCreate(string $issuer, string $subject, string $email, array $claims, bool $linkByEmail, bool $createUsers): array
     {
         $result = null;
         DbAtomic::run($this->db, function () use ($issuer, $subject, $email, $claims, $linkByEmail, $createUsers, &$result): void {
+            $this->requireValid();
             $stmt = $this->db->prepare('SELECT id, email, email_verificata, tipo_utente, ruolo_id FROM utenti WHERE email = ? LIMIT 1 FOR UPDATE');
             $stmt->bind_param('s', $email);
             $stmt->execute();
@@ -394,16 +455,16 @@ final class AccountLinker
                 if ((int) ($this->lock($userId)['unlinks'] ?? 0) > 0) {
                     throw new OidcException(OidcException::NOT_LINKED, 'its owner unlinked this account: only its owner may link it again');
                 }
-                $this->insertIdentity($userId, $issuer, $subject, 'email');
-                $result = ['user_id' => $userId, 'how' => 'email'];
+                $identity = $this->insertIdentity($userId, $issuer, $subject, 'email');
+                $result = ['user_id' => $userId, 'identity' => $identity, 'how' => 'email'];
                 return;
             }
             if (!$createUsers) {
                 throw new OidcException(OidcException::NOT_LINKED, 'no account with this address');
             }
             $userId = $this->createUser($email, $claims);
-            $this->insertIdentity($userId, $issuer, $subject, 'created');
-            $result = ['user_id' => $userId, 'how' => 'created'];
+            $identity = $this->insertIdentity($userId, $issuer, $subject, 'created');
+            $result = ['user_id' => $userId, 'identity' => $identity, 'how' => 'created'];
         }, 'OidcLogin::linkOrCreate');
 
         if ($result === null) {
@@ -412,12 +473,14 @@ final class AccountLinker
         return $result;
     }
 
-    private function insertIdentity(int $userId, string $issuer, string $subject, string $linkedBy): void
+    private function insertIdentity(int $userId, string $issuer, string $subject, string $linkedBy): int
     {
         $stmt = $this->db->prepare('INSERT INTO oidc_identities (user_id, issuer, subject, linked_by) VALUES (?, ?, ?, ?)');
         $stmt->bind_param('isss', $userId, $issuer, $subject, $linkedBy);
         $stmt->execute();
+        $id = (int) $stmt->insert_id;
         $stmt->close();
+        return $id;
     }
 
     /**

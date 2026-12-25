@@ -66,9 +66,11 @@ register_shutdown_function(static function () use ($db): void {
 
 $run = bin2hex(random_bytes(4));
 $user = static fn (string $name, string $type = 'standard', array $extra = []): int => hardeningSeedUser($db, "{$name}-{$run}@example.invalid", 'Passw0rd!', $type, $extra);
-$row = static fn (int $id): array => $db->query("SELECT u.*, i.linked_by, i.subject, a.granted_role FROM utenti u LEFT JOIN oidc_identities i ON i.user_id = u.id LEFT JOIN oidc_accounts a ON a.user_id = u.id WHERE u.id = {$id}")->fetch_assoc();
+$row = static fn (int $id): array => $db->query("SELECT u.*, i.id AS identity_id, i.linked_by, i.subject, a.granted_role FROM utenti u LEFT JOIN oidc_identities i ON i.user_id = u.id LEFT JOIN oidc_accounts a ON a.user_id = u.id WHERE u.id = {$id}")->fetch_assoc();
 $claims = static fn (string $subject, string $name, mixed $verified = true, array $extra = []): array => $extra + ['sub' => $subject . $run, 'email' => "{$name}-{$run}@example.invalid", 'email_verified' => $verified];
 $linker = new AccountLinker($db);
+// Which account and how: the id of the link is only for admit().
+$resolve = static fn (mixed ...$args): array => array_diff_key($linker->resolve(...$args), ['identity' => 1]);
 $link = static fn (int $id, string $issuer, string $subject) => $linker->linkOwn($id, $issuer, $subject, $linker->unlinkCount($id));
 $users = static fn (): int => (int) $db->query('SELECT COUNT(*) FROM utenti')->fetch_row()[0];
 
@@ -81,9 +83,9 @@ foreach (['false' => false, 'missing' => null, 'the text "true"' => 'true', 'the
     $refused(fn () => $linker->resolve(ISSUER, $claims('s-anna', 'anna', $value), true, true), OidcException::EMAIL_UNVERIFIED, "email_verified is {$label}: refused");
 }
 $check($row($anna)['linked_by'] === null, 'nothing was linked meanwhile');
-$found = $linker->resolve(ISSUER, ['email' => strtoupper("anna-{$run}@example.invalid")] + $claims('s-anna', 'anna'), true, false);
+$found = $resolve(ISSUER, ['email' => strtoupper("anna-{$run}@example.invalid")] + $claims('s-anna', 'anna'), true, false);
 $check($found === ['user_id' => $anna, 'how' => 'email'] && $row($anna)['linked_by'] === 'email', 'verified address, option on: linked, letter case aside');
-$check($linker->resolve(ISSUER, $claims('s-anna', 'moved', false), false, false) === ['user_id' => $anna, 'how' => 'linked'], 'from then on the subject counts, not the address');
+$check($resolve(ISSUER, $claims('s-anna', 'moved', false), false, false) === ['user_id' => $anna, 'how' => 'linked'], 'from then on the subject counts, not the address');
 $refused(fn () => $linker->resolve(ISSUER, $claims('S-ANNA', 'x', false), false, false), OidcException::NOT_LINKED, 'a subject that differs in letter case is another person');
 $refused(fn () => $linker->resolve('https://other.example', $claims('s-anna', 'x', false), false, false), OidcException::NOT_LINKED, 'the same subject at another issuer is another person');
 $refused(fn () => $linker->resolve(ISSUER, $claims('s-thief', 'anna'), true, true), OidcException::NOT_LINKED, 'a second identity with the same address does not get in');
@@ -129,12 +131,12 @@ $check($found['how'] === 'created' && $new['tipo_utente'] === 'standard' && $new
 $check($new['stato'] === ($approval ? 'sospeso' : 'attivo') && (int) $new['email_verificata'] === 1, 'state follows the approval of registrations', (string) $new['stato']);
 $check(AuthController::signInRefusal(['stato' => 'sospeso'] + $new, 'x') === 'account_suspended', 'not approved yet: not let in');
 $check((int) $new['privacy_accettata'] === 0, 'no consent is invented');
-$check($linker->resolve(ISSUER, $claims('s-new', 'new'), false, true) === ['user_id' => (int) $new['id'], 'how' => 'linked'], 'the second time it is found, not created again');
+$check($resolve(ISSUER, $claims('s-new', 'new'), false, true) === ['user_id' => (int) $new['id'], 'how' => 'linked'], 'the second time it is found, not created again');
 
 echo "F. Groups\n";
 $map = ['premium' => ['family'], 'staff' => ['residents'], 'admin' => ['bosses']];
 $apply = static function (int $id, array $groups, bool $admin = false, bool $revert = true) use ($linker, $map, $row): array {
-    $linker->admit($id, ISSUER, (string) $row($id)['subject'], $groups, $map, $admin, $revert);
+    $linker->admit($id, (int) $row($id)['identity_id'], $groups, $map, $admin, $revert);
     return [$row($id)['tipo_utente'], $row($id)['granted_role']];
 };
 $linked = static function (string $name, string $type = 'standard', array $extra = []) use ($user, $link, $run): int {
@@ -180,10 +182,27 @@ $check($apply($vip, ['residents']) === ['staff', 'staff'] && $apply($vip, []) ==
 $clerk2 = $linked('clerk2', 'staff');
 $check($apply($clerk2, ['bosses'], true) === ['admin', 'admin'] && $apply($clerk2, [], true) === ['staff', null], 'staff by hand, administrator by group: back to staff');
 $apply($vip, ['residents']);
-$plugin->typeChangedByHand($vip);
+$plugin->typeChangedByHand($vip, 'staff', false);
 $check($apply($vip, []) === ['staff', null], 'the same type chosen again by a person stays when the group goes');
 $form = (string) file_get_contents(dirname(__DIR__) . '/app/Controllers/UsersController.php');
-$check(preg_match("/Hooks::do\\('user\\.type\\.changed', \\[\\\$id, \\\$role\\]\\);\\s+\\}\\s+\\\$stmt->execute\\(\\);/", $form) === 1, 'the user form says so, in the transaction of the edit');
+$check(preg_match("/Hooks::do\\('user\\.type\\.changed', \\[\\\$id, \\\$role, \\\$selfEdit\\]\\);\\s+\\}\\s+\\\$stmt->execute\\(\\);/", $form) === 1, 'the user form says so, in the transaction of the edit');
+
+echo "G2b. Types chosen by the holder of the account\n";
+$self = $linked('self');
+$apply($self, ['residents']);
+$chooses = static function (int $id, string $type) use ($plugin, $db, $row): void {
+    $plugin->typeChangedByHand($id, $type, true);
+    $db->query("UPDATE utenti SET tipo_utente = '{$type}' WHERE id = {$id}");
+};
+$chooses($self, 'premium');
+$check($apply($self, []) === ['standard', null], 'staff by group who picks premium for themselves: gone with the group');
+$apply($self, ['residents']);
+$chooses($self, 'standard');
+$check($row($self)['granted_role'] === null && $apply($self, []) === ['standard', null], 'back to what they were: nothing left to take back');
+$self2 = $linked('self2', 'staff');
+$apply($self2, ['bosses'], true);
+$chooses($self2, 'premium');
+$check($apply($self2, []) === ['premium', null], 'staff by hand who steps down: stays there, the group gone does not raise them again');
 
 echo "G3. Closing the way the types came from\n";
 [$a, $b, $c] = [$linked('wa'), $linked('wb'), $linked('wc', 'staff')];
@@ -198,13 +217,17 @@ echo "G4. Unlinking\n";
 $gone = $user('gone');
 $linker->resolve(ISSUER, $claims('s-gone', 'gone'), true, false);
 $before = $linker->unlinkCount($gone);
+$oldLink = (int) $row($gone)['identity_id'];
 $linker->unlink($gone, true);
 $refused(fn () => $linker->resolve(ISSUER, $claims('s-gone', 'gone'), true, true), OidcException::NOT_LINKED, 'the address alone does not link again what the owner unlinked');
 $refused(fn () => $linker->linkOwn($gone, ISSUER, 's-gone' . $run, $before), OidcException::STATE, 'a link asked for before "unlink" does not land after it');
-$refused(fn () => $linker->admit($gone, ISSUER, 's-gone' . $run, ['residents'], $map, false, true), OidcException::NOT_LINKED, 'nor does a sign-in that had already found the link');
+$refused(fn () => $linker->admit($gone, $oldLink, ['residents'], $map, false, true), OidcException::NOT_LINKED, 'nor does a sign-in that had already found the link');
 $check($row($gone)['tipo_utente'] === 'standard', 'and it gives no type');
 $link($gone, ISSUER, 's-gone' . $run);
 $check($linker->resolve(ISSUER, $claims('s-gone', 'gone'), false, false)['user_id'] === $gone, 'the owner can link it again');
+$refused(fn () => $linker->admit($gone, $oldLink, ['residents'], $map, false, true), OidcException::NOT_LINKED, 'which does not revive a sign-in that began with the link removed');
+$check($plugin->unlinkOnReset(true, $gone, []) === true && $linker->linkState($gone, ISSUER) === 'linked', 'password reset: the link stays when its holder does not ask');
+$check($plugin->unlinkOnReset(true, $gone, ['oidc_unlink' => '1']) === true && $linker->linkState($gone, ISSUER) === 'none', 'and goes when they do');
 
 echo "G5. A link by address and a custom role\n";
 $weak = $user('weak');
@@ -216,6 +239,13 @@ $refused(fn () => $linker->resolve(ISSUER, $claims('s-weak', 'weak'), true, fals
 $check($linker->linkState($weak, ISSUER) === 'confirm', 'and the profile offers to confirm the link');
 $link($weak, ISSUER, 's-weak' . $run);
 $check($linker->linkState($weak, ISSUER) === 'linked' && $linker->linkState($accent, ISSUER) === 'none', 'after which it is an ordinary link');
+
+echo "G6. Powers given by hand while a sign-in is on its way\n";
+$raised = $user('raised');
+$found = $linker->resolve(ISSUER, $claims('s-raised', 'raised'), true, false);
+$db->query("UPDATE utenti SET tipo_utente = 'staff' WHERE id = {$raised}");
+$refused(fn () => $linker->admit($raised, $found['identity'], ['bosses'], $map, true, true), OidcException::LINK_REQUIRED, 'a link by address does not reach them, not even through a higher group');
+$check($row($raised)['tipo_utente'] === 'staff' && $row($raised)['granted_role'] === null, 'and the type stays as the librarian left it');
 
 echo "H. Refusals shared with the password form\n";
 $ok = ['id' => 1, 'stato' => 'attivo', 'email_verificata' => 1];

@@ -683,10 +683,11 @@ class UsersController
                 // the form was read.
                 $deactivatedNow = is_array($current) && ($current['stato'] ?? '') === 'attivo' && $stato !== 'attivo';
                 // Before the write: a plugin that gives types on its own (oidc-login)
-                // must know this one was chosen by a person. HookManager swallows
+                // must know this one was chosen by a person, and whether by
+                // the holder of the account. HookManager swallows
                 // what a plugin throws, so nothing here may depend on it.
                 if (is_array($current) && ($current['tipo_utente'] ?? '') !== $role) {
-                    \App\Support\Hooks::do('user.type.changed', [$id, $role]);
+                    \App\Support\Hooks::do('user.type.changed', [$id, $role, $selfEdit]);
                 }
                 $stmt->execute();
                 if ($patronTypeId !== $originalPatronType) {

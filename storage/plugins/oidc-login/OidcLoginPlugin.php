@@ -45,6 +45,13 @@ class OidcLoginPlugin
     /** Outcome to show in the profile card: ['ok' => bool, 'code' => string]. */
     private const SESSION_NOTICE = 'oidc_notice';
 
+    /**
+     * Plugin setting that changes with every save and every activation, and is
+     * empty while the plugin is off. A sign-in locks it before it writes
+     * anything: one that started with other settings writes nothing.
+     */
+    private const REVISION = 'revision';
+
     private const HOOKS = [
         'app.routes.register' => 'registerRoutes',
         'login.form.after' => 'renderLoginButton',
@@ -53,6 +60,8 @@ class OidcLoginPlugin
         'logout.response' => 'logoutResponse',
         'profile.security.sections' => 'renderProfileCard',
         'user.type.changed' => 'typeChangedByHand',
+        'password.reset.form' => 'renderResetOption',
+        'password.reset' => 'unlinkOnReset',
     ];
 
     private const DEFAULTS = [
@@ -97,6 +106,7 @@ class OidcLoginPlugin
         $pluginId = $this->pluginId();
         \App\Support\DbAtomic::run($this->db, function () use ($pluginId): void {
             $this->deleteHooks($pluginId);
+            $this->setRevision(true);
             $stmt = $this->db->prepare(
                 'INSERT INTO plugin_hooks (plugin_id, hook_name, callback_class, callback_method, priority, is_active, created_at)
                  VALUES (?, ?, ?, ?, 10, 1, NOW())'
@@ -113,14 +123,20 @@ class OidcLoginPlugin
     /**
      * Settings and links stay: turning the plugin on again finds them. The
      * user types given by the groups do not, unless the setting says to keep
-     * them: nobody would take them back any more.
+     * them: nobody would take them back any more. A sign-in still on its way
+     * is refused, or it would give them again.
      */
     public function onDeactivate(): void
     {
-        if ($this->getSettings()['on_group_loss'] !== 'keep') {
-            (new AccountLinker($this->db))->withdrawExcept([]);
-        }
-        $this->deleteHooks($this->pluginId());
+        $pluginId = $this->pluginId();
+        $revert = $this->getSettings()['on_group_loss'] !== 'keep';
+        \App\Support\DbAtomic::run($this->db, function () use ($pluginId, $revert): void {
+            $this->setRevision(false);
+            if ($revert) {
+                (new AccountLinker($this->db))->withdrawExcept([]);
+            }
+            $this->deleteHooks($pluginId);
+        }, 'OidcLogin::onDeactivate');
     }
 
     /**
@@ -205,6 +221,44 @@ class OidcLoginPlugin
         $stmt->close();
     }
 
+    private function setRevision(bool $active): void
+    {
+        $pluginId = $this->pluginId();
+        $key = self::REVISION;
+        $value = $active ? bin2hex(random_bytes(8)) : '';
+        // Not through PluginManager: it encrypts, and activation must not need the key.
+        $stmt = $this->db->prepare(
+            'INSERT INTO plugin_settings (plugin_id, setting_key, setting_value, autoload, created_at) VALUES (?, ?, ?, 0, NOW())
+             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = NOW()'
+        );
+        $stmt->bind_param('iss', $pluginId, $key, $value);
+        $stmt->execute();
+        $stmt->close();
+    }
+
+    /** @param bool $lock keep it as it is until the end of the transaction */
+    private function revision(bool $lock = false): string
+    {
+        $pluginId = $this->pluginId();
+        $key = self::REVISION;
+        $stmt = $this->db->prepare('SELECT setting_value FROM plugin_settings WHERE plugin_id = ? AND setting_key = ?' . ($lock ? ' LOCK IN SHARE MODE' : ''));
+        $stmt->bind_param('is', $pluginId, $key);
+        $stmt->execute();
+        $row = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
+        return (string) ($row['setting_value'] ?? '');
+    }
+
+    /** The linker of a request that works with the settings of $revision. */
+    public function linkerFor(string $revision): AccountLinker
+    {
+        return new AccountLinker($this->db, function () use ($revision): void {
+            if ($revision === '' || $this->revision(true) !== $revision) {
+                throw new OidcException(OidcException::STATE, 'the settings changed during the sign-in');
+            }
+        });
+    }
+
     /** HookManager builds the plugin without setPluginId(): look the id up. */
     private function pluginId(): int
     {
@@ -216,6 +270,12 @@ class OidcLoginPlugin
             $this->pluginId = (int) $row['id'];
         }
         return $this->pluginId;
+    }
+
+    private function isActive(): bool
+    {
+        $row = $this->db->query("SELECT is_active FROM plugins WHERE name = '" . self::NAME . "' LIMIT 1")->fetch_assoc();
+        return (int) ($row['is_active'] ?? 0) === 1;
     }
 
     // ─── Settings ───────────────────────────────────────────────────────────
@@ -304,18 +364,23 @@ class OidcLoginPlugin
         if (!$manager->hasEncryptionKey()) {
             return __('Impostazioni non salvate: manca la chiave di cifratura. Imposta PLUGIN_ENCRYPTION_KEY nel file .env.');
         }
-        if (!$manager->setSettingsAtomic($this->pluginId(), $values)) {
+        // One act: were the new settings stored while the old types stayed, the
+        // next save would find nothing changed and leave them for good.
+        try {
+            \App\Support\DbAtomic::run($this->db, function () use ($manager, $values, $issuer, $old): void {
+                $this->setRevision($this->isActive());
+                if (!$manager->setSettingsAtomic($this->pluginId(), $values)) {
+                    throw new \RuntimeException('settings not stored');
+                }
+                if ($values['on_group_loss'] !== 'keep') {
+                    (new AccountLinker($this->db))->withdrawExcept(
+                        rtrim($issuer, '/') === rtrim($old['issuer'], '/') ? self::givenTypes($values) : []
+                    );
+                }
+            }, 'OidcLogin::saveSettings');
+        } catch (\Throwable $e) {
+            SecureLogger::error('[OidcLogin] settings not saved: ' . $e->getMessage());
             return __('Errore nel salvataggio delle impostazioni.');
-        }
-        if ($values['on_group_loss'] !== 'keep') {
-            try {
-                (new AccountLinker($this->db))->withdrawExcept(
-                    rtrim($issuer, '/') === rtrim($old['issuer'], '/') ? self::givenTypes($values) : []
-                );
-            } catch (\Throwable $e) {
-                SecureLogger::error('[OidcLogin] user types of the groups not taken back: ' . $e->getMessage());
-                return __('Impostazioni salvate, ma i tipi di utente già ricevuti dai gruppi non sono stati ritirati. Salva di nuovo.');
-            }
         }
         return null;
     }
@@ -452,6 +517,8 @@ class OidcLoginPlugin
             $flow = FlowStore::take($query['state'] ?? null);
             $context = $flow['context'];
             $mode = (string) $context['mode'];
+            // Before the settings: read after them, it could be newer than they are.
+            $linker = $this->linkerFor($this->revision());
             $settings = $this->getSettings();
             if (!self::isConfigured($settings) || !hash_equals((string) $context['provider'], self::fingerprint($settings))) {
                 throw new OidcException(OidcException::STATE, 'the provider was changed during the sign-in');
@@ -476,8 +543,8 @@ class OidcLoginPlugin
             $claims = $client->claims($tokens, $flow['nonce'], $groupsClaim);
 
             return $mode === 'link'
-                ? $this->finishLink($response, $issuer, $claims, (int) $context['user_id'], (int) $context['unlinks'])
-                : $this->finishSignIn($request, $response, $settings, $issuer, $claims, $tokens['id_token'], $context['return_url'] ?? null);
+                ? $this->finishLink($response, $linker, $issuer, $claims, (int) $context['user_id'], (int) $context['unlinks'])
+                : $this->finishSignIn($request, $response, $linker, $settings, $issuer, $claims, $tokens['id_token'], $context['return_url'] ?? null);
         } catch (\Throwable $e) {
             return $this->refuse($response, $e, $mode);
         }
@@ -502,9 +569,8 @@ class OidcLoginPlugin
      * @param array<string, string> $settings
      * @param array<string, mixed> $claims
      */
-    private function finishSignIn(Request $request, Response $response, array $settings, string $issuer, array $claims, string $idToken, ?string $returnUrl): Response
+    private function finishSignIn(Request $request, Response $response, AccountLinker $linker, array $settings, string $issuer, array $claims, string $idToken, ?string $returnUrl): Response
     {
-        $linker = new AccountLinker($this->db);
         $found = $linker->resolve($issuer, $claims, $settings['link_by_email'] === '1', $settings['create_users'] === '1');
         $userId = $found['user_id'];
         $account = $this->account($userId);
@@ -534,7 +600,7 @@ class OidcLoginPlugin
                 SecureLogger::warning('[OidcLogin] the provider sent no groups claim: read as "no groups"', ['claim' => $settings['groups_claim'], 'user_id' => $userId]);
             }
         }
-        $linker->admit($userId, $issuer, (string) $claims['sub'], $groups ?? [], $map, $settings['allow_admin'] === '1', $settings['on_group_loss'] !== 'keep');
+        $linker->admit($userId, $found['identity'], $groups ?? [], $map, $settings['allow_admin'] === '1', $settings['on_group_loss'] !== 'keep');
         $account = $this->account($userId);
 
         $response = AuthController::completeSignIn($request, $response, $this->db, $account, false, SafeRedirect::localPath($returnUrl), 'oidc');
@@ -546,12 +612,12 @@ class OidcLoginPlugin
     }
 
     /** @param array<string, mixed> $claims */
-    private function finishLink(Response $response, string $issuer, array $claims, int $userId, int $unlinks): Response
+    private function finishLink(Response $response, AccountLinker $linker, string $issuer, array $claims, int $userId, int $unlinks): Response
     {
         if ($userId <= 0 || (int) ($_SESSION['user']['id'] ?? 0) !== $userId) {
             throw new OidcException(OidcException::STATE, 'another account is signed in now');
         }
-        (new AccountLinker($this->db))->linkOwn($userId, $issuer, (string) $claims['sub'], $unlinks);
+        $linker->linkOwn($userId, $issuer, (string) $claims['sub'], $unlinks);
         LinkNotice::defer($this->db, (string) $this->account($userId)['email']);
         Log::security('login.oidc_linked_by_owner', ['user_id' => $userId]);
         return self::toProfile($response, true, 'linked');
@@ -744,10 +810,41 @@ class OidcLoginPlugin
         return $url === null ? $response : self::continueTo($response, $url);
     }
 
-    /** Hook user.type.changed: a librarian saved another type in the user form. */
-    public function typeChangedByHand(int $userId): void
+    /** Hook user.type.changed: another type was saved in the user form. */
+    public function typeChangedByHand(int $userId, string $type, bool $byHolder): void
     {
-        (new AccountLinker($this->db))->forgetGrant($userId);
+        $linker = new AccountLinker($this->db);
+        $byHolder ? $linker->chosenByHolder($userId, $type) : $linker->forgetGrant($userId);
+    }
+
+    /** Hook password.reset.form: whoever recovers an account can close the external way in too. */
+    public function renderResetOption(int $userId): void
+    {
+        if ((new AccountLinker($this->db))->linkState($userId, '') !== 'none') {
+            require __DIR__ . '/views/reset-option.php';
+        }
+    }
+
+    /**
+     * Hook password.reset, in the transaction that writes the new password.
+     * The answer false undoes it: a page that says "done" must not leave open
+     * a way in that its reader asked to close.
+     *
+     * @param array<string, mixed> $form
+     */
+    public function unlinkOnReset(mixed $ok, int $userId, array $form): mixed
+    {
+        if (empty($form['oidc_unlink'])) {
+            return $ok;
+        }
+        try {
+            (new AccountLinker($this->db))->unlink($userId, $this->getSettings()['on_group_loss'] !== 'keep');
+        } catch (\Throwable $e) {
+            SecureLogger::error('[OidcLogin] not unlinked during a password reset: ' . $e->getMessage());
+            return false;
+        }
+        Log::security('login.oidc_unlinked', ['user_id' => $userId, 'by' => 'password_reset']);
+        return $ok;
     }
 
     /** Hook profile.security.sections */

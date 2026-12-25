@@ -33,6 +33,8 @@ let adminContext;
 let admin;
 let pluginId = 0;
 let wasActive = false;
+/** The settings the installation had: `(id, key, value, autoload)` rows, ready to be inserted again. */
+let settingsBefore = '';
 
 const userField = (email, field) => dbQuery(`SELECT ${field} FROM utenti WHERE email='${email}'`);
 const button = (page) => page.getByTestId('oidc-login');
@@ -83,6 +85,8 @@ test.beforeAll(async ({ browser }) => {
   dbQuery(`INSERT INTO utenti (codice_tessera, nome, cognome, telefono, indirizzo, email, password, tipo_utente, stato, email_verificata)
            VALUES ('OI${RUN}', 'Olga', 'Reader', '000', 'Street 1', '${reader}', '${hash}', 'standard', 'attivo', 1)`);
   wasActive = dbQuery("SELECT is_active FROM plugins WHERE name='oidc-login'") === '1';
+  settingsBefore = dbQuery(`SELECT CONCAT('(', s.plugin_id, ',', QUOTE(s.setting_key), ',', IF(s.setting_value IS NULL, 'NULL', CONCAT('CONVERT(0x', IF(s.setting_value = '', '00', HEX(s.setting_value)), ' USING utf8mb4)')), ',', s.autoload, ',NOW())')
+    FROM plugin_settings s JOIN plugins p ON p.id=s.plugin_id WHERE p.name='oidc-login'`).split('\n').filter(Boolean).join(',').replaceAll('CONVERT(0x00 USING utf8mb4)', "''");
   adminContext = await browser.newContext();
   admin = await adminContext.newPage();
   await passwordLogin(admin, ADMIN_EMAIL, ADMIN_PASS);
@@ -91,13 +95,14 @@ test.beforeAll(async ({ browser }) => {
 test.afterAll(async () => {
   dbQuery(`DELETE FROM utenti WHERE email IN ('${reader}', '${newcomer}')`);
   if (pluginId > 0) {
-    dbQuery(`DELETE FROM plugin_settings WHERE plugin_id=${pluginId}`);
     if (!wasActive) {
       await admin.goto(`${BASE}/admin/plugins`);
       const token = await admin.locator('meta[name="csrf-token"]').getAttribute('content');
       const response = await admin.request.post(`${BASE}/admin/plugins/${pluginId}/deactivate`, { headers: { 'X-CSRF-Token': token || '' } });
       expect((await response.json()).success).toBe(true);
     }
+    dbQuery(`DELETE FROM plugin_settings WHERE plugin_id=${pluginId}`);
+    if (settingsBefore) dbQuery(`INSERT INTO plugin_settings (plugin_id, setting_key, setting_value, autoload, created_at) VALUES ${settingsBefore}`);
   }
   await adminContext?.close();
   await provider?.stop();
@@ -386,6 +391,26 @@ test('a link by address on an account with powers: the profile lets its owner co
   await page.context().clearCookies();
   await externalLogin(page);
   expect(await signedIn(page)).toBe(true);
+});
+
+test('a password reset offers to unlink the external identity, and does it only when asked', async ({ page }) => {
+  const reset = async (unlink) => {
+    const token = crypto.randomBytes(32).toString('hex');
+    dbQuery(`UPDATE utenti SET token_reset_password=SHA2('${token}', 256), data_token_reset=UTC_TIMESTAMP() + INTERVAL 1 HOUR WHERE email='${reader}'`);
+    await page.goto(`${BASE}/reset-password?token=${token}`);
+    await page.locator('#password').fill(READER_PASS);
+    await page.locator('#password_confirm').fill(READER_PASS);
+    await page.locator('#oidc_unlink').setChecked(unlink);
+    await page.locator('form button[type="submit"]').first().click();
+    await page.waitForURL(/reset=1/);
+    return dbQuery(`SELECT COUNT(*) FROM oidc_identities WHERE subject='olga-${RUN}'`);
+  };
+  const link = dbQuery(`SELECT CONCAT_WS(',', user_id, QUOTE(issuer), QUOTE(subject), "'owner'") FROM oidc_identities WHERE subject='olga-${RUN}'`);
+  expect(await reset(false)).toBe('1');
+  expect(await reset(true)).toBe('0');
+  await externalLogin(page);
+  expect(await signedIn(page)).toBe(false);
+  dbQuery(`INSERT INTO oidc_identities (user_id, issuer, subject, linked_by) VALUES (${link})`);
 });
 
 test('the owner unlinks the account, and the address alone does not link it again', async ({ page }) => {

@@ -10,7 +10,7 @@ namespace App\Plugins\OidcLogin;
 final class GroupRoles
 {
     /** User types from the lowest to the highest. */
-    private const RANK = ['standard' => 0, 'premium' => 1, 'staff' => 2, 'admin' => 3];
+    public const RANK = ['standard' => 0, 'premium' => 1, 'staff' => 2, 'admin' => 3];
 
     /**
      * The groups in a claim. A dot reaches inside ("realm_access.roles"), but

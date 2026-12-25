@@ -19,7 +19,11 @@ use App\Support\TrustedLink;
  */
 final class LinkNotice
 {
-    /** Sent after the answer has gone out; a mail that fails changes nothing. */
+    /**
+     * Sent after the answer has gone out, once: a mail that fails is logged and
+     * changes nothing. The profile and the password reset page show the link
+     * whatever became of the mail.
+     */
     public static function defer(\mysqli $db, string $email): void
     {
         AfterResponse::defer(static function () use ($db, $email): void {
@@ -32,7 +36,9 @@ final class LinkNotice
                 } finally {
                     I18n::setLocale($previous);
                 }
-                (new EmailService($db))->sendEmail($email, $subject, $html, '', $locale);
+                if (!(new EmailService($db))->sendEmail($email, $subject, $html, '', $locale)) {
+                    throw new \RuntimeException('the mail server refused it');
+                }
             } catch (\Throwable $e) {
                 SecureLogger::error('[OidcLogin] notice of a new link failed: ' . $e->getMessage());
             }
