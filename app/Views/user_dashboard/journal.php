@@ -82,7 +82,7 @@ $seen = [];
             </select>
           </label>
           <label><?= __('Nome') ?><input type="text" name="label" required maxlength="160" list="reader-list-names"></label>
-          <textarea aria-label="<?= __('Citazione') ?>" name="value" maxlength="4000" hidden></textarea>
+          <textarea aria-label="<?= HtmlHelper::e(__('Citazione')) ?>" name="value" maxlength="4000" hidden></textarea>
           <button type="submit" class="ui-button btn-secondary"><?= __('Aggiungi') ?></button>
         </form>
       <?php endif; ?>
