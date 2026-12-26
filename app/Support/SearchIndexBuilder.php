@@ -24,6 +24,45 @@ namespace App\Support;
  */
 final class SearchIndexBuilder
 {
+    /** @return array{string,string}|null */
+    public static function catalogueFilter(string $query): ?array
+    {
+        if (!preg_match('/^(series|serie|collana|role|ruolo|branch|sede):\s*(\S.*)$/iuD', trim($query), $parts)) {
+            return null;
+        }
+        $kind = match (strtolower($parts[1])) {
+            'series', 'serie', 'collana' => 'series',
+            'role', 'ruolo' => 'role',
+            default => 'branch',
+        };
+        return [$kind, $parts[2]];
+    }
+
+    /** @return array{sql:string,params:array<int,string>,types:string} */
+    private static function includeIdentifiers(\mysqli $db, string $column, string $query, array $parts, array $params, string $types): array
+    {
+        $dot = strpos($column, '.');
+        $prefix = $dot === false ? '' : substr($column, 0, $dot + 1);
+        $sql = '(' . implode(' AND ', $parts) . ')';
+        // A newly imported row may already have an ISBN while its text index
+        // is pending. Match either edition code, including pasted ISBNs.
+        $isbn = IsbnFormatter::typedIsbn(ExactSearch::singlePhrase($query) ?? $query);
+        if ($isbn !== null) {
+            $codes = IsbnFormatter::bookVariants($isbn);
+            $sql = "($sql OR {$prefix}isbn13 = ? OR {$prefix}ean = ?";
+            $params[] = $codes['isbn13'];
+            $params[] = $codes['isbn13'];
+            $types .= 'ss';
+            if (isset($codes['isbn10'])) {
+                $sql .= " OR {$prefix}isbn10 = ?";
+                $params[] = $codes['isbn10'];
+                $types .= 's';
+            }
+            $sql .= ')';
+        }
+        return SharedIsbn::orVolumes($db, ['sql' => $sql, 'params' => $params, 'types' => $types], $isbn ?? $query, $prefix);
+    }
+
     private function __construct()
     {
     }
@@ -312,6 +351,30 @@ final class SearchIndexBuilder
             return null;
         }
 
+        $filter = self::catalogueFilter($searchQuery);
+        if ($filter !== null && preg_match('/^(?:([a-zA-Z_][a-zA-Z_0-9]*)\.)?search_index$/D', $column, $alias)) {
+            [$kind, $value] = $filter;
+            $prefix = ($alias[1] ?? 'libri') . '.';
+            $params = [$value];
+            if ($kind === 'series') {
+                $sql = "{$prefix}collana = ?";
+                if (SchemaInfo::hasTable($db, 'libri_collane') && SchemaInfo::hasTable($db, 'collane')) {
+                    $sql .= " OR EXISTS (SELECT 1 FROM libri_collane sf JOIN collane sn ON sn.id = sf.collana_id
+                        WHERE sf.libro_id = {$prefix}id AND sn.nome = ?)";
+                    $params[] = $value;
+                }
+            } elseif ($kind === 'role') {
+                $sql = "EXISTS (SELECT 1 FROM libri_autori rf WHERE rf.libro_id = {$prefix}id AND rf.ruolo = ?)";
+            } elseif (SchemaInfo::hasTable($db, 'sedi')) {
+                $sql = "EXISTS (SELECT 1 FROM copie bf JOIN sedi bn ON bn.id = bf.sede_id
+                    WHERE bf.libro_id = {$prefix}id AND bn.is_active = 1 AND (bn.nome = ? OR bn.codice = ?))";
+                $params[] = $value;
+            } else {
+                return ['sql' => '0 = 1', 'types' => '', 'params' => []];
+            }
+            return ['sql' => '(' . $sql . ')', 'types' => str_repeat('s', count($params)), 'params' => $params];
+        }
+
         // Pre-migration: the denormalized FULLTEXT column is not there yet.
         // Match on the real columns instead so search does not 500.
         if (!self::columnExists($db)) {
@@ -362,12 +425,7 @@ final class SearchIndexBuilder
             return null;
         }
 
-        $dot = strpos($column, '.');
-        return SharedIsbn::orVolumes($db, [
-            'sql' => '(' . implode(' AND ', $parts) . ')',
-            'params' => $params,
-            'types' => $types,
-        ], $searchQuery, $dot === false ? '' : substr($column, 0, $dot + 1));
+        return self::includeIdentifiers($db, $column, $searchQuery, $parts, $params, $types);
     }
 
     /**
@@ -441,12 +499,7 @@ final class SearchIndexBuilder
             return null;
         }
 
-        $dot = strpos($column, '.');
-        return SharedIsbn::orVolumes($db, [
-            'sql' => '(' . implode(' AND ', $parts) . ')',
-            'params' => $params,
-            'types' => $types,
-        ], $searchQuery, $dot === false ? '' : substr($column, 0, $dot + 1));
+        return self::includeIdentifiers($db, $column, $searchQuery, $parts, $params, $types);
     }
 
     /**

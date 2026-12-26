@@ -242,6 +242,38 @@ if (SchemaInfo::hasLibriEditori($db)) {
         'name mobile publisher filter includes secondary publishers');
 }
 
+echo "E. Catalogue filters shared with the web\n";
+$db->begin_transaction();
+try {
+    $bookPending = $makeBook('PENDING', 'awaiting index');
+    $stem = '978' . str_pad((string) random_int(1, 999999999), 9, '0', STR_PAD_LEFT);
+    $sum = 0;
+    foreach (str_split($stem) as $i => $digit) {
+        $sum += (int) $digit * ($i % 2 === 0 ? 1 : 3);
+    }
+    $code = $stem . ((10 - $sum % 10) % 10);
+    $db->prepare('UPDATE libri SET isbn13 = ? WHERE id = ? AND deleted_at IS NULL')->execute([$code, $bookPending]);
+    $series = $prefix . ' editions';
+    $db->prepare('INSERT INTO collane (nome) VALUES (?)')->execute([$series]);
+    $seriesId = (int) $db->insert_id;
+    $db->prepare("INSERT INTO libri_collane (libro_id, collana_id, tipo_appartenenza, is_principale)
+        VALUES (?, ?, 'secondaria', 0)")->execute([$bookPending, $seriesId]);
+    $db->prepare('INSERT INTO sedi (nome) VALUES (?)')->execute([$prefix]);
+    $branchId = (int) $db->insert_id;
+    $db->prepare('INSERT INTO copie (libro_id, sede_id, numero_inventario) VALUES (?, ?, ?)')->execute([$bookPending, $branchId, $prefix]);
+    foreach (['ISBN-13: 978-' . substr($code, 3), App\Support\IsbnFormatter::isbn13ToIsbn10($code),
+        "series:$series", "collana:$series", "sede:$prefix", "branch:$prefix"] as $query) {
+        [$status, $payload] = $call(['q' => $query]);
+        $check($status === 200 && array_map('intval', array_column($payload['data'] ?? [], 'id')) === [$bookPending],
+            "pending book found by $query");
+    }
+    $db->prepare('UPDATE sedi SET is_active = 0 WHERE id = ?')->execute([$branchId]);
+    [$status, $payload] = $call(['q' => "sede:$prefix"]);
+    $check($status === 200 && ($payload['data'] ?? []) === [], 'inactive branch excluded');
+} finally {
+    $db->rollback();
+}
+
 $cleanup();
 $db->close();
 echo "\n{$pass} PASS, 0 FAIL\n";

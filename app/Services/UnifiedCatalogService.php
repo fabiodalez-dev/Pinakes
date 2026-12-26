@@ -177,6 +177,9 @@ final class UnifiedCatalogService
             foreach ($family as $genreId) { $params[] = (string) $genreId; }
         }
         $term = trim((string) ($filters['search'] ?? ''));
+        if (\App\Support\SearchIndexBuilder::catalogueFilter($term) !== null) {
+            return null;
+        }
         if ($term !== '') {
             // Same word-wise semantics as the book index; punctuation in an
             // inverted personal name must not prevent a natural-order search.

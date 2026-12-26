@@ -1388,7 +1388,7 @@ $pkHasDigitalFiles = $pkDigitalPlayer !== '' || str_contains($pkDigitalButtons, 
     <div class="container">
         <h3 class="book-series-title">
             <i class="fas fa-layer-group" aria-hidden="true"></i>
-            <?= __("Nella stessa collana") ?>: <em><?= htmlspecialchars((string) $seriesName, ENT_QUOTES, 'UTF-8') ?></em>
+            <?= __("Nella stessa collana") ?>: <a href="<?= htmlspecialchars(url($catalogRoute) . '?search=' . rawurlencode('series:' . $seriesName), ENT_QUOTES, 'UTF-8') ?>"><em><?= htmlspecialchars((string) $seriesName, ENT_QUOTES, 'UTF-8') ?></em></a>
         </h3>
         <div class="flex flex-wrap justify-center gap-2">
             <?php foreach ($volumes as $sb):
