@@ -122,128 +122,14 @@ class AuthController
             $customValidation = \App\Support\Hooks::apply('login.validate', true, [$email, $request, 'web']);
 
             if (password_verify($password, $hashToCheck) && $row && $customValidation) {
-                // Allow login only if email verified and stato attivo. Keep
-                // self::canSignIn() / CAN_SIGN_IN_SQL in step with these checks.
-                if (((int) ($row['email_verificata'] ?? 0)) !== 1) {
-                    Log::security('login.email_not_verified', [
-                        'email' => $email,
-                        'user_id' => $row['id'] ?? null,
-                        'ip' => $_SERVER['REMOTE_ADDR'] ?? 'unknown'
-                    ]);
-                    return $response->withHeader('Location', RouteTranslator::route('login') . '?error=email_not_verified')->withStatus(302);
+                $refusal = self::signInRefusal($row, (string) $email);
+                if ($refusal !== null) {
+                    return $response->withHeader('Location', RouteTranslator::route('login') . '?error=' . $refusal)->withStatus(302);
                 }
-                if (($row['stato'] ?? 'sospeso') === 'sospeso') {
-                    Log::security('login.account_suspended', [
-                        'email' => $email,
-                        'user_id' => $row['id'] ?? null,
-                        'ip' => $_SERVER['REMOTE_ADDR'] ?? 'unknown'
-                    ]);
-                    return $response->withHeader('Location', RouteTranslator::route('login') . '?error=account_suspended')->withStatus(302);
-                }
-                if (($row['stato'] ?? '') !== 'attivo') {
-                    // The only state left is 'scaduto' (expired card). It used
-                    // to be answered "waiting for approval", which it is not.
-                    // The log tag is the historical one: the security log page
-                    // filters and labels entries by it.
-                    Log::security('login.account_pending', [
-                        'email' => $email,
-                        'user_id' => $row['id'] ?? null,
-                        'stato' => $row['stato'] ?? 'unknown',
-                        'ip' => $_SERVER['REMOTE_ADDR'] ?? 'unknown'
-                    ]);
-                    return $response->withHeader('Location', RouteTranslator::route('login') . '?error=account_expired')->withStatus(302);
-                }
-                // Regenerate session ID to prevent session fixation attacks
-                session_regenerate_id(true);
-
-                // Regenerate CSRF token after login
-                Csrf::regenerate();
-
-                $_SESSION['user'] = [
-                    'id' => $row['id'],
-                    'email' => $row['email'],
-                    'tipo_utente' => $row['tipo_utente'],
-                    'name' => trim(\App\Support\HtmlHelper::decode((string) ($row['nome'] ?? '')) . ' ' . \App\Support\HtmlHelper::decode((string) ($row['cognome'] ?? ''))),
-                ];
-
-                // Apply the per-user preference on every login. NULL, empty or
-                // obsolete values inherit the current installation default,
-                // preventing a previous anonymous/user session locale leaking in.
-                $requestedLocale = \App\Support\I18n::resolveUserLocale($row['locale'] ?? null);
-                \App\Support\I18n::setLocale($requestedLocale);
-                $_SESSION['locale'] = $requestedLocale;
-                $_SESSION['user']['locale'] = $requestedLocale;
-
-                // Handle "Remember Me" functionality with database-backed tokens.
-                // Either way the sign-in gets a row in user_sessions and this
-                // session is bound to it: createToken() does that as part of
-                // issuing the cookie, and bindPlainSession() does it for a
-                // sign-in that asked for no cookie at all. That row is what
-                // revoking the account's credentials acts on, so a password
-                // reset now reaches an ordinary browser session and not only
-                // the ones that chose to be remembered.
-                $rememberMeService = new RememberMeService($db);
-
-                // Retire whatever remember-me cookie this browser was already
-                // carrying, before issuing anything new. On a shared terminal —
-                // a reading-room machine is the obvious one — the previous
-                // person may have signed in with "remember me" and walked away:
-                // session_regenerate_id() above replaces the PHP session but
-                // not their cookie, so once this session lapsed the middleware
-                // would find that cookie and sign the browser back in as THEM,
-                // with no login and no trace. Revoking the row it points at
-                // costs its owner only this device, which is the one being
-                // handed over.
-                $rememberMeService->revokeCurrentToken();
-                // session_regenerate_id() keeps the session data, so a row id from an
-                // earlier sign-in in this browser (possibly another account) would
-                // survive: if binding this sign-in then failed, pinIfUnbound() would
-                // see that stale id and skip the pin, and revocation would target the
-                // wrong row. Start this sign-in unbound.
-                unset($_SESSION[RememberMeService::SESSION_ROW_KEY]);
-
-                if ($remember) {
-                    $rememberMeService->createToken((int) $row['id']);
-                } else {
-                    $rememberMeService->bindPlainSession((int) $row['id']);
-                }
-                // If neither could write its row, a later credential revocation
-                // has nothing to revoke for this browser: pin it to the password
-                // instead (see RememberMeService::UNBOUND_CREDENTIAL_KEY).
-                RememberMeService::pinIfUnbound((string) ($row['password'] ?? ''));
-                RememberMeService::recordAccess($db, (int) $row['id']);
                 // The right password from this address: its failures are forgiven.
                 RateLimiter::reset($pairKey);
 
-                // Log successful login
-                Log::security('login.success', [
-                    'email' => $email,
-                    'user_id' => $row['id'],
-                    'tipo_utente' => $row['tipo_utente'],
-                    'ip' => $_SERVER['REMOTE_ADDR'] ?? 'unknown',
-                    'user_agent' => $_SERVER['HTTP_USER_AGENT'] ?? 'unknown'
-                ]);
-
-                // Plugin hook: After successful login
-                \App\Support\Hooks::do('login.success', [$row['id'], $_SESSION['user'], $request]);
-
-                \App\Support\SessionRoleRevalidator::reset();
-                \App\Support\SessionRoleRevalidator::resolve($db);
-
-                // Redirect based on user role (respect safe return URL if provided)
-                if ($returnUrl !== null) {
-                    $redirectUrl = $returnUrl;
-                } elseif (\App\Support\Permissions::can('backend.access')) {
-                    $redirectUrl = '/admin/dashboard';
-                } else {
-                    // The dashboard in the reader's language, set just above from their
-                    // profile (/utente/bacheca for an Italian reader), not the English
-                    // path, which also answers but is not canonical there.
-                    $redirectUrl = RouteTranslator::route('user_dashboard');
-                }
-
-                // A login.success listener may have deferred work too.
-                return \App\Support\AfterResponse::finalize($response->withHeader('Location', $redirectUrl)->withStatus(302));
+                return self::completeSignIn($request, $response, $db, $row, $remember, $returnUrl);
             }
             // NOTE: exactly ONE password_verify() runs above on every path — the
             // real hash on a hit, $dummyHash on a miss — so both paths do
@@ -275,6 +161,164 @@ class AuthController
         );
     }
 
+    /**
+     * Why this account may not be signed in although whoever asks has proved to
+     * be its owner, as the `error` code of the login page, or null when it may.
+     * The refusal is logged here.
+     *
+     * Shared by every way in through the browser: login() after the password,
+     * and a sign-in plugin after its own proof (see completeSignIn()).
+     *
+     * @param array<string, mixed> $row the utenti row
+     */
+    public static function signInRefusal(array $row, string $email): ?string
+    {
+        // Allow login only if email verified and stato attivo. Keep
+        // self::canSignIn() / CAN_SIGN_IN_SQL in step with these checks.
+        if (((int) ($row['email_verificata'] ?? 0)) !== 1) {
+            Log::security('login.email_not_verified', [
+                'email' => $email,
+                'user_id' => $row['id'] ?? null,
+                'ip' => $_SERVER['REMOTE_ADDR'] ?? 'unknown'
+            ]);
+            return 'email_not_verified';
+        }
+        if (($row['stato'] ?? 'sospeso') === 'sospeso') {
+            Log::security('login.account_suspended', [
+                'email' => $email,
+                'user_id' => $row['id'] ?? null,
+                'ip' => $_SERVER['REMOTE_ADDR'] ?? 'unknown'
+            ]);
+            return 'account_suspended';
+        }
+        if (($row['stato'] ?? '') !== 'attivo') {
+            // The only state left is 'scaduto' (expired card). It used
+            // to be answered "waiting for approval", which it is not.
+            // The log tag is the historical one: the security log page
+            // filters and labels entries by it.
+            Log::security('login.account_pending', [
+                'email' => $email,
+                'user_id' => $row['id'] ?? null,
+                'stato' => $row['stato'] ?? 'unknown',
+                'ip' => $_SERVER['REMOTE_ADDR'] ?? 'unknown'
+            ]);
+            return 'account_expired';
+        }
+
+        return null;
+    }
+
+    /**
+     * Open the session of an account whose owner has proved who they are and
+     * that signInRefusal() lets in, and answer with the redirect.
+     *
+     * The one sequence for every way in through the browser, so that a sign-in
+     * plugin cannot forget a step of it.
+     *
+     * @param array<string, mixed> $row id, email, password, tipo_utente, nome, cognome, locale of the account
+     * @param string|null $returnUrl a local path already checked by SafeRedirect::localPath()
+     * @param string $channel 'web' for the password form; named in the log otherwise
+     */
+    public static function completeSignIn(
+        Request $request,
+        Response $response,
+        mysqli $db,
+        array $row,
+        bool $remember,
+        ?string $returnUrl,
+        string $channel = 'web'
+    ): Response {
+        // Regenerate session ID to prevent session fixation attacks
+        session_regenerate_id(true);
+
+        // Regenerate CSRF token after login
+        Csrf::regenerate();
+
+        $_SESSION['user'] = [
+            'id' => $row['id'],
+            'email' => $row['email'],
+            'tipo_utente' => $row['tipo_utente'],
+            'name' => trim(\App\Support\HtmlHelper::decode((string) ($row['nome'] ?? '')) . ' ' . \App\Support\HtmlHelper::decode((string) ($row['cognome'] ?? ''))),
+        ];
+
+        // Apply the per-user preference on every login. NULL, empty or
+        // obsolete values inherit the current installation default,
+        // preventing a previous anonymous/user session locale leaking in.
+        $requestedLocale = \App\Support\I18n::resolveUserLocale($row['locale'] ?? null);
+        \App\Support\I18n::setLocale($requestedLocale);
+        $_SESSION['locale'] = $requestedLocale;
+        $_SESSION['user']['locale'] = $requestedLocale;
+
+        // Handle "Remember Me" functionality with database-backed tokens.
+        // Either way the sign-in gets a row in user_sessions and this
+        // session is bound to it: createToken() does that as part of
+        // issuing the cookie, and bindPlainSession() does it for a
+        // sign-in that asked for no cookie at all. That row is what
+        // revoking the account's credentials acts on, so a password
+        // reset now reaches an ordinary browser session and not only
+        // the ones that chose to be remembered.
+        $rememberMeService = new RememberMeService($db);
+
+        // Retire whatever remember-me cookie this browser was already
+        // carrying, before issuing anything new. On a shared terminal —
+        // a reading-room machine is the obvious one — the previous
+        // person may have signed in with "remember me" and walked away:
+        // session_regenerate_id() above replaces the PHP session but
+        // not their cookie, so once this session lapsed the middleware
+        // would find that cookie and sign the browser back in as THEM,
+        // with no login and no trace. Revoking the row it points at
+        // costs its owner only this device, which is the one being
+        // handed over.
+        $rememberMeService->revokeCurrentToken();
+        // session_regenerate_id() keeps the session data, so a row id from an
+        // earlier sign-in in this browser (possibly another account) would
+        // survive: if binding this sign-in then failed, pinIfUnbound() would
+        // see that stale id and skip the pin, and revocation would target the
+        // wrong row. Start this sign-in unbound.
+        unset($_SESSION[RememberMeService::SESSION_ROW_KEY]);
+
+        if ($remember) {
+            $rememberMeService->createToken((int) $row['id']);
+        } else {
+            $rememberMeService->bindPlainSession((int) $row['id']);
+        }
+        // If neither could write its row, a later credential revocation
+        // has nothing to revoke for this browser: pin it to the password
+        // instead (see RememberMeService::UNBOUND_CREDENTIAL_KEY).
+        RememberMeService::pinIfUnbound((string) ($row['password'] ?? ''));
+        RememberMeService::recordAccess($db, (int) $row['id']);
+
+        // Log successful login
+        Log::security('login.success', [
+            'email' => $row['email'],
+            'user_id' => $row['id'],
+            'tipo_utente' => $row['tipo_utente'],
+            'ip' => $_SERVER['REMOTE_ADDR'] ?? 'unknown',
+            'user_agent' => $_SERVER['HTTP_USER_AGENT'] ?? 'unknown'
+        ] + ($channel === 'web' ? [] : ['channel' => $channel]));
+
+        // Plugin hook: After successful login
+        \App\Support\Hooks::do('login.success', [$row['id'], $_SESSION['user'], $request]);
+
+        \App\Support\SessionRoleRevalidator::reset();
+        \App\Support\SessionRoleRevalidator::resolve($db);
+
+        // Redirect based on user role (respect safe return URL if provided)
+        if ($returnUrl !== null) {
+            $redirectUrl = $returnUrl;
+        } elseif (\App\Support\Permissions::can('backend.access')) {
+            $redirectUrl = '/admin/dashboard';
+        } else {
+            // The dashboard in the reader's language, set just above from their
+            // profile (/utente/bacheca for an Italian reader), not the English
+            // path, which also answers but is not canonical there.
+            $redirectUrl = RouteTranslator::route('user_dashboard');
+        }
+
+        // A login.success listener may have deferred work too.
+        return \App\Support\AfterResponse::finalize($response->withHeader('Location', $redirectUrl)->withStatus(302));
+    }
+
     public function logout(Request $request, Response $response, mysqli $db): Response
     {
         // Revoke database-backed remember token if present
@@ -284,13 +328,20 @@ class AuthController
         // Regenerate CSRF before destroying session
         Csrf::regenerate();
 
+        $endedSession = $_SESSION;
         $_SESSION = [];
         if (ini_get('session.use_cookies')) {
             $params = session_get_cookie_params();
             setcookie(session_name(), '', time() - 42000, $params['path'], $params['domain'], $params['secure'], $params['httponly']);
         }
         session_destroy();
-        return $response->withHeader('Location', RouteTranslator::route('login'))->withStatus(302);
+        $response = $response->withHeader('Location', RouteTranslator::route('login'))->withStatus(302);
+
+        // Plugin hook: the answer to a sign-out already done (e.g. to go on to
+        // the sign-out page of an identity provider). $endedSession is what the
+        // session held; the filter cannot keep it open.
+        $filtered = \App\Support\Hooks::apply('logout.response', $response, [$request, $endedSession]);
+        return $filtered instanceof Response ? $filtered : $response;
     }
 
     /**

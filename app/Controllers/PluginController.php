@@ -87,6 +87,11 @@ class PluginController
                 $settings['api_token'] = '';
             }
 
+            // Redact the OpenID Connect client secret — never expose to template
+            if ($plugin['name'] === 'oidc-login') {
+                unset($settings['client_secret']);
+            }
+
             $pluginSettings[$plugin['id']] = $settings;
         }
 

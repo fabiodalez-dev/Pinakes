@@ -360,6 +360,11 @@ class UsersController
         if (!\App\Support\UserRoleAssignment::canEdit($utente)) { return $response->withStatus(403); }
 
         $roleChoices = ($_SESSION['user']['tipo_utente'] ?? '') === 'admin' ? (new \App\Models\CustomRoleRepository($db))->all() : [];
+        $shownPermissions = \App\Support\Hooks::apply('user.form.permissions', ['ruolo_id' => $utente['ruolo_id'], 'accesso_digitale' => $utente['accesso_digitale']], [$id]);
+        if (is_array($shownPermissions)) {
+            $utente['ruolo_id'] = $shownPermissions['ruolo_id'] ?? null;
+            $utente['accesso_digitale'] = $shownPermissions['accesso_digitale'] ?? 0;
+        }
         $availableLocales = \App\Support\I18n::getAvailableLocales();
         $selectedLocale = $this->localeFromInput(
             $utente['locale'] ?? null,
@@ -623,7 +628,12 @@ class UsersController
             [$customRoleId, $digitalAccess] = \App\Support\UserRoleAssignment::fromSubmission($data, $original, $db);
             // Administrator and Staff accounts hold every permission: a custom role or digital
             // grant left on them would silently come back if the account were ever demoted.
+            // What the form shows for them may be waiting in a plugin: it is
+            // the one to keep what was changed there.
+            $permissionsChosen = \App\Support\UserRoleAssignment::isSubmitted($data);
+            $waiting = null;
             if (in_array($role, ['admin', 'staff'], true)) {
+                $waiting = $permissionsChosen ? ['ruolo_id' => $customRoleId === null ? null : (int) $customRoleId, 'accesso_digitale' => $digitalAccess] : null;
                 [$customRoleId, $digitalAccess] = [null, 0];
             }
             $stmt = $db->prepare("UPDATE utenti SET
@@ -664,7 +674,11 @@ class UsersController
             // email reset do (CredentialRevoker). Only the browser of an operator
             // editing their own account keeps its session.
             $selfEdit = $currentUserId === $id;
-            \App\Support\DbAtomic::run($db, static function () use ($stmt, $db, $id, $patronTypeId, $originalPatronType, $passwordChanged, $selfEdit, $stato, $leavesAdminsSet): void {
+            $typeChosen = ($original['tipo_utente'] ?? '') !== $role;
+            \App\Support\DbAtomic::run($db, static function () use ($stmt, $db, $id, $role, $patronTypeId, $originalPatronType, $passwordChanged, $selfEdit, $stato, $leavesAdminsSet, $typeChosen, $permissionsChosen, $waiting, &$customRoleId, &$digitalAccess): void {
+                // Before the row of the account, as whoever turns a plugin on
+                // takes them in this order; not asked when the type stays.
+                $pluginsHeld = $typeChosen ? \App\Support\PluginManager::holdsAllFor($db, 'user.type.changed') : null;
                 // The row as it is now, under lock: the read at the start of
                 // the request can be stale (another request may have promoted,
                 // demoted, reactivated or suspended the account since). Both
@@ -682,6 +696,33 @@ class UsersController
                 // LOCKED row is active, whatever the account looked like when
                 // the form was read.
                 $deactivatedNow = is_array($current) && ($current['stato'] ?? '') === 'attivo' && $stato !== 'attivo';
+                // Before the write: a plugin that gives types on its own (oidc-login)
+                // must know this one was chosen by a person, and whether by
+                // the holder of the account. It may give back the custom role
+                // and the digital access it had put aside. HookManager swallows
+                // what a plugin throws: false stops the edit, and so does a
+                // transaction that a deadlock has already undone.
+                if (is_array($current) && ($current['tipo_utente'] ?? '') !== $role) {
+                    // Not held yet only when the account got another type after
+                    // the form was read: a deadlock here undoes the edit.
+                    if (!($pluginsHeld ?? \App\Support\PluginManager::holdsAllFor($db, 'user.type.changed'))) {
+                        throw new \RuntimeException('a plugin that records changes of type was turned on in the meantime');
+                    }
+                    $fields = \App\Support\Hooks::apply('user.type.changed', ['ruolo_id' => $customRoleId, 'accesso_digitale' => $digitalAccess], [$id, $role, $selfEdit, $permissionsChosen]);
+                    if (!is_array($fields) || !\App\Support\DbAtomic::inTransaction($db)) {
+                        throw new \RuntimeException('a plugin could not record the change of type');
+                    }
+                    if (!$selfEdit) {
+                        \App\Support\UserRoleAssignment::forgetGivenType($db, $id);
+                    }
+                    // Bound by reference to $stmt.
+                    $customRoleId = ($fields['ruolo_id'] ?? null) === null ? null : (int) $fields['ruolo_id'];
+                    $digitalAccess = empty($fields['accesso_digitale']) ? 0 : 1;
+                }
+                if ($waiting !== null && (\App\Support\Hooks::apply('user.permissions.waiting', true, [$id, $waiting]) !== true
+                    || !\App\Support\DbAtomic::inTransaction($db))) {
+                    throw new \RuntimeException('a plugin could not keep the permissions that wait');
+                }
                 $stmt->execute();
                 if ($patronTypeId !== $originalPatronType) {
                     \App\Support\PatronTypeAssignment::save($db, $id, $patronTypeId);
@@ -1700,7 +1741,7 @@ class UsersController
      * administrators removing each other at the same moment cannot both pass
      * (one of the two waits, then sees the other gone, or deadlocks and fails).
      */
-    private static function anotherActiveAdminExists(mysqli $db, int $exceptId): bool
+    public static function anotherActiveAdminExists(mysqli $db, int $exceptId): bool
     {
         // Counted with the login form's own condition: an administrator that is
         // 'attivo' but whose address was never verified (imported, legacy)

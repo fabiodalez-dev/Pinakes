@@ -582,6 +582,11 @@
     </form>
   </div>
 
+  <?php
+  // Plugin hook: more cards about the security of the account
+  \App\Support\Hooks::do('profile.security.sections', [(int) ($_SESSION['user']['id'] ?? 0)]);
+  ?>
+
   <!-- Sessioni attive: ogni accesso registra una riga, non solo quelli con 'Ricordami' -->
   <div class="card">
     <h2 class="card-title">
