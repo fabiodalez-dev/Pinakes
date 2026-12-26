@@ -9693,5 +9693,14 @@
   "Spazio disponibile": "Spazio disponibile",
   "Tessera, inventario o ISBN": "Tessera, inventario o ISBN",
   "Ultima attività del cron di arricchimento": "Ultima attività del cron di arricchimento",
-  "Verifica configurazione": "Verifica configurazione"
+  "Verifica configurazione": "Verifica configurazione",
+  "Cerca per titolo o ISBN": "Cerca per titolo o ISBN",
+  "Impossibile salvare. Verifica le voci e la versione del percorso.": "Impossibile salvare. Verifica le voci e la versione del percorso.",
+  "Nuovo percorso": "Nuovo percorso",
+  "Percorsi tematici": "Percorsi tematici",
+  "Pubblicato": "Pubblicato",
+  "Ritira e salva come bozza": "Ritira e salva come bozza",
+  "Salva bozza": "Salva bozza",
+  "Copia dal club": "Copia dal club",
+  "Segna nel diario": "Segna nel diario"
 }

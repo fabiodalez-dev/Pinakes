@@ -9693,5 +9693,14 @@
   "Spazio disponibile": "Свободное место",
   "Tessera, inventario o ISBN": "Билет, инвентарный номер или ISBN",
   "Ultima attività del cron di arricchimento": "Последний запуск cron для дополнения данных",
-  "Verifica configurazione": "Проверить настройки"
+  "Verifica configurazione": "Проверить настройки",
+  "Cerca per titolo o ISBN": "Поиск по названию или ISBN",
+  "Impossibile salvare. Verifica le voci e la versione del percorso.": "Не удалось сохранить. Проверьте записи и версию списка.",
+  "Nuovo percorso": "Новая подборка",
+  "Percorsi tematici": "Тематические подборки",
+  "Pubblicato": "Опубликовано",
+  "Ritira e salva come bozza": "Снять с публикации и сохранить черновик",
+  "Salva bozza": "Сохранить черновик",
+  "Copia dal club": "Скопировать из клуба",
+  "Segna nel diario": "Отметить в дневнике"
 }

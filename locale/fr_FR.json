@@ -9693,5 +9693,14 @@
   "Spazio disponibile": "Espace disponible",
   "Tessera, inventario o ISBN": "Carte, inventaire ou ISBN",
   "Ultima attività del cron di arricchimento": "Dernière activité du cron d’enrichissement",
-  "Verifica configurazione": "Vérifier la configuration"
+  "Verifica configurazione": "Vérifier la configuration",
+  "Cerca per titolo o ISBN": "Rechercher par titre ou ISBN",
+  "Impossibile salvare. Verifica le voci e la versione del percorso.": "Échec de l’enregistrement. Vérifiez les entrées et la version de la liste.",
+  "Nuovo percorso": "Nouveau parcours",
+  "Percorsi tematici": "Parcours thématiques",
+  "Pubblicato": "Publié",
+  "Ritira e salva come bozza": "Dépublier et enregistrer comme brouillon",
+  "Salva bozza": "Enregistrer le brouillon",
+  "Copia dal club": "Copier depuis le club",
+  "Segna nel diario": "Noter dans le journal"
 }

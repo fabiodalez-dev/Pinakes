@@ -109,6 +109,21 @@ test.describe.serial('Multiple digital contents (#445)', () => {
     await expect(page.locator('[data-attachment-row]')).toHaveCount(7);
     await expect(page.locator('input[name$="[label]"]').last()).toHaveValue('ePub edition');
   });
+  test('a reader copies the PDF page to a private unsaved journal entry', async ({ page }) => {
+    await login(page);
+    await page.goto(`${BASE}/libro/${bookId}`);
+    await page.locator('[data-digital-pdf-toggle]').nth(1).click();
+    const reader = page.locator('dialog.digital-pdf-lightbox[open]');
+    await expect(reader.frameLocator('iframe').locator('.page[data-loaded="true"] canvas').first()).toBeVisible();
+    const [journal] = await Promise.all([
+      page.waitForEvent('popup'),
+      reader.locator('[data-journal-pdf]').click(),
+    ]);
+    const entry = journal.locator('#reader-journal details[open] form').first();
+    await expect(entry.locator('select[name=unit]')).toHaveValue('pages');
+    await expect(entry.locator('input[name=progress]')).toHaveValue('1');
+    expect(db(`SELECT COUNT(*) FROM reader_journal WHERE libro_id=${bookId}`)).toBe('0');
+  });
   test('the public record exposes every labelled document and audio player', async ({ page }) => {
     await page.goto(`${BASE}/libro/${bookId}`);
     await expect(page.locator('.digital-attachments-list li')).toHaveCount(7);

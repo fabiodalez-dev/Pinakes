@@ -933,3 +933,23 @@ body.admin-shell main .pk-books-mobile-actions .export-btn-mobile { height: 100%
   .admin-shell .pk-desk form.pk-desk-picker { display: flex; padding-top: 1rem; }
   .admin-shell .pk-desk-picker select { flex: 1; }
 }
+
+.admin-shell .pk-paths #path-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; padding-top: 1.25rem; }
+.admin-shell .pk-paths label { display: grid; gap: .35rem; font-weight: 600; }
+.admin-shell .pk-paths #path-editor :is(textarea,input) { width: 100%; font-weight: 400; }
+.admin-shell .pk-paths textarea { border: 1px solid var(--pk-line-2); border-radius: .65rem; padding: .8rem; }
+.admin-shell .pk-paths :is(#path-error,#path-matches):empty { display: none; }
+.admin-shell .pk-paths #path-error { color: var(--workspace-accent); }
+.admin-shell .pk-paths #path-matches { max-height: 18rem; overflow: auto; }
+.admin-shell .pk-paths :is(#path-matches,#path-entries) button { background: var(--pk-soft-2); color: var(--pk-ink); padding: .4rem .8rem; min-width: 44px; }
+.admin-shell .pk-paths #path-matches button { display: block; width: 100%; text-align: left; }
+.admin-shell .pk-paths #path-entries span { display: flex; gap: .25rem; }
+.admin-shell .pk-paths :is(#path-matches,#path-entries) button:hover { background: var(--pk-soft); }
+@media (max-width: 760px) {
+  .admin-shell .pk-paths aside { max-height: 12rem; overflow: auto; }
+  .admin-shell .pk-paths .pk-desk-row { flex-wrap: wrap; }
+}
+
+/* Keep adjacent book, author and publisher links independently tappable. */
+.admin-shell #libri-table td a.line-clamp-2 { min-height: 24px; }
+.admin-shell #libri-table td .min-w-0 a:not(.line-clamp-2) { display: inline-block; line-height: 24px; }

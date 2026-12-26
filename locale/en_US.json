@@ -9693,5 +9693,14 @@
   "Spazio disponibile": "Available storage",
   "Tessera, inventario o ISBN": "Card, inventory number or ISBN",
   "Ultima attività del cron di arricchimento": "Last enrichment cron activity",
-  "Verifica configurazione": "Check configuration"
+  "Verifica configurazione": "Check configuration",
+  "Cerca per titolo o ISBN": "Search by title or ISBN",
+  "Impossibile salvare. Verifica le voci e la versione del percorso.": "Unable to save. Check the entries and the list version.",
+  "Nuovo percorso": "New reading list",
+  "Percorsi tematici": "Curated reading lists",
+  "Pubblicato": "Published",
+  "Ritira e salva come bozza": "Unpublish and save as draft",
+  "Salva bozza": "Save draft",
+  "Copia dal club": "Copy from club",
+  "Segna nel diario": "Mark in journal"
 }

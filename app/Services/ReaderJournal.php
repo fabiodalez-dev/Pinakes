@@ -14,6 +14,28 @@ final class ReaderJournal
     {
     }
 
+    /** Suggestions are private. Copying one requires a separate save in the journal. */
+    public function clubPositions(int $book): array
+    {
+        if ($book < 1 || $this->reader < 1 || !SchemaInfo::hasTable($this->db, 'bookclub_progress')) {
+            return [];
+        }
+        try {
+            $stmt = $this->db->prepare("SELECT c.name, p.percent
+                FROM bookclub_progress p JOIN bookclub_books b ON b.id=p.club_book_id
+                JOIN bookclub_clubs c ON c.id=b.club_id AND c.deleted_at IS NULL AND c.is_active=1
+                JOIN bookclub_members m ON m.club_id=b.club_id AND m.user_id=p.user_id AND m.status='active'
+                JOIN plugins pl ON pl.name='book-club' AND pl.is_active=1
+                WHERE p.user_id=? AND b.libro_id=? AND p.percent BETWEEN 0 AND 100
+                ORDER BY p.updated_at DESC, p.id DESC LIMIT 10");
+            $stmt->execute([$this->reader, $book]);
+            return $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+        } catch (\Throwable $e) {
+            \App\Support\SecureLogger::warning('Club reading suggestions unavailable');
+            return [];
+        }
+    }
+
     public function entries(int $selected = 0): array
     {
         if ($this->reader < 1 || !SchemaInfo::hasTable($this->db, 'reader_journal')) {

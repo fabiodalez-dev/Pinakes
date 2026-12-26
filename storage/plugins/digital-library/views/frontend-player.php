@@ -47,6 +47,9 @@ $bookTitle = htmlspecialchars($book['titolo'] ?? 'Audiobook', ENT_QUOTES, 'UTF-8
 
             <!-- Download Button -->
             <div class="mt-3 text-right">
+                <?php if (!empty($_SESSION['user']['id']) && !empty($book['id'])): ?>
+                <a id="journal-audio" class="ui-button btn-outline" target="_blank" rel="noopener" href="<?= htmlspecialchars(url(route_path('user_dashboard')) . '?reading=' . (int) $book['id'], ENT_QUOTES, 'UTF-8') ?>"><?= __('Segna nel diario') ?></a>
+                <?php endif ?>
                 <a href="<?= $audioUrl ?>"
                    download
                    class="ui-button btn-outline plugin-player-action plugin-player-action--download">
@@ -73,6 +76,13 @@ $bookTitle = htmlspecialchars($book['titolo'] ?? 'Audiobook', ENT_QUOTES, 'UTF-8
 </div>
 
 <script<?= csp_nonce_attr() ?>>
+const audioJournal = document.getElementById('journal-audio');
+if (audioJournal) {
+    audioJournal.addEventListener('click', () => {
+        const audio = document.querySelector('.player-digital-library audio');
+        audioJournal.hash = audio ? 'reader-journal-minutes-' + Math.floor(audio.currentTime / 60) : 'reader-journal';
+    });
+}
 // The close (x) button delegates to the toggle button, which owns the
 // open/closed state of the player.
 if (window.PinakesActions && !window.PinakesActions.has('digital-library-close-audio')) {

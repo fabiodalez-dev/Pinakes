@@ -126,6 +126,9 @@ ob_start();
                 <?php endif; ?>
             </div>
             <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px">
+            <?php if (!empty($hasPaths)): ?>
+                <a class="pk-btn pk-btn--ghost" href="<?= htmlspecialchars(url(route_path('catalog')) . '?browse=paths', ENT_QUOTES, 'UTF-8') ?>"><?= __('Percorsi tematici') ?></a>
+            <?php endif ?>
             <?php foreach (\App\Services\CatalogDirectory::labels() as $key => $label): ?>
                 <a class="pk-btn pk-btn--ghost" href="<?= htmlspecialchars(url(route_path('catalog')) . '?browse=' . $key, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?></a>
             <?php endforeach; ?>

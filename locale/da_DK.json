@@ -9693,5 +9693,14 @@
   "Spazio disponibile": "Ledig plads",
   "Tessera, inventario o ISBN": "Lånerkort, inventarnummer eller ISBN",
   "Ultima attività del cron di arricchimento": "Seneste cron-aktivitet for berigelse",
-  "Verifica configurazione": "Tjek konfiguration"
+  "Verifica configurazione": "Tjek konfiguration",
+  "Cerca per titolo o ISBN": "Søg på titel eller ISBN",
+  "Impossibile salvare. Verifica le voci e la versione del percorso.": "Kunne ikke gemme. Kontrollér poster og listeversion.",
+  "Nuovo percorso": "Ny læseliste",
+  "Percorsi tematici": "Tematiske læselister",
+  "Pubblicato": "Udgivet",
+  "Ritira e salva come bozza": "Afpublicer og gem som kladde",
+  "Salva bozza": "Gem kladde",
+  "Copia dal club": "Kopiér fra læseklub",
+  "Segna nel diario": "Markér i læsedagbog"
 }

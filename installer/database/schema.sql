@@ -1291,6 +1291,17 @@ CREATE TABLE IF NOT EXISTS `media_details` (
   CONSTRAINT `media_details_book_fk` FOREIGN KEY (`libro_id`) REFERENCES `libri` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS `curated_paths` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `title` varchar(160) NOT NULL,
+  `introduction` text NOT NULL,
+  `entries` text NOT NULL,
+  `revision` int unsigned NOT NULL DEFAULT 1,
+  `published` tinyint NOT NULL DEFAULT 0,
+  PRIMARY KEY (`id`),
+  KEY `idx_paths_published` (`published`,`title`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS `series_reviews` (
   `id` int NOT NULL AUTO_INCREMENT,
   `collana_id` int NOT NULL,

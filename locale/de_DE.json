@@ -9693,5 +9693,14 @@
   "Spazio disponibile": "Freier Speicherplatz",
   "Tessera, inventario o ISBN": "Ausweis, Inventarnummer oder ISBN",
   "Ultima attività del cron di arricchimento": "Letzte Cron-Aktivität zur Anreicherung",
-  "Verifica configurazione": "Konfiguration prüfen"
+  "Verifica configurazione": "Konfiguration prüfen",
+  "Cerca per titolo o ISBN": "Nach Titel oder ISBN suchen",
+  "Impossibile salvare. Verifica le voci e la versione del percorso.": "Speichern fehlgeschlagen. Prüfe Einträge und Version der Liste.",
+  "Nuovo percorso": "Neue Leseliste",
+  "Percorsi tematici": "Thematische Leselisten",
+  "Pubblicato": "Veröffentlicht",
+  "Ritira e salva come bozza": "Zurückziehen und als Entwurf speichern",
+  "Salva bozza": "Entwurf speichern",
+  "Copia dal club": "Vom Buchclub übernehmen",
+  "Segna nel diario": "Im Lesetagebuch markieren"
 }

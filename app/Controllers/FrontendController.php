@@ -325,6 +325,20 @@ class FrontendController
     {
         $params = $request->getQueryParams();
         $directory = $params['browse'] ?? null;
+        if ($directory === 'paths') {
+            $paths = new \App\Services\CuratedPaths($db);
+            $id = (int) filter_var($params['path'] ?? 0, FILTER_VALIDATE_INT);
+            $current = $id ? $paths->read($id) : null;
+            if (isset($params['path']) && !$current) {
+                return $response->withStatus(404)->withHeader('Cache-Control', 'no-store');
+            }
+            $all = $current ? [] : $paths->listing();
+            $container = $this->container;
+            ob_start();
+            include __DIR__ . '/../Views/frontend/paths.php';
+            $response->getBody()->write((string) ob_get_clean());
+            return $response->withHeader('Content-Type', 'text/html; charset=UTF-8')->withHeader('Cache-Control', 'no-store');
+        }
         if (is_string($directory) && isset(\App\Services\CatalogDirectory::labels()[$directory])) {
             $query = is_string($params['name'] ?? null) ? mb_substr(trim($params['name']), 0, 200) : '';
             $initial = is_string($params['initial'] ?? null) && preg_match('/^\p{L}$/uD', $params['initial']) ? $params['initial'] : '';
@@ -491,6 +505,7 @@ class FrontendController
         }
         ob_start();
         // Rendi disponibili tutte le variabili necessarie nel template
+        $hasPaths = \App\Support\SchemaInfo::hasTable($db, 'curated_paths') && $db->query('SELECT 1 FROM curated_paths WHERE published=1 LIMIT 1')->num_rows > 0;
         include __DIR__ . '/../Views/frontend/catalog.php';
         $content = ob_get_clean();
 

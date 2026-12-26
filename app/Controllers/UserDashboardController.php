@@ -103,7 +103,9 @@ class UserDashboardController
         }
 
         $selectedBook = (int) filter_var($request->getQueryParams()['reading'] ?? 0, FILTER_VALIDATE_INT);
-        $journal = (new \App\Services\ReaderJournal($db, $userId))->entries($selectedBook);
+        $diary = new \App\Services\ReaderJournal($db, $userId);
+        $journal = $diary->entries($selectedBook);
+        $clubPositions = $diary->clubPositions($selectedBook);
         $readerItems = (new \App\Services\ReaderItems($db, $userId))->entries();
         $readerError = !empty($_SESSION['reader_item_error']);
         unset($_SESSION['reader_item_error']);

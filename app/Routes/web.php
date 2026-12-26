@@ -1349,6 +1349,12 @@ return function (App $app): void {
     $app->get('/admin/desk', $desk)->add(new AdminAuthMiddleware());
     $app->post('/admin/desk', $desk)->add(new CsrfMiddleware())->add(new AdminAuthMiddleware());
 
+    $paths = function ($request, $response) use ($app) {
+        return (new \App\Controllers\CuratedPathsController())->manage($request, $response, $app->getContainer()->get('db'));
+    };
+    $app->get('/admin/books/paths', $paths)->add(new AdminAuthMiddleware());
+    $app->post('/admin/books/paths', $paths)->add(new CsrfMiddleware())->add(new AdminAuthMiddleware());
+
     // Dashboard (protected admin)
     $app->get('/admin/dashboard', function ($request, $response) use ($app) {
         $db = $app->getContainer()->get('db');

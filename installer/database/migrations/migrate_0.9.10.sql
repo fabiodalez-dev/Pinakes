@@ -20,6 +20,17 @@ EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
 
 -- Private reading history.
+CREATE TABLE IF NOT EXISTS `curated_paths` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `title` varchar(160) NOT NULL,
+  `introduction` text NOT NULL,
+  `entries` text NOT NULL,
+  `revision` int unsigned NOT NULL DEFAULT 1,
+  `published` tinyint NOT NULL DEFAULT 0,
+  PRIMARY KEY (`id`),
+  KEY `idx_paths_published` (`published`,`title`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS `series_reviews` (
   `id` int NOT NULL AUTO_INCREMENT,
   `collana_id` int NOT NULL,
@@ -94,5 +105,5 @@ CREATE TABLE IF NOT EXISTS `media_details` (
 
 -- Offer Russian on upgrades without changing existing language choices or custom dictionaries.
 INSERT INTO `languages` (`code`, `name`, `native_name`, `flag_emoji`, `is_default`, `is_active`, `translation_file`, `total_keys`, `translated_keys`, `completion_percentage`) VALUES
-('ru_RU', 'Russian', 'Русский', '🇷🇺', 0, 0, 'locale/ru_RU.json', 9695, 6709, 69.20)
+('ru_RU', 'Russian', 'Русский', '🇷🇺', 0, 0, 'locale/ru_RU.json', 9704, 6718, 69.23)
 ON DUPLICATE KEY UPDATE code = code;

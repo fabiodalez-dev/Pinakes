@@ -45,10 +45,19 @@
                 return;
             }
             var navs = container.querySelectorAll('.dt-paging nav');
-            if (navs.length < 2) {
-                return;
-            }
             Array.prototype.forEach.call(navs, function (nav) {
+                // DataTables keeps English ARIA defaults even when the controls
+                // have localized captions. Leave icon-only controls untouched.
+                var controls = nav.querySelectorAll('button[aria-label][data-dt-idx]');
+                Array.prototype.forEach.call(controls, function (button) {
+                    var caption = button.textContent.trim();
+                    if (/^(first|previous|next|last)$/.test(button.dataset.dtIdx) && /\p{L}/u.test(caption)) {
+                        button.setAttribute('aria-label', caption);
+                    }
+                });
+                if (navs.length < 2) {
+                    return;
+                }
                 var above = nav.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING;
                 nav.setAttribute('aria-label', above ? t('Paginazione sopra la tabella') : t('Paginazione sotto la tabella'));
             });

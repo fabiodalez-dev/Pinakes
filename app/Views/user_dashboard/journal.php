@@ -59,6 +59,13 @@ $seen = [];
         <label class="journal-note"><?= __('Note private') ?>
           <textarea name="note" rows="2" maxlength="4000"><?= HtmlHelper::e((string) ($entry['note'] ?? '')) ?></textarea>
         </label>
+        <?php if ($selectedBook === $bookId): ?>
+          <?php foreach (($clubPositions ?? []) as $clubPosition): ?>
+            <button type="button" class="ui-button btn-secondary" data-club-percent="<?= (int) $clubPosition['percent'] ?>">
+              <?= __('Copia dal club') ?> · <?= HtmlHelper::e($clubPosition['name']) ?> · <?= (int) $clubPosition['percent'] ?>%
+            </button>
+          <?php endforeach ?>
+        <?php endif ?>
         <button type="submit" class="ui-button btn-primary"><?= __('Salva') ?></button>
         <?php if (in_array($entry['state'], ['finished', 'stopped'], true)): ?>
           <button type="submit" name="action" value="restart" class="ui-button btn-secondary"><?= __('Ricomincia') ?></button>
@@ -100,5 +107,19 @@ document.querySelectorAll('#reader-journal select[name=unit]').forEach(function 
     pos.required = original !== unit.value && pos.defaultValue !== '';
     pos.focus();
   });
+  function suggest(measure, value) {
+    unit.value = measure;
+    unit.dispatchEvent(new Event('change'));
+    pos.value = value;
+    pos.focus();
+  }
+  unit.form.querySelectorAll('[data-club-percent]').forEach(button => {
+    button.addEventListener('click', () => suggest('percent', button.dataset.clubPercent));
+  });
+  const position = /^#reader-journal-(pages|minutes)-(\d{1,6})$/.exec(location.hash);
+  if (position && unit.form.closest('details').open) {
+    suggest(position[1], position[2]);
+    history.replaceState(null, '', location.pathname + location.search + '#reader-journal');
+  }
 });
 </script>

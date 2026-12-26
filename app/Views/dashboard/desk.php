@@ -12,6 +12,7 @@ $location = static fn(string $name, int $number = 1, int $site = 0): string =>
   <a class="pk-desk-open" href="<?= htmlspecialchars(url('/admin/dashboard'), ENT_QUOTES, 'UTF-8') ?>">← <?= __('Dashboard') ?></a>
   <div class="pk-desk-head">
     <h1><?= HtmlHelper::e($pageTitle) ?></h1>
+    <a class="pk-desk-open" href="<?= htmlspecialchars(url('/admin/books/paths'), ENT_QUOTES, 'UTF-8') ?>"><?= __('Percorsi tematici') ?> →</a>
     <form method="post" action="<?= htmlspecialchars(url('/admin/desk'), ENT_QUOTES, 'UTF-8') ?>">
       <input type="hidden" name="csrf_token" value="<?= HtmlHelper::e(Csrf::ensureToken()) ?>">
       <input type="search" name="code" maxlength="80" autocomplete="off" required aria-label="<?= HtmlHelper::e(__('Tessera, inventario o ISBN')) ?>" placeholder="<?= HtmlHelper::e(__('Tessera, inventario o ISBN')) ?>" value="<?= HtmlHelper::e($code) ?>">
