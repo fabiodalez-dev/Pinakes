@@ -224,9 +224,10 @@ final class StaffContentOpenApi
                     ])),
                     '502' => O::err('`cover_download_failed`: a source answered but the image could not be fetched.'),
                 ] + O::notFound(), ['parameters' => [O::path('id', 'Book id')]])],
-                '/staff/covers/sync' => ['post' => O::op($t, 'staffSyncCovers', 'Fetch every missing cover (synchronous, up to 10 minutes; 1 per 2 minutes)', [
-                    '200' => O::ok('Totals.', O::object(['synced' => ['type' => 'integer'], 'skipped' => ['type' => 'integer'], 'errors' => ['type' => 'integer'], 'total' => ['type' => 'integer']])),
-                ])],
+                '/staff/covers/sync' => ['post' => O::op($t, 'staffSyncCovers', 'Sync up to five missing covers per call (1 per 2 minutes)', [
+                    '200' => O::ok('Batch totals. Continue with next_after until null, even when total is zero.', O::object(['synced' => ['type' => 'integer'], 'skipped' => ['type' => 'integer'], 'errors' => ['type' => 'integer'], 'total' => ['type' => 'integer'], 'next_after' => O::nullable('integer')])),
+                    '422' => O::err('Invalid cursor.'),
+                ], ['parameters' => [O::query('after', 'integer', 'Last scanned book ID, initially zero.')]])],
                 '/staff/enrich' => ['get' => O::op($t, 'staffEnrich', 'Bulk enrichment statistics and the cron switch', [
                     '200' => O::ok('Overview.', O::object([
                         'stats' => O::object(['total_with_isbn' => ['type' => 'integer'], 'missing_cover' => ['type' => 'integer'], 'missing_description' => ['type' => 'integer'], 'pending' => ['type' => 'integer']]),

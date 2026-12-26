@@ -4132,7 +4132,7 @@ class LibriController
     /**
      * Sync book covers using scraping plugins (Open Library, Scraper Pro, Scraper API)
      */
-    public function syncCovers(Request $request, Response $response, mysqli $db): Response
+    public function syncCovers(Request $request, Response $response, mysqli $db, ?callable $download = null): Response
     {
         set_time_limit(600); // 10 minutes max
         // The route marks itself as the top-level HTTP request: release the
@@ -4144,111 +4144,60 @@ class LibriController
             session_write_close();
         }
 
-        $synced = 0;
-        $skipped = 0;
-        $errors = 0;
-
-        // Find all books with ISBN but without LOCAL cover (missing, placeholder, or remote URL).
-        // The SQL filter catches the obvious cases (NULL, empty, placeholder, http://...);
-        // an additional filesystem check below catches the trickier case of a DB
-        // column pointing to a local path whose file has been deleted/lost.
-        $query = "SELECT id, isbn13, isbn10, titolo, copertina_url
-                  FROM libri
-                  WHERE (isbn13 IS NOT NULL AND isbn13 != '' OR isbn10 IS NOT NULL AND isbn10 != '')
-                    AND deleted_at IS NULL
-                  ORDER BY id DESC";
-
-        $result = $db->query($query);
-        $books = [];
-        // Resolve covers dir once. realpath() returns false if the directory
-        // doesn't exist yet (fresh install before any cover was downloaded);
-        // in that case any local cover_url is unreachable, so every book
-        // with a non-remote URL becomes a re-fetch candidate — exactly what
-        // we want on first sync.
-        $baseDir = realpath($this->getCoversUploadPath());
-        while ($row = $result->fetch_assoc()) {
-            $url = (string) ($row['copertina_url'] ?? '');
-            $needsCover = $url === ''
-                || strpos($url, 'placeholder.jpg') !== false
-                || preg_match('#^https?://#i', $url) === 1;
-            if (!$needsCover) {
-                // Has a local cover_url — verify the file actually exists AND
-                // resolves inside $baseDir (defence-in-depth: basename() already
-                // strips path components, realpath()+str_starts_with() catches
-                // any symlink that points outside the covers dir).
-                if ($baseDir === false) {
-                    $needsCover = true; // covers dir gone → treat all as missing
-                } else {
-                    $candidate = $baseDir . DIRECTORY_SEPARATOR . basename($url);
-                    $resolved  = realpath($candidate);
-                    if ($resolved === false
-                        || !str_starts_with($resolved, $baseDir . DIRECTORY_SEPARATOR)
-                        || !is_file($resolved)
-                    ) {
-                        $needsCover = true;
-                    }
-                }
-            }
-            if ($needsCover) {
-                $books[] = $row;
-            }
+        $after = filter_var($request->getQueryParams()['after'] ?? 0, FILTER_VALIDATE_INT);
+        if ($after === false || $after < 0) {
+            $response->getBody()->write('{"success":false}');
+            return $response->withHeader('Content-Type', 'application/json')->withStatus(422);
         }
 
-        error_log("[Cover Sync] Found " . count($books) . " books without covers");
-
-        $coverController = new \App\Controllers\CoverController();
-
-        foreach ($books as $book) {
-            $isbn = $book['isbn13'] ?: $book['isbn10'];
-
-            if (!$isbn) {
-                $skipped++;
+        // Scan a bounded window, including rows with stale local paths. An
+        // unanswered ISBN still advances the cursor, so it cannot starve the rest.
+        $stmt = $db->prepare("SELECT id, isbn13, isbn10, copertina_url FROM libri
+            WHERE (COALESCE(isbn13, '') <> '' OR COALESCE(isbn10, '') <> '')
+              AND id > ? AND deleted_at IS NULL ORDER BY id LIMIT 501");
+        $stmt->execute([$after]);
+        $rows = $stmt->get_result();
+        $download ??= static function (string $isbn): string {
+            $image = \App\Support\ScrapingService::scrapeBookCover($isbn, 3)['image'] ?? '';
+            return $image === '' ? '' : (new CoverController())->downloadFromUrl($image)['file_url'];
+        };
+        $started = microtime(true);
+        $synced = $skipped = $errors = $attempts = $scanned = 0;
+        $next = null;
+        while ($book = $rows->fetch_assoc()) {
+            if ($scanned >= 500 || $attempts >= 5 || ($scanned && microtime(true) - $started >= 15)) {
+                $next = $after;
+                break;
+            }
+            $after = (int) $book['id'];
+            $scanned++;
+            if (\App\Support\LocalCover::available((string) $book['copertina_url'])) {
                 continue;
             }
-
-            try {
-                error_log("[Cover Sync] Attempting to scrape cover for book ID {$book['id']}, ISBN: $isbn");
-
-                // Use scraping controller to get book data
-                $scrapedData = $this->scrapeBookCover($isbn);
-
-                if (!empty($scrapedData['image'])) {
-                    // Download cover locally, never store remote URLs
-                    try {
-                        $coverData = $coverController->downloadFromUrl($scrapedData['image']);
-
-                        if (!empty($coverData['file_url'])) {
-                            $stmt = $db->prepare("UPDATE libri SET copertina_url = ? WHERE id = ? AND deleted_at IS NULL");
-                            $stmt->bind_param('si', $coverData['file_url'], $book['id']);
-                            $stmt->execute();
-                            $stmt->close();
-
-                            // Cover is in the cached book-detail DTO / catalog rows
-                            // (#387). Defer collapses the whole bulk sync into a
-                            // single invalidation at shutdown.
-                            \App\Support\ContentCache::deferBooksChanged();
-
-                            $synced++;
-                            error_log("[Cover Sync] Cover downloaded for book ID {$book['id']}: {$coverData['file_url']}");
-                        } else {
-                            $errors++;
-                            error_log("[Cover Sync] Cover download returned empty for book ID {$book['id']}");
-                        }
-                    } catch (\Throwable $e) {
-                        $errors++;
-                        error_log("[Cover Sync] Cover download failed for book ID {$book['id']}: " . $e->getMessage());
-                    }
-                } else {
-                    $errors++;
-                    error_log("[Cover Sync] No cover found for book ID {$book['id']}, ISBN: $isbn");
-                }
-
-                // Rate limiting: wait 2 seconds between requests
+            if ($attempts++ > 0) {
                 sleep(2);
-
+            }
+            try {
+                $isbn = (string) ($book['isbn13'] ?: $book['isbn10']);
+                $file = $download($isbn);
+                if ($file === '') {
+                    $errors++;
+                    continue;
+                }
+                // A manual edit, even one made while downloading, takes priority.
+                $update = $db->prepare('UPDATE libri SET copertina_url = ? WHERE id = ? AND deleted_at IS NULL
+                    AND BINARY copertina_url <=> BINARY ? AND isbn13 <=> ? AND isbn10 <=> ?');
+                $update->execute([$file, $after, $book['copertina_url'], $book['isbn13'], $book['isbn10']]);
+                if ($update->affected_rows !== 1) {
+                    $this->deleteLocalCoverFile($file);
+                    $skipped++;
+                    continue;
+                }
+                \App\Support\ContentCache::deferBooksChanged();
+                $synced++;
             } catch (\Throwable $e) {
                 $errors++;
-                error_log("[Cover Sync] Error scraping book ID {$book['id']}: " . $e->getMessage());
+                \App\Support\SecureLogger::error('Cover sync failed', ['book_id' => $after, 'exception' => get_class($e)]);
             }
         }
 
@@ -4257,20 +4206,11 @@ class LibriController
             'synced' => $synced,
             'skipped' => $skipped,
             'errors' => $errors,
-            'total' => count($books)
-        ]));
+            'total' => $attempts,
+            'next_after' => $next,
+        ], JSON_THROW_ON_ERROR));
 
         return $response->withHeader('Content-Type', 'application/json');
-    }
-
-    /**
-     * Scrape book cover from online services
-     * Uses centralized scraping service with hooks system
-     */
-    private function scrapeBookCover(string $isbn): array
-    {
-        // Use centralized scraping service for cover only
-        return \App\Support\ScrapingService::scrapeBookCover($isbn, 3);
     }
 
     /**

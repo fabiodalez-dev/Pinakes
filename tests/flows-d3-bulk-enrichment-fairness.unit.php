@@ -281,6 +281,30 @@ try {
     }
 }
 
+// The synchronous cover API must advance past failed lookups, and a
+// librarian's change between lookup and write must win.
+$last = (int) $db->query('SELECT MAX(id) FROM libri WHERE deleted_at IS NULL')->fetch_row()[0];
+$ids = [];
+foreach (range(1, 6) as $i) {
+    $ids[] = $mkBook("Cover batch $i", ['isbn13' => '978999611001' . $i]);
+}
+$download = static function (string $isbn) use ($db, $ids): string {
+    if ($isbn === '9789996110011') {
+        $db->query("UPDATE libri SET copertina_url = 'manual.jpg' WHERE id = {$ids[0]} AND deleted_at IS NULL");
+        return 'stale.jpg';
+    }
+    return $isbn === '9789996110016' ? 'final.jpg' : '';
+};
+$sync = static fn ($value) => (new App\Controllers\LibriController())->syncCovers(
+    $request->withQueryParams(['after' => $value]), new Slim\Psr7\Response(), $db, $download
+);
+$check($sync(-1)->getStatusCode() === 422, 'negative cover cursor rejected');
+$first = json_decode((string) $sync($last)->getBody(), true);
+$check($first['total'] === 5 && $first['next_after'] === $ids[4], 'bounded cover batch advances past failed sources');
+$check($first['skipped'] === 1 && $book($ids[0])['copertina_url'] === 'manual.jpg', 'cover sync preserves a concurrent edit');
+$second = json_decode((string) $sync($first['next_after'])->getBody(), true);
+$check($second['total'] === 1 && $second['next_after'] === null && $book($ids[5])['copertina_url'] === 'final.jpg', 'resuming downloads the final cover exactly once');
+
 $sandbox['drop']();
 echo PHP_EOL . "{$passed} passed, {$failed} failed" . PHP_EOL;
 exit($failed === 0 ? 0 : 1);

@@ -92,8 +92,12 @@ final class StaffCoversController
     {
         try {
             $db = $this->db;
+            $after = filter_var($request->getQueryParams()['after'] ?? 0, FILTER_VALIDATE_INT);
+            if ($after === false || $after < 0) {
+                return ResponseEnvelope::error($response, 'validation_error', __('Valore non valido.'), 422, ['field' => 'after']);
+            }
             $outcome = Delegation::run(static fn (): ResponseInterface => (new LibriController())->syncCovers(
-                Delegation::request('POST', '/admin/books/sync-covers'),
+                Delegation::request('POST', '/admin/books/sync-covers', [], ['after' => $after]),
                 new SlimResponse(),
                 $db
             ));
@@ -106,6 +110,7 @@ final class StaffCoversController
                 'skipped' => (int) ($outcome->json['skipped'] ?? 0),
                 'errors'  => (int) ($outcome->json['errors'] ?? 0),
                 'total'   => (int) ($outcome->json['total'] ?? 0),
+                'next_after' => $outcome->json['next_after'] ?? null,
             ]);
         } catch (\Throwable $e) {
             return $this->fail($response, 'cover sync', $e);
@@ -210,20 +215,9 @@ final class StaffCoversController
         if (!$result instanceof \mysqli_result) {
             throw new \RuntimeException('missing covers query failed');
         }
-        $baseDir = realpath(dirname(__DIR__, 5) . '/public/uploads/copertine');
         $out = [];
         while (($row = $result->fetch_assoc()) !== null) {
-            $url = (string) ($row['copertina_url'] ?? '');
-            $needs = $url === '' || str_contains($url, 'placeholder.jpg') || preg_match('#^https?://#i', $url) === 1;
-            if (!$needs) {
-                if ($baseDir === false) {
-                    $needs = true;
-                } else {
-                    $resolved = realpath($baseDir . DIRECTORY_SEPARATOR . basename($url));
-                    $needs = $resolved === false || !str_starts_with($resolved, $baseDir . DIRECTORY_SEPARATOR) || !is_file($resolved);
-                }
-            }
-            if ($needs) {
+            if (!\App\Support\LocalCover::available((string) ($row['copertina_url'] ?? ''))) {
                 $isbn = trim((string) ($row['isbn13'] ?? ''));
                 $out[] = [
                     'id'     => (int) $row['id'],
