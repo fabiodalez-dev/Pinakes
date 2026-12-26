@@ -104,6 +104,11 @@
             table.__pkPageScroll = true;
             labelPagers(table);
             var $table = $(table);
+            // DataTables replaces the controls on redraw and column sizing.
+            // Keep this separate from the one-shot page-scroll handlers.
+            $table.on('draw.dt.pkLabels column-sizing.dt.pkLabels', function (e) {
+                if (e.target === table) labelPagers(table);
+            });
             $table.on('page.dt', function (e, settings) {
                 if (e.target !== table) {
                     return;
