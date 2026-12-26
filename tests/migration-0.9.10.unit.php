@@ -12,7 +12,7 @@ declare(strict_types=1);
  *
  * The sandbox (E2E_MIG_DB, default "<DB_NAME>_migtest_isbnset") is created if
  * missing; only its `libri` table is dropped, never the database.
- * Run: php tests/migration-0.9.10-isbn-set.unit.php
+ * Run: php tests/migration-0.9.10.unit.php
  */
 
 $t = require __DIR__ . '/helpers/flows-review-d3.php';
