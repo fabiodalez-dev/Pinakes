@@ -340,8 +340,13 @@ unset($workspaceHeader);
           </div>
           <div class="text-base text-gray-600">
             <i class="fas fa-barcode text-gray-400 mr-2"></i>
+            <?php if (empty($libro['isbn13']) && empty($libro['isbn10']) && !empty($libro['isbn_set'])): ?>
+            <span class="font-medium"><?= __("ISBN dell'opera completa") ?>:</span>
+            <?php echo App\Support\HtmlHelper::e($libro['isbn_set']); ?>
+            <?php else: ?>
             <span class="font-medium"><?= __("ISBN") ?>:</span>
             <?php echo App\Support\HtmlHelper::e(($libro['isbn13'] ?? '') ?: ($libro['isbn10'] ?? __('Non specificato'))); ?>
+            <?php endif; ?>
           </div>
           <?php if (!empty($libro['issn'])): ?>
           <div class="text-base text-gray-600">
@@ -473,6 +478,22 @@ unset($workspaceHeader);
             <div>
               <dt class="text-xs uppercase text-gray-500"><?= __("EAN") ?></dt>
               <dd class="text-gray-900 font-medium"><?php echo App\Support\HtmlHelper::e($libro['ean']); ?></dd>
+            </div>
+            <?php endif; ?>
+            <?php if (!empty($libro['isbn_set'])): ?>
+            <div>
+              <dt class="text-xs uppercase text-gray-500"><?= __("ISBN dell'opera completa") ?></dt>
+              <dd class="text-gray-900 font-medium" data-isbn-set><?php echo App\Support\HtmlHelper::e($libro['isbn_set']); ?></dd>
+            </div>
+            <?php endif; ?>
+            <?php if (!empty($setVolumes)): ?>
+            <div>
+              <dt class="text-xs uppercase text-gray-500"><?= __("Altri volumi con lo stesso ISBN") ?></dt>
+              <?php foreach ($setVolumes as $setVolume): ?>
+              <dd class="text-gray-900 font-medium" data-set-volume="<?= (int) $setVolume['id'] ?>">
+                <a href="<?= htmlspecialchars(url('/admin/books/' . (int) $setVolume['id']), ENT_QUOTES, 'UTF-8') ?>" class="text-gray-900 hover:text-gray-600 hover:underline font-semibold"><?php echo App\Support\HtmlHelper::e(trim(($setVolume['numero_serie'] ?? '') . ' ' . $setVolume['titolo'])); ?></a>
+              </dd>
+              <?php endforeach; ?>
             </div>
             <?php endif; ?>
             <?php if (!empty($libro['edizione'])): ?>

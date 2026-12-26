@@ -921,6 +921,8 @@ class FrontendController
         $book = $detail['book'];
         $authors = $detail['authors'];
         $seriesBooks = $detail['seriesBooks'];
+        // A page cached by the previous version has no such key.
+        $setBooks = $detail['setBooks'] ?? [];
         $related_books = $detail['related_books'];
 
         // Series/collection name shown by the "Nella stessa collana" heading.
@@ -1155,6 +1157,7 @@ class FrontendController
      *
      * @return array{book: array<string, mixed>, authors: array<int, array<string, mixed>>,
      *               seriesBooks: array<int, array<string, mixed>>,
+     *               setBooks?: list<array<string, mixed>>,
      *               related_books: array<int, array<string, mixed>>}|null
      */
     private function buildBookDetailStatic(mysqli $db, int $book_id): ?array
@@ -1278,6 +1281,14 @@ class FrontendController
             }
         }
 
+        // Other volumes sold under the same ISBN (#427), without those the
+        // series section already lists
+        $inSeries = array_map('intval', array_column($seriesBooks, 'id'));
+        $setBooks = array_values(array_filter(
+            \App\Support\SharedIsbn::setOf($db, $book, true)['others'],
+            static fn (array $row): bool => !in_array((int) $row['id'], $inSeries, true)
+        ));
+
         // Get related books (pass seriesBooks to avoid duplicate collana query)
         $related_books = $this->getRelatedBooks($db, $book_id, $book, $authors, $seriesBooks);
 
@@ -1285,6 +1296,7 @@ class FrontendController
             'book' => $this->stripSharedCacheFields($book),
             'authors' => $authors,
             'seriesBooks' => $seriesBooks,
+            'setBooks' => $setBooks,
             'related_books' => array_map(
                 fn (array $row): array => $this->stripSharedCacheFields($row),
                 $related_books

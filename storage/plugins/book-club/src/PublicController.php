@@ -398,15 +398,26 @@ class PublicController extends BaseController
         if (mb_strlen($q) < 2) {
             return $this->json($response, ['results' => []]);
         }
-        $results = [];
-        foreach ($this->repo->searchCatalog($q) as $book) {
-            $results[] = [
-                'id' => (int) $book['id'],
-                'label' => $book['titolo'] . ($book['autori'] ? ' — ' . $book['autori'] : '')
-                    . ($book['anno_pubblicazione'] ? ' (' . $book['anno_pubblicazione'] . ')' : ''),
-            ];
-        }
-        return $this->json($response, ['results' => $results]);
+        return $this->json($response, ['results' => self::bookChoices($this->repo->searchCatalog($q))]);
+    }
+
+    /**
+     * The books of the picker. Two volumes with one title, author and year are told
+     * apart by their number in the series.
+     *
+     * @param list<array<string, mixed>> $books
+     * @return list<array{id: int, label: string}>
+     */
+    private static function bookChoices(array $books): array
+    {
+        $label = static fn (array $book, string $volume = ''): string => $book['titolo'] . $volume . ($book['autori'] ? ' — ' . $book['autori'] : '')
+            . ($book['anno_pubblicazione'] ? ' (' . $book['anno_pubblicazione'] . ')' : '');
+        $seen = array_count_values(array_map(static fn (array $book): string => $label($book), $books));
+        return array_map(static function (array $book) use ($label, $seen): array {
+            $number = trim((string) ($book['numero_serie'] ?? ''));
+            $volume = $seen[$label($book)] > 1 && $number !== '' ? ', ' . sprintf(__('vol. %s'), $number) : '';
+            return ['id' => (int) $book['id'], 'label' => $label($book, $volume)];
+        }, $books);
     }
 
     /**

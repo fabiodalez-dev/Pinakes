@@ -9489,10 +9489,19 @@
   "Solo in catalogo": "Solo in catalogo",
   "Solo desiderati": "Solo desiderati",
   "Colonne predefinite": "Colonne predefinite",
+  "ISBN dell'opera completa": "ISBN dell'opera completa",
+  "Altri volumi con lo stesso ISBN": "Altri volumi con lo stesso ISBN",
+  "Questo codice è l'ISBN di un'opera in più volumi già in catalogo.": "Questo codice è l'ISBN di un'opera in più volumi già in catalogo.",
+  "ISBN dell'opera completa non valido: servono 10 o 13 cifre, oppure le cifre del codice a barre.": "ISBN dell'opera completa non valido: servono 10 o 13 cifre, oppure le cifre del codice a barre.",
+  "Solo per opere in più volumi vendute con un unico ISBN: scrivilo qui in ogni volume. Lascia vuoto per tutti gli altri libri.": "Solo per opere in più volumi vendute con un unico ISBN: scrivilo qui in ogni volume. Lascia vuoto per tutti gli altri libri.",
+  "Oppure è un volume diverso, venduto con lo stesso ISBN? Avrà una scheda, copie e prestiti suoi.": "Oppure è un volume diverso, venduto con lo stesso ISBN? Avrà una scheda, copie e prestiti suoi.",
+  "È un altro volume della stessa opera": "È un altro volume della stessa opera",
+  "Riga non importata: più volumi del catalogo hanno questo ISBN e la riga non dice quale. Indica il titolo del volume o il numero di serie.": "Riga non importata: più volumi del catalogo hanno questo ISBN e la riga non dice quale. Indica il titolo del volume o il numero di serie.",
   "Authority completati con i dati del file: %d.": "Authority completati con i dati del file: %d.",
   "Le unità sono state importate, ma un altro import sta modificando la gerarchia: ripeti l'import per collegarle alle unità superiori.": "Le unità sono state importate, ma un altro import sta modificando la gerarchia: ripeti l'import per collegarle alle unità superiori.",
   "La gerarchia è in corso di modifica da un'altra operazione: riprova tra qualche secondo.": "La gerarchia è in corso di modifica da un'altra operazione: riprova tra qualche secondo.",
   "Unità eliminata durante l'import: il collegamento non è stato impostato.": "Unità eliminata durante l'import: il collegamento non è stato impostato.",
   "Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.": "Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.",
-  "Avvisi sull'importazione": "Avvisi sull'importazione"
+  "Avvisi sull'importazione": "Avvisi sull'importazione",
+  "ISBN dell'opera completa non salvato: il database non è ancora aggiornato. Completa l'aggiornamento e riprova.": "ISBN dell'opera completa non salvato: il database non è ancora aggiornato. Completa l'aggiornamento e riprova."
 }

@@ -501,6 +501,7 @@ final class CatalogController
                 'isbn13'             => $this->nullableString($book['isbn13'] ?? null),
                 'isbn10'             => $this->nullableString($book['isbn10'] ?? null),
                 'ean'                => $this->nullableString($book['ean'] ?? null),
+                ...($this->nullableString($book['isbn_set'] ?? null) !== null ? ['isbn_set' => $this->nullableString($book['isbn_set'])] : []),
                 'media_type'         => $this->nullableString($book['tipo_media'] ?? null),
                 'format'             => $this->nullableString($book['formato'] ?? null),
                 'series'             => $this->nullableString($book['collana'] ?? null),

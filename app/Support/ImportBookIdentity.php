@@ -11,6 +11,9 @@ namespace App\Support;
  */
 trait ImportBookIdentity
 {
+    /** @param array<string, mixed> $data */
+    abstract private function findExistingBook(\mysqli $db, array $data): ?int;
+
     /**
      * Whether the row and the catalogue book both carry identifiers and none
      * of them is shared: another edition, which an id found in the file
@@ -162,6 +165,124 @@ trait ImportBookIdentity
             }
         }
         return $identifiedToo && count($withIdentifier) === 1 && !isset($exclude[$withIdentifier[0]]) ? $withIdentifier[0] : null;
+    }
+
+    /**
+     * The volume a row of a set is about: by an identifier of its own when it has
+     * one, else by title and series number among the volumes with that ISBN, else
+     * a book of the catalogue that was recorded without it and joins the set now.
+     *
+     * @param array<string, mixed> $data
+     * @param bool $foreignId the id of the row is another program's
+     * @param array<int, true> $written the books this import has created
+     */
+    private function findVolume(\mysqli $db, array $data, string $setCode, bool $foreignId = false, array $written = []): ?int
+    {
+        $own = $data;
+        $own['id'] = $own['external_id'] = null;
+        $own['titolo'] = '';
+        foreach (SharedIsbn::ownColumnsWith($data, $setCode) as $column) {
+            $own[$column] = null;
+        }
+        $byOwn = self::hasIdentifier($own) ? $this->findExistingBook($db, $own) : null;
+        if ($byOwn !== null && $this->codeOfAnotherVolume($db, $data, $byOwn, $written) !== null) {
+            $byOwn = null; // a second code the volumes of the file share: not this one's
+        }
+        return $byOwn
+            ?? SetVolumeRow::volume($db, $data, $setCode, $foreignId)
+            ?? $this->bookJoiningSet($db, $data, $setCode, $foreignId);
+    }
+
+    /**
+     * The book the row names by id and title, or the one without identifiers that
+     * has its title and first author: until now a volume could only be recorded
+     * without the ISBN of the set.
+     *
+     * @param array<string, mixed> $data
+     * @throws \RuntimeException when more than one book could be the one
+     */
+    private function bookJoiningSet(\mysqli $db, array $data, string $setCode, bool $foreignId): ?int
+    {
+        $title = trim((string) ($data['titolo'] ?? ''));
+        $load = static function (int $id) use ($db): ?array {
+            $stmt = $db->prepare('SELECT id, titolo, isbn13, isbn10, ean, isbn_set, numero_serie FROM libri WHERE id = ? AND deleted_at IS NULL LIMIT 1');
+            $stmt->bind_param('i', $id);
+            $stmt->execute();
+            $book = $stmt->get_result()->fetch_assoc();
+            $stmt->close();
+            return is_array($book) ? $book : null;
+        };
+        foreach (['id' => !$foreignId, 'external_id' => false] as $column => $ours) {
+            $id = trim((string) ($data[$column] ?? ''));
+            $book = ctype_digit($id) ? $load((int) $id) : null;
+            if ($book !== null && (self::sameTitle((string) $book['titolo'], $title) || ($ours && $title === ''))
+                && SetVolumeRow::mayJoin($db, $data, $book, $setCode, $ours)) {
+                return (int) $book['id'];
+            }
+        }
+        $found = [];
+        $firstAuthor = trim((string) (preg_split('/[;|]/', (string) ($data['autori'] ?? '')) ?: [''])[0]);
+        foreach ($this->booksByTitleAndAuthor($db, $title, $firstAuthor) as $row) {
+            $book = self::hasIdentifier($row) ? null : $load((int) $row['id']);
+            if ($book !== null && SetVolumeRow::mayJoin($db, $data, $book, $setCode, false)) {
+                $found[(int) $book['id']] = SetVolumeRow::sameNumber($data, $book);
+            }
+        }
+        $numbered = array_filter($found);
+        $found = $numbered !== [] ? $numbered : $found;
+        if (count($found) > 1) {
+            throw new \RuntimeException(SetVolumeRow::ambiguousMessage());
+        }
+        return array_key_first($found);
+    }
+
+    /**
+     * The ISBN of the set the row belongs to: SetVolumeRow::code(), or the one it
+     * shares with a volume this import has already created. To be asked before the
+     * transaction starts, so that the lock of the set is held from then on.
+     *
+     * @param array<string, mixed> $data
+     * @param array<int, true> $written the books this import has created
+     */
+    private function setCodeOfRow(\mysqli $db, array $data, array $written): ?string
+    {
+        $code = SetVolumeRow::code($db, $data);
+        if ($code !== null || $written === [] || trim((string) ($data['collana'] ?? '')) === ''
+            || trim((string) ($data['numero_serie'] ?? '')) === '' || !self::hasIdentifier($data)) {
+            return $code;
+        }
+        $bookId = $this->findExistingBook($db, $data);
+        return $bookId !== null ? $this->codeOfAnotherVolume($db, $data, $bookId, $written) : null;
+    }
+
+    /**
+     * Two rows of the same file with one ISBN, in the same series with two
+     * numbers, are two volumes of a set and not the same book twice: the ISBN
+     * they share, or null.
+     *
+     * @param array<string, mixed> $data
+     * @param array<int, true> $written the books this import has created
+     */
+    private function codeOfAnotherVolume(\mysqli $db, array $data, int $bookId, array $written): ?string
+    {
+        if (!isset($written[$bookId]) || !SharedIsbn::available($db)) {
+            return null;
+        }
+        $stmt = $db->prepare('SELECT isbn13, isbn10, ean, collana, numero_serie FROM libri WHERE id = ? AND deleted_at IS NULL LIMIT 1');
+        $stmt->bind_param('i', $bookId);
+        $stmt->execute();
+        $book = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
+        if (!is_array($book) || !SetVolumeRow::twoVolumes($data, $book)) {
+            return null;
+        }
+        foreach (['isbn13', 'isbn10', 'ean'] as $column) {
+            $code = SharedIsbn::canonical((string) ($data[$column] ?? ''));
+            if ($code !== null && SharedIsbn::ownColumnsWith($book, $code) !== []) {
+                return $code;
+            }
+        }
+        return null;
     }
 
     /** @param array<string, mixed> $record a row of the file or a book */
