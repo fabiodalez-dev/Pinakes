@@ -246,12 +246,18 @@ $check((int) $other->query("SELECT IS_FREE_LOCK({$lock})")->fetch_row()[0] === 1
 
 echo "I. A password reset that began while the plugin was off\n";
 $loaded = new \ReflectionProperty(\App\Support\PluginManager::class, 'loadedThisRequest');
-$reset = static function (array $known) use ($db, $anna, $loaded): string {
+$reset = static function (array $known, array $fields = []) use ($db, $anna, $loaded): string {
     $loaded->setValue(null, $known);
+    // The hooks of a new request: those of the plugins it has loaded.
+    $hooks = new HookManager($db);
+    if ($known === []) {
+        $hooks->setPluginsLoadedRuntime();
+    }
+    \App\Support\Hooks::init($hooks);
     $token = bin2hex(random_bytes(16));
     $db->query("UPDATE utenti SET token_reset_password = '" . hash('sha256', $token) . "', data_token_reset = UTC_TIMESTAMP() + INTERVAL 1 HOUR WHERE id = {$anna[0]}");
     $request = (new \Slim\Psr7\Factory\ServerRequestFactory())->createServerRequest('POST', '/reset-password')
-        ->withParsedBody(['token' => $token, 'password' => 'Str0ngPassword', 'password_confirm' => 'Str0ngPassword']);
+        ->withParsedBody($fields + ['token' => $token, 'password' => 'Str0ngPassword', 'password_confirm' => 'Str0ngPassword']);
     $location = (new \App\Controllers\PasswordController())->reset($request, (new \Slim\Psr7\Factory\ResponseFactory())->createResponse(), $db)->getHeaderLine('Location');
     $loaded->setValue(null, null);
     return $location;
@@ -259,7 +265,8 @@ $reset = static function (array $known) use ($db, $anna, $loaded): string {
 $password = static fn (): string => (string) $db->query("SELECT password FROM utenti WHERE id = {$anna[0]}")->fetch_row()[0];
 $before = $password();
 $check(str_contains($reset([]), 'error=server') && $password() === $before, 'turned on in the meantime: the reset is undone, and the page asks again');
-$check(str_contains($reset([$pluginId]), 'reset=1') && $password() !== $before, 'with the plugin loaded it goes through');
+$check(str_contains($reset([$pluginId]), 'error=server') && $password() === $before, 'with the plugin loaded, a page that did not offer to unlink is refused by the plugin');
+$check(str_contains($reset([$pluginId], ['close_access_offered' => ['oidc-login']]), 'reset=1') && $password() !== $before, 'and one that did goes through');
 $manager->deactivatePlugin($pluginId);
 $check(str_contains($reset([]), 'reset=1'), 'and so it does with the plugin off');
 $db->begin_transaction();
@@ -286,8 +293,74 @@ $manager->deactivatePlugin($pluginId);
 $db->query('DROP TRIGGER saved_meanwhile');
 $check($type($carla[0]) === 'standard', 'the last choice decides what happens to the types', $type($carla[0]));
 $source = (string) file_get_contents(dirname(__DIR__) . '/storage/plugins/oidc-login/OidcLoginPlugin.php');
-$check(preg_match('/function unlink\(Response.+?lockActive\(\).+?getSettings\(\)/s', $source) === 1, 'so it does when the owner unlinks');
+preg_match('/function unlink\(Response.+?\n    }\n/s', $source, $body);
+$check(preg_match('/lockActive\(\).+?getSettings\(\)/s', $body[0] ?? '') === 1 && substr_count($body[0], 'getSettings()') === 1, 'so it does when the owner unlinks');
 $other->close();
+
+echo "K. Off, with types kept\n";
+$kept = static function (int $id, string $own = 'standard') use ($db): void {
+    $db->query("UPDATE utenti SET tipo_utente = 'staff' WHERE id = {$id}");
+    $db->query("INSERT INTO oidc_accounts (user_id, granted_role, own_role) VALUES ({$id}, 'staff', '{$own}') ON DUPLICATE KEY UPDATE granted_role = 'staff', own_role = '{$own}'");
+};
+$manager->activatePlugin($pluginId);
+$save(A, ['on_group_loss' => 'keep']);
+$kept($carla[0]);
+$manager->deactivatePlugin($pluginId);
+$check($type($carla[0]) === 'staff' && $save(A, ['on_group_loss' => 'keep']) === null && $type($carla[0]) === 'staff', 'they stay while the setting says so');
+$check($save(A) === null && $type($carla[0]) === 'standard', 'saved with the other choice while off, they go: the group on the list gives nothing now', $type($carla[0]));
+$kept($carla[0]);
+$grant = static fn (): ?string => $db->query("SELECT granted_role FROM oidc_accounts WHERE user_id = {$carla[0]}")->fetch_row()[0];
+\App\Support\UserRoleAssignment::forgetGivenType($db, $carla[0]);
+$check($grant() === null, 'a type chosen by a librarian while the plugin is off is theirs');
+$manager->activatePlugin($pluginId);
+$kept($carla[0]);
+\App\Support\UserRoleAssignment::forgetGivenType($db, $carla[0]);
+$check($grant() === 'staff', 'while it is on, the plugin decides that itself');
+
+echo "L. The files of the plugin are missing\n";
+$save(A);
+$enter($plugin->linkerFor($revision()), $bruno);
+$recovered = $member('recovered');
+$enter($plugin->linkerFor($revision()), $recovered);
+$check($type($bruno[0]) === 'staff', 'staff by group');
+$folder = new \ReflectionProperty($manager, 'pluginsDir');
+$real = $folder->getValue($manager);
+$folder->setValue($manager, sys_get_temp_dir() . '/no-plugins-' . bin2hex(random_bytes(4)));
+$manager->cleanupOrphanPlugins();
+$folder->setValue($manager, $real);
+$check($active() === 0 && $revision() !== '', 'turned off without the plugin having a say');
+$db->query("UPDATE utenti SET password = 'yet another hash' WHERE id = {$recovered[0]}");
+$manager->activatePlugin($pluginId);
+$check($type($bruno[0]) === 'standard' && $type($recovered[0]) === 'standard', 'turned on again: the types it could not take back go');
+$check($link($recovered[0]) === 'unconfirmed' && $link($bruno[0]) === 'owner', 'and only the link of the account with a new password has to be confirmed', $link($bruno[0]));
+$enter($plugin->linkerFor($revision()), $bruno);
+$repair->invoke($manager, $pluginId, $plugin);
+$check($type($bruno[0]) === 'staff', 'the upkeep of a plugin that is on takes nothing back');
+$db->query("UPDATE utenti SET password = 'changed while on' WHERE id = {$bruno[0]}");
+$repair->invoke($manager, $pluginId, $plugin);
+$check($link($bruno[0]) === 'owner', 'nor does it distrust a link');
+
+echo "M. An account saved while the plugin is being turned on\n";
+$edit = static function (array $known, array $fields) use ($db, $carla, $loaded): string {
+    $loaded->setValue(null, $known);
+    \App\Support\Hooks::init(new HookManager($db));
+    $row = $db->query("SELECT nome, cognome, email, telefono, indirizzo, tipo_utente, stato FROM utenti WHERE id = {$carla[0]}")->fetch_assoc();
+    $request = (new \Slim\Psr7\Factory\ServerRequestFactory())->createServerRequest('POST', '/admin/users/update')
+        ->withParsedBody($fields + array_map('strval', $row) + ['telefono' => '1', 'indirizzo' => 'x']);
+    $_SESSION['user'] = ['id' => 999999, 'tipo_utente' => 'admin'];
+    $location = (new \App\Controllers\UsersController())->update($request, (new \Slim\Psr7\Factory\ResponseFactory())->createResponse(), $db, $carla[0])->getHeaderLine('Location');
+    unset($_SESSION['user']);
+    $loaded->setValue(null, null);
+    return $location;
+};
+$phone = static fn (): string => (string) $db->query("SELECT telefono FROM utenti WHERE id = {$carla[0]}")->fetch_row()[0];
+$db->query("UPDATE utenti SET tipo_utente = 'standard', telefono = '5550100', indirizzo = 'x' WHERE id = {$carla[0]}");
+$where = $edit([], ['telefono' => '5550101']);
+$check(!str_contains($where, 'error=') && $phone() === '5550101', 'a new telephone number is saved', $where);
+$where = $edit([], ['telefono' => '5550102', 'tipo_utente' => 'premium']);
+$check(str_contains($where, 'error=db_error') && $type($carla[0]) === 'standard' && $phone() === '5550101', 'a new type is not, as the plugin has to know of it', $where);
+$where = $edit([$pluginId], ['tipo_utente' => 'premium']);
+$check(!str_contains($where, 'error=') && $type($carla[0]) === 'premium', 'and it is once the plugin is loaded', $where);
 
 echo "\nPassed: {$passed}  Failed: {$failed}\n";
 exit($failed === 0 ? 0 : 1);

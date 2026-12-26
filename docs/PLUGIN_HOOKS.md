@@ -306,7 +306,7 @@ The custom role and the digital access the user form is about to show. A plugin 
 
 ### `user.type.changed` (Filter)
 
-A person has chosen another user type for an account in the user form. Runs inside the transaction of the edit, on the locked row and before the write. Return the custom role and the digital access to save with the new type, usually as received. Returning `false` stops the edit and undoes it; what a callback throws is logged and does not, so catch it and return `false`.
+A person has chosen another user type for an account in the user form. Runs inside the transaction of the edit, on the locked row and before the write. Return the custom role and the digital access to save with the new type, usually as received. Returning `false` stops the edit and undoes it; what a callback throws is logged and does not, so catch it and return `false`. The edit is undone as well when a plugin that answers this hook was turned on after the request began.
 
 **Parameters:** `array $fields` (`ruolo_id`: `?int`, `accesso_digitale`: `int`), `int $userId`, `string $newType`, `bool $byHolder` (the holder of the account changed it on their own), `bool $chosen` (the form had those two fields, which only administrators see)
 

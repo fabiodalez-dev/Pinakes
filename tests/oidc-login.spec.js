@@ -450,6 +450,35 @@ test('what waits for the type of a reader can be changed in the user form', asyn
   }
 });
 
+// the plugin turned on or off from its own page
+const turn = async (action) => {
+  await admin.goto(`${BASE}/admin/plugins`);
+  const csrf = await admin.locator('meta[name="csrf-token"]').getAttribute('content');
+  const response = await admin.request.post(`${BASE}/admin/plugins/${pluginId}/${action}`, { headers: { 'X-CSRF-Token': csrf || '' } });
+  expect((await response.json()).success).toBe(true);
+};
+
+test('a type changed by a librarian while the plugin is off is theirs', async () => {
+  const id = dbQuery(`SELECT id FROM utenti WHERE email='${reader}'`);
+  await turn('deactivate');
+  try {
+    dbQuery(`UPDATE utenti SET tipo_utente='staff' WHERE id=${id}`);
+    dbQuery(`INSERT INTO oidc_accounts (user_id, granted_role, own_role) VALUES (${id}, 'staff', 'standard') ON DUPLICATE KEY UPDATE granted_role='staff', own_role='standard'`);
+    for (const type of ['standard', 'staff']) {
+      await admin.goto(`${BASE}/admin/users/edit/${id}`);
+      const select = admin.locator('select[name="tipo_utente"]');
+      await select.selectOption(type);
+      await Promise.all([admin.waitForNavigation(), select.evaluate((s) => s.form.requestSubmit())]);
+      expect(admin.url()).not.toContain('error=');
+    }
+    expect(dbQuery(`SELECT CONCAT(u.tipo_utente, IFNULL(a.granted_role, '-')) FROM utenti u JOIN oidc_accounts a ON a.user_id=u.id WHERE u.id=${id}`)).toBe('staff-');
+  } finally {
+    dbQuery(`UPDATE utenti SET tipo_utente='standard' WHERE id=${id}`);
+    dbQuery(`UPDATE oidc_accounts SET granted_role=NULL, own_role=NULL WHERE user_id=${id}`);
+    await turn('activate');
+  }
+});
+
 test('a new password that is refused does not untick "unlink"', async ({ page }) => {
   const token = crypto.randomBytes(32).toString('hex');
   dbQuery(`UPDATE utenti SET token_reset_password=SHA2('${token}', 256), data_token_reset=UTC_TIMESTAMP() + INTERVAL 1 HOUR WHERE email='${reader}'`);
@@ -494,12 +523,6 @@ test('a password reset that cannot unlink any more changes nothing and says so',
 });
 
 test('a password reset while the plugin is off: turned on again, the link waits for its owner', async ({ page }) => {
-  const turn = async (action) => {
-    await admin.goto(`${BASE}/admin/plugins`);
-    const csrf = await admin.locator('meta[name="csrf-token"]').getAttribute('content');
-    const response = await admin.request.post(`${BASE}/admin/plugins/${pluginId}/${action}`, { headers: { 'X-CSRF-Token': csrf || '' } });
-    expect((await response.json()).success).toBe(true);
-  };
   await externalLogin(page);
   expect(await signedIn(page)).toBe(true);
   await page.context().clearCookies();

@@ -107,10 +107,21 @@ class OidcLoginPlugin
         $this->requireSchema($this->ensureSchema());
         $pluginId = $this->pluginId();
         \App\Support\DbAtomic::run($this->db, function () use ($pluginId): void {
+            $wasOff = !$this->lockActive();
+            // A revision that outlived the plugin: it went off without
+            // onDeactivate(), because its files were missing. PluginManager
+            // does that; what was left undone is done now.
+            $interrupted = $wasOff && $this->revision(true) !== '';
             $this->setActive(true);
             $this->deleteHooks($pluginId);
             $this->setRevision(true);
-            (new AccountLinker($this->db))->distrustRecovered();
+            $linker = new AccountLinker($this->db);
+            if ($interrupted && $this->getSettings()['on_group_loss'] !== 'keep') {
+                $linker->withdrawExcept([]);
+            }
+            if ($wasOff) {
+                $linker->distrustRecovered();
+            }
             $stmt = $this->db->prepare(
                 'INSERT INTO plugin_hooks (plugin_id, hook_name, callback_class, callback_method, priority, is_active, created_at)
                  VALUES (?, ?, ?, ?, 10, 1, NOW())'
@@ -183,7 +194,7 @@ class OidcLoginPlugin
                 issuer VARBINARY(255) NOT NULL,
                 subject VARBINARY(255) NOT NULL,
                 linked_by ENUM('owner','email','created','unconfirmed') NOT NULL COMMENT 'unconfirmed: opens nothing until the owner links again',
-                password_mark CHAR(64) DEFAULT NULL COMMENT 'digest of the password hash when the plugin was turned off',
+                password_mark CHAR(64) DEFAULT NULL COMMENT 'digest of the password hash at the last sign-in through the link, or when the plugin was turned off',
                 created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 last_login_at DATETIME DEFAULT NULL,
                 PRIMARY KEY (id),
@@ -406,7 +417,8 @@ class OidcLoginPlugin
                 }
                 if ($values['on_group_loss'] !== 'keep') {
                     (new AccountLinker($this->db))->withdrawExcept(
-                        rtrim($issuer, '/') === rtrim($old['issuer'], '/') ? self::givenTypes($values) : []
+                        // While the plugin is off no group gives anything.
+                        $active && rtrim($issuer, '/') === rtrim($old['issuer'], '/') ? self::givenTypes($values) : []
                     );
                 }
             }, 'OidcLogin::saveSettings');

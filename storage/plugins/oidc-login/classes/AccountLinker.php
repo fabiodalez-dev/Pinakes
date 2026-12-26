@@ -101,7 +101,7 @@ final class AccountLinker
                     return;
                 }
                 // The owner confirms a link made by address or at creation.
-                $stmt = $this->db->prepare("UPDATE oidc_identities SET linked_by = 'owner' WHERE id = ?");
+                $stmt = $this->db->prepare("UPDATE oidc_identities SET linked_by = 'owner', password_mark = (SELECT SHA2(password, 256) FROM utenti WHERE utenti.id = oidc_identities.user_id) WHERE id = ?");
                 $id = (int) $identity['id'];
                 $stmt->bind_param('i', $id);
                 $stmt->execute();
@@ -199,7 +199,7 @@ final class AccountLinker
         DbAtomic::run($this->db, function () use ($userId, $identityId, $groups, $map, $allowAdmin, $removeOnLoss): void {
             $this->requireValid();
             $account = $this->lock($userId);
-            $stmt = $this->db->prepare('UPDATE oidc_identities SET last_login_at = NOW() WHERE id = ? AND user_id = ?');
+            $stmt = $this->db->prepare('UPDATE oidc_identities SET last_login_at = NOW(), password_mark = (SELECT SHA2(password, 256) FROM utenti WHERE utenti.id = oidc_identities.user_id) WHERE id = ? AND user_id = ?');
             $stmt->bind_param('ii', $identityId, $userId);
             $stmt->execute();
             $stmt->close();
@@ -336,12 +336,14 @@ final class AccountLinker
      * identity of their own, and nobody could offer to remove it: that link
      * opens nothing until the owner confirms it. Whoever simply changed the
      * password knows it, and confirms from the profile.
+     *
+     * When the plugin went off without rememberPasswords(), the mark is the one
+     * of the last sign-in or of the link: a password changed since is enough.
      */
     public function distrustRecovered(): void
     {
         $this->db->query("UPDATE oidc_identities i JOIN utenti u ON u.id = i.user_id SET i.linked_by = 'unconfirmed'
             WHERE i.password_mark IS NOT NULL AND i.password_mark <> SHA2(u.password, 256)");
-        $this->db->query('UPDATE oidc_identities SET password_mark = NULL WHERE password_mark IS NOT NULL');
     }
 
     /** The custom role, unless it was deleted while it was put aside. */
@@ -560,8 +562,8 @@ final class AccountLinker
 
     private function insertIdentity(int $userId, string $issuer, string $subject, string $linkedBy): int
     {
-        $stmt = $this->db->prepare('INSERT INTO oidc_identities (user_id, issuer, subject, linked_by) VALUES (?, ?, ?, ?)');
-        $stmt->bind_param('isss', $userId, $issuer, $subject, $linkedBy);
+        $stmt = $this->db->prepare('INSERT INTO oidc_identities (user_id, issuer, subject, linked_by, password_mark) SELECT id, ?, ?, ?, SHA2(password, 256) FROM utenti WHERE id = ?');
+        $stmt->bind_param('sssi', $issuer, $subject, $linkedBy, $userId);
         $stmt->execute();
         $id = (int) $stmt->insert_id;
         $stmt->close();

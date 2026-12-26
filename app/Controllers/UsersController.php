@@ -674,7 +674,11 @@ class UsersController
             // email reset do (CredentialRevoker). Only the browser of an operator
             // editing their own account keeps its session.
             $selfEdit = $currentUserId === $id;
-            \App\Support\DbAtomic::run($db, static function () use ($stmt, $db, $id, $role, $patronTypeId, $originalPatronType, $passwordChanged, $selfEdit, $stato, $leavesAdminsSet, $permissionsChosen, $waiting, &$customRoleId, &$digitalAccess): void {
+            $typeChosen = ($original['tipo_utente'] ?? '') !== $role;
+            \App\Support\DbAtomic::run($db, static function () use ($stmt, $db, $id, $role, $patronTypeId, $originalPatronType, $passwordChanged, $selfEdit, $stato, $leavesAdminsSet, $typeChosen, $permissionsChosen, $waiting, &$customRoleId, &$digitalAccess): void {
+                // Before the row of the account, as whoever turns a plugin on
+                // takes them in this order; not asked when the type stays.
+                $pluginsHeld = $typeChosen ? \App\Support\PluginManager::holdsAllFor($db, 'user.type.changed') : null;
                 // The row as it is now, under lock: the read at the start of
                 // the request can be stale (another request may have promoted,
                 // demoted, reactivated or suspended the account since). Both
@@ -699,9 +703,17 @@ class UsersController
                 // what a plugin throws: false stops the edit, and so does a
                 // transaction that a deadlock has already undone.
                 if (is_array($current) && ($current['tipo_utente'] ?? '') !== $role) {
+                    // Not held yet only when the account got another type after
+                    // the form was read: a deadlock here undoes the edit.
+                    if (!($pluginsHeld ?? \App\Support\PluginManager::holdsAllFor($db, 'user.type.changed'))) {
+                        throw new \RuntimeException('a plugin that records changes of type was turned on in the meantime');
+                    }
                     $fields = \App\Support\Hooks::apply('user.type.changed', ['ruolo_id' => $customRoleId, 'accesso_digitale' => $digitalAccess], [$id, $role, $selfEdit, $permissionsChosen]);
                     if (!is_array($fields) || !\App\Support\DbAtomic::inTransaction($db)) {
                         throw new \RuntimeException('a plugin could not record the change of type');
+                    }
+                    if (!$selfEdit) {
+                        \App\Support\UserRoleAssignment::forgetGivenType($db, $id);
                     }
                     // Bound by reference to $stmt.
                     $customRoleId = ($fields['ruolo_id'] ?? null) === null ? null : (int) $fields['ruolo_id'];
