@@ -596,6 +596,7 @@ $selectedSeriesType = \App\Support\SeriesLabels::canonical($book['tipo_collana']
       // in the form (and posted) when hidden so switching type loses nothing.
       $isFilmRecord = \App\Support\MediaLabels::resolveTipoMedia($book['formato'] ?? null, $book['tipo_media'] ?? null) === 'dvd';
       ?>
+      <?php if (!empty($showDetails)) { require __DIR__ . '/media-details.php'; } ?>
       <!-- Film / Video Section -->
       <div class="card" id="film-details" <?= $isFilmRecord ? '' : 'hidden' ?>>
         <div class="card-header">
@@ -4406,6 +4407,17 @@ function initializeIsbnImport() {
                 }
             } catch (err) {
             }
+
+            // Only fill empty controls. The label and profile belong to the form.
+            const facts = {soggetti: data.subjects, generi: data.genres, ...data.specialist};
+            document.querySelectorAll('#media-details textarea:not(:disabled)').forEach(function (input) {
+                const key = input.id.slice('detail-'.length);
+                if (key === 'seriale') return;
+                const value = facts[key];
+                const text = Array.isArray(value) ? value.filter(v => typeof v === 'string').join(', ') : value;
+                if (!input.value.trim() && (typeof text === 'string' || typeof text === 'number')
+                    && String(text).length <= input.maxLength) input.value = String(text).trim();
+            });
 
             // Summary of fields populated
             const fieldsPopulated = [];

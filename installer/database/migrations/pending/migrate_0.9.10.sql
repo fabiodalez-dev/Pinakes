@@ -36,3 +36,12 @@ CREATE TABLE IF NOT EXISTS `reader_journal` (
   CONSTRAINT `journal_reader_fk` FOREIGN KEY (`utente_id`) REFERENCES `utenti` (`id`) ON DELETE CASCADE,
   CONSTRAINT `journal_book_fk` FOREIGN KEY (`libro_id`) REFERENCES `libri` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Format-specific details shared by the create and edit forms.
+CREATE TABLE IF NOT EXISTS `media_details` (
+  `libro_id` int NOT NULL,
+  `profile` char(1) NOT NULL,
+  `fields_json` mediumtext NOT NULL,
+  PRIMARY KEY (`libro_id`),
+  CONSTRAINT `media_details_book_fk` FOREIGN KEY (`libro_id`) REFERENCES `libri` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

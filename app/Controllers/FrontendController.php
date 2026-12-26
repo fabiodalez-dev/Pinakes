@@ -932,6 +932,7 @@ class FrontendController
         // stripSharedCacheFields(), which preserves display metadata.
         $collana = trim((string) ($book['collana'] ?? ''));
 
+        $specialist = \App\Support\MediaDetails::read($db, $book_id, true);
         $journalAvailable = !empty($_SESSION['user']['id']) && \App\Support\SchemaInfo::hasTable($db, 'reader_journal');
         $seriesGroups = $detail['seriesGroups'] ?? ($seriesBooks ? [$collana => $seriesBooks] : []);
 

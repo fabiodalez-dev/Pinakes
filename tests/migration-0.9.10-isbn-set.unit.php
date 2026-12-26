@@ -44,6 +44,7 @@ $db->query("CREATE DATABASE IF NOT EXISTS `{$sandbox}` CHARACTER SET utf8mb4 COL
 $db->select_db($sandbox);
 $t->onCleanup(static function () use ($db, $sandbox, $current): void {
     $db->select_db($sandbox);
+    $db->query('DROP TABLE IF EXISTS `media_details`');
     $db->query('DROP TABLE IF EXISTS `reader_journal`');
     $db->query('DROP TABLE IF EXISTS `libri`');
     $db->select_db($current);
@@ -104,6 +105,21 @@ try {
 }
 $t->check($unique, 'isbn13 is still unique');
 
+$t->section('media details');
+foreach (App\Support\MediaDetails::profiles() as $profile => $name) {
+    $values = [];
+    foreach (App\Support\MediaDetails::definitions() as $key => [$types]) {
+        if (str_contains($types, $profile)) {
+            $values[$key] = 'Test ' . $key;
+        }
+    }
+    App\Support\MediaDetails::save($db, $oldId, ['details_profile' => $profile, 'details_fields' => $values]);
+    $saved = App\Support\MediaDetails::read($db, $oldId);
+    $public = App\Support\MediaDetails::read($db, $oldId, true)['values'];
+    $t->check($saved['profile'] === $profile && !array_diff_assoc($values, $saved['values']), "edit profile $profile");
+    unset($values['seriale']);
+    $t->check($public === $values, "public fields for $profile, without serial numbers");
+}
 $t->section('reader journal');
 $reader = new App\Services\ReaderJournal($db, 1);
 $other = new App\Services\ReaderJournal($db, 2);

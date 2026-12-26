@@ -1140,6 +1140,7 @@ $pkHasDigitalFiles = $pkDigitalPlayer !== '' || str_contains($pkDigitalButtons, 
             <!-- Details Section -->
             <?php
             $detailFields = [
+                !empty($specialist['values']),
                 !empty($book['isbn13']),
                 !empty($book['isbn10']),
                 !empty($book['ean']),
@@ -1249,6 +1250,16 @@ $pkHasDigitalFiles = $pkDigitalPlayer !== '' || str_contains($pkDigitalButtons, 
                             <div class="meta-label"><?= __("Formato") ?></div>
                             <div class="meta-value"><?= htmlspecialchars(\App\Support\MediaLabels::formatDisplayName($book['formato']), ENT_QUOTES, 'UTF-8') ?></div>
                         </div>
+                        <?php endif; ?>
+
+                        <?php if (!empty($specialist['values'])): ?>
+                            <?php foreach (\App\Support\MediaDetails::definitions() as $fieldKey => [, $fieldLabel]):
+                                if (!isset($specialist['values'][$fieldKey])) { continue; } ?>
+                                <div class="meta-item">
+                                    <div class="meta-label"><?= HtmlHelper::e($fieldLabel) ?></div>
+                                    <div class="meta-value" data-specialist="<?= HtmlHelper::e($fieldKey) ?>"><?= nl2br(HtmlHelper::e($specialist['values'][$fieldKey])) ?></div>
+                                </div>
+                            <?php endforeach; ?>
                         <?php endif; ?>
 
                         <?php if ($isFilm): // Film and video (#539) ?>

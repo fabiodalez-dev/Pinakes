@@ -47,6 +47,8 @@ The shelf view keeps each cover in proportion. Its preferred width is six column
 
 Russian is an optional language. The initial vocabulary, genre names, home page and CMS translations are adapted from [perchik08’s GPL-3.0 contribution](https://github.com/perchik08/Pinakes/tree/bf6e21983c4261ce7ef12f77b68f4b4320a0dca8). Newer messages may still appear in English. Select Russian in the installer or activate it under Languages. On an existing installation without a Russian entry, import `locale/ru_RU.json` as `ru_RU` and check the localised routes. Installing a language leaves existing CMS content and reader records intact.
 
+In the staff book editor, **Specialist metadata** adapts to the chosen profile. Comics use the book circulation type. Board games and video games use the other circulation type. The public page shows populated fields for the current profile, keeping object serial numbers private. An API Book Scraper endpoint can return a `specialist` object keyed by the identifiers in [MediaDetails](app/Support/MediaDetails.php). The form suggests values in empty fields and leaves populated controls alone.
+
 For catalogue sources see [QNAP and SRU](storage/plugins/z39-server/README.md) and [Danish library access](storage/plugins/api-book-scraper/README.md).
 
 ## Requirements

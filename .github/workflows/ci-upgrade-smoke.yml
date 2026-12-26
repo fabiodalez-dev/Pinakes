@@ -459,6 +459,25 @@ jobs:
                   . json_encode($second) . "\n");
               exit(1);
           }
+          // Before the version bump, exercise the pending schema in the
+          // disposable baseline tree too. Keep all released-range assertions
+          // above and the full schema comparison below.
+          $next = '0.9.10';
+          $name = "migrate_{$next}.sql";
+          $directory = $baselineRoot . '/installer/database/migrations';
+          $pending = $directory . '/pending/' . $name;
+          if (is_file($pending) && version_compare($target, $next, '<')) {
+              if (!copy($pending, $directory . '/' . $name)) {
+                  throw new RuntimeException("Cannot stage {$name} for the upgrade smoke test");
+              }
+              $preview = $updater->runMigrations($target, $next);
+              $repeat = $updater->runMigrations($target, $next);
+              if (!$preview['success'] || $preview['executed'] !== [$name]
+                  || !$repeat['success'] || $repeat['executed'] !== []) {
+                  throw new RuntimeException("Pending migration failed or was not idempotent: {$name}");
+              }
+              fwrite(STDOUT, "✓ Tested pending {$name} through the baseline Updater\n");
+          }
           fwrite(STDOUT, "✓ Loaded baseline Updater from {$loadedUpdaterFile}, then overlaid target files\n");
           PHP
 

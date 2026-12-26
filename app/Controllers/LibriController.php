@@ -748,6 +748,7 @@ class LibriController
         ob_start();
         // Variables are available in the template scope via require
         $setIsbnAvailable = \App\Support\SharedIsbn::available($db);
+        $showDetails = \App\Support\SchemaInfo::hasTable($db, 'media_details');
         require __DIR__ . '/../Views/libri/crea_libro.php';
         $content = ob_get_clean();
         ob_start();
@@ -1600,6 +1601,7 @@ class LibriController
             }
             try {
                 $id = $repo->createBasic($fields);
+                \App\Support\MediaDetails::save($db, $id, $data);
 
                 // Genera copie fisiche del libro
                 $copyRepo = new \App\Models\CopyRepository($db);
@@ -1771,6 +1773,8 @@ class LibriController
         ob_start();
         // Variables are available in the template scope via require
         $setIsbnAvailable = \App\Support\SharedIsbn::available($db);
+        $showDetails = \App\Support\SchemaInfo::hasTable($db, 'media_details');
+        $details = \App\Support\MediaDetails::read($db, $id);
         require __DIR__ . '/../Views/libri/modifica_libro.php';
         $content = ob_get_clean();
         ob_start();
@@ -2312,6 +2316,7 @@ class LibriController
             \App\Support\Hooks::do('book.save.before', [$fields, $id]);
 
             $repo->updateBasic($id, $fields);
+            \App\Support\MediaDetails::save($db, $id, $data);
             $this->syncSeriesMetadataFromBookForm($db, $id, $fields, $data);
 
             // Handle LibraryThing fields visibility preferences

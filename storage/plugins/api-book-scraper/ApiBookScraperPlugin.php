@@ -655,6 +655,7 @@ class ApiBookScraperPlugin
             'weight' => $data['weight'] ?? $data['peso'] ?? null,
             'dimensions' => $data['dimensions'] ?? $data['dimensioni'] ?? null,
             'genres' => $data['genres'] ?? $data['generi'] ?? [],
+            'specialist' => is_array($data['specialist'] ?? null) ? $data['specialist'] : [],
             'subjects' => $data['subjects'] ?? $data['argomenti'] ?? [],
             'author_bio' => $data['author_bio'] ?? $data['biografia_autore'] ?? $data['bio'] ?? null,
             'year' => $data['year'] ?? $data['anno_pubblicazione'] ?? $data['anno'] ?? null,
