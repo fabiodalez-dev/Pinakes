@@ -22,18 +22,18 @@ def is_registered_canonical_url:
   . as $uri
   | ($uri | without_query_or_fragment) as $normalized
   | ($normalized | test(
-      "^http://localhost:8081/(?:(?:it|en|de|fr|da)/)?[a-z0-9]+(?:-[a-z0-9]+)*/[a-z0-9]+(?:-[a-z0-9]+)*/[0-9]+$";
+      "^http://localhost:8081/(?:(?:it|en|de|fr|da|ru)/)?[a-z0-9]+(?:-[a-z0-9]+)*/[a-z0-9]+(?:-[a-z0-9]+)*/[0-9]+$";
       "i"
     ))
     and ((public_catalogue_urls | index($normalized)) != null);
 
 def is_static_bibliographic_uri:
   test(
-    "^http://localhost:8081/(?:(?:it|en|de|fr|da)/)?(?:" +
-    "(?:catalog|catalogo|catalogue|katalog)(?:\\.php)?" +
+    "^http://localhost:8081/(?:(?:it|en|de|fr|da|ru)/)?(?:" +
+    "(?:catalog|catalogo|catalogue|katalog|katalog-knig)(?:\\.php)?" +
     "|(?:bog-detalje|book-detail|buch-detail|fiche|scheda)\\.php" +
-    "|(?:bog|book|buch|libro|livre)/[0-9]+(?:/[a-z0-9]+(?:-[a-z0-9]+)*)?" +
-    "|(?:auteur|author|autor|autore|editeur|editore|forfatter|forlag|genere|genre|publisher|verlag)/[^/?#]+" +
+    "|(?:bog|book|buch|libro|livre|kniga)/[0-9]+(?:/[a-z0-9]+(?:-[a-z0-9]+)*)?" +
+    "|(?:auteur|author|autor|autore|editeur|editore|forfatter|forlag|genere|genre|publisher|verlag|avtor|izdatel|zhanr)/[^/?#]+" +
     "|api/(?:catalog|catalogo|catalogue|katalog)" +
     "|api/bibframe/book/[0-9]+(?:/(?:work|instance))?" +
     "|id/instance/[0-9]+" +
