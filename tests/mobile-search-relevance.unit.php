@@ -267,6 +267,12 @@ try {
         $check($status === 200 && array_map('intval', array_column($payload['data'] ?? [], 'id')) === [$bookPending],
             "pending book found by $query");
     }
+    $db->prepare("INSERT INTO libri_autori (libro_id, autore_id, ruolo) VALUES (?, ?, 'traduttore')")->execute([$bookPending, $authorId]);
+    foreach (['role:traduttore', 'ruolo:traduttore'] as $query) {
+        [$status, $payload] = $call(['q' => $query, 'author_id' => $authorId]);
+        $check($status === 200 && array_map('intval', array_column($payload['data'] ?? [], 'id')) === [$bookPending],
+            "role and author filter exclude the other work for $query");
+    }
     $db->prepare('UPDATE sedi SET is_active = 0 WHERE id = ?')->execute([$branchId]);
     [$status, $payload] = $call(['q' => "sede:$prefix"]);
     $check($status === 200 && ($payload['data'] ?? []) === [], 'inactive branch excluded');
