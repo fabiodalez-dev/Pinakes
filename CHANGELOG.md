@@ -9,6 +9,7 @@ Full version-by-version history for Pinakes. The README shows only the last thre
 - Browse an adjustable shelf with uncropped covers, search directories for authors, publishers and series, and follow related volumes. The catalogue accepts `series:`, `role:` and `branch:` filters. ISBN lookup also works before indexing.
 - Keep lists, saved searches, quotations and rereading sessions in the reader dashboard. Progress can use pages, minutes or a percentage. A page number works without a known total.
 - Share a set ISBN across volumes while keeping individual ISBNs unique (#427). Preserve volume labels such as “Special” and “12bis” when creating a parent work (#594).
+- Open the desk from the dashboard to search by borrower card, inventory number or ISBN. Filter circulation and location queues by branch, review missing descriptions and covers, and inspect system status as an administrator.
 - Count loans on handover, exclude unfulfilled requests and show twelve calendar months including empty months (#592, #593).
 - Edit specialist fields for eight material profiles and exchange them in the staff CSV. The public record omits serial numbers. Publishers can have a public description and logo.
 - Compare a series with Open Library, record staff decisions and prefill a wanted title when Desiderata is active. Coverage varies by series and edition. Missing matches require review.

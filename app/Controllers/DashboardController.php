@@ -9,6 +9,43 @@ use Psr\Http\Message\ServerRequestInterface as Request;
 
 class DashboardController
 {
+    public function desk(Request $request, Response $response, mysqli $db): Response
+    {
+        $role = $_SESSION['user']['tipo_utente'] ?? '';
+        if (!in_array($role, ['admin', 'staff'], true)) {
+            return $response->withStatus(403);
+        }
+        $desk = new \App\Services\LibraryDesk($db);
+        $queues = $desk::queues();
+        if ($role === 'admin') {
+            $queues['system'] = __('Diagnostica');
+        }
+        $query = $request->getQueryParams();
+        $posted = $request->getMethod() === 'POST';
+        $body = (array) $request->getParsedBody();
+        $queue = $posted ? 'search' : ($query['queue'] ?? 'pending');
+        if (!$posted && (!is_string($queue) || !isset($queues[$queue]))) {
+            return $response->withStatus(404);
+        }
+        $code = $posted && is_string($body['code'] ?? null) ? trim($body['code']) : '';
+        $page = max(1, min(1000000, (int) filter_var(($posted ? $body : $query)['page'] ?? 1, FILTER_VALIDATE_INT)));
+        $byBranch = in_array($queue, ['pending', 'pickup', 'today', 'overdue', 'returned', 'location', 'label'], true);
+        $branch = $byBranch ? max(0, (int) filter_var($query['branch'] ?? 0, FILTER_VALIDATE_INT)) : 0;
+        $branches = $byBranch ? $db->query('SELECT id, nome FROM sedi WHERE is_active = 1 ORDER BY nome')->fetch_all(MYSQLI_ASSOC) : [];
+        $checks = $queue === 'system' ? $desk->diagnostics() : [];
+        $rows = $queue === 'system' ? [] : $desk->rows($queue, $page, $code, $branch);
+        $hasNext = count($rows) > $desk::PAGE;
+        $rows = array_slice($rows, 0, $desk::PAGE);
+        $pageTitle = __('Banco e catalogo');
+        ob_start();
+        require __DIR__ . '/../Views/dashboard/desk.php';
+        $content = ob_get_clean();
+        ob_start();
+        require __DIR__ . '/../Views/layout.php';
+        $response->getBody()->write((string) ob_get_clean());
+        return $response->withHeader('Cache-Control', 'private, no-store');
+    }
+
     public function index(Request $request, Response $response, mysqli $db): Response
     {
         if (!in_array($_SESSION['user']['tipo_utente'] ?? '', ['admin', 'staff'], true)) {

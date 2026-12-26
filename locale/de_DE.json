@@ -9679,5 +9679,19 @@
   "Liste private e citazioni": "Private Listen und Zitate",
   "Mancante confermato": "Fehlt bestätigt",
   "Altra edizione": "Andere Ausgabe",
-  "Ignora": "Ignorieren"
+  "Ignora": "Ignorieren",
+  "Banco e catalogo": "Ausleihe und Katalog",
+  "Diagnostica": "Diagnose",
+  "Autori omonimi": "Gleichnamige Autoren",
+  "Copie senza collocazione": "Exemplare ohne Standort",
+  "Copie senza etichetta": "Exemplare ohne Etikett",
+  "In scadenza oggi": "Heute fällig",
+  "Plugin incompatibili": "Inkompatible Plugins",
+  "Possibili duplicati": "Mögliche Dubletten",
+  "Restituiti oggi": "Heute zurückgegeben",
+  "Risultati della ricerca": "Suchergebnisse",
+  "Spazio disponibile": "Freier Speicherplatz",
+  "Tessera, inventario o ISBN": "Ausweis, Inventarnummer oder ISBN",
+  "Ultima attività del cron di arricchimento": "Letzte Cron-Aktivität zur Anreicherung",
+  "Verifica configurazione": "Konfiguration prüfen"
 }

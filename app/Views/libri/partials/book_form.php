@@ -2584,8 +2584,13 @@ function initializeGeneriDropdowns() {
     }
   } catch (e) { console.error('Failed to load genre roots:', e); } })();
 
+  // Ignore responses for a previous selection, including A → B → A.
+  let rootRequest = 0;
+  let genreRequest = 0;
   // 2) Cambio radice => carica generi (figli della radice)
   radiceSelect.addEventListener('change', async function() {
+    const requestId = ++rootRequest;
+    ++genreRequest;
     const rootId = parseInt(this.value || '0', 10);
     resetGenere(__('Seleziona prima una radice...'));
     resetSottogenere(__('Seleziona prima un genere...'));
@@ -2594,6 +2599,7 @@ function initializeGeneriDropdowns() {
         const res = await fetch(`${window.BASE_PATH}/api/generi/sottogeneri?parent_id=${encodeURIComponent(rootId)}`);
         if (!res.ok) throw new Error('Network error');
         const data = await res.json();
+        if (requestId !== rootRequest) return;
         genereSelect.innerHTML = `<option value="0">${escapeHtml(__("Seleziona genere..."))}</option>`;
         data.forEach(g => {
           const opt = document.createElement('option');
@@ -2601,9 +2607,9 @@ function initializeGeneriDropdowns() {
           opt.textContent = g.nome;
           genereSelect.appendChild(opt);
         });
-        genereSelect.disabled = false;
+        genereSelect.disabled = data.length === 0;
         updatePath();
-        if (!genereApplied && initialGenere > 0) {
+        if (!genereApplied && initialGenere > 0 && rootId === initialRadice) {
           genereSelect.value = String(initialGenere);
           genereApplied = true;
           syncHidden();
@@ -2622,6 +2628,7 @@ function initializeGeneriDropdowns() {
 
   // 3) Cambio genere => carica sottogeneri
   genereSelect.addEventListener('change', async function() {
+    const requestId = ++genreRequest;
     const parentId = parseInt(this.value || '0', 10);
     resetSottogenere(__('Seleziona prima un genere...'));
     if (parentId > 0) {
@@ -2629,6 +2636,7 @@ function initializeGeneriDropdowns() {
         const res = await fetch(`${window.BASE_PATH}/api/generi/sottogeneri?parent_id=${encodeURIComponent(parentId)}`);
         if (!res.ok) throw new Error('Network error');
         const data = await res.json();
+        if (requestId !== genreRequest) return;
         sottogenereSelect.innerHTML = `<option value="0">${escapeHtml(bookFormI18n.noSubgenre)}</option>`;
         data.forEach(sg => {
           const opt = document.createElement('option');
@@ -2636,8 +2644,8 @@ function initializeGeneriDropdowns() {
           opt.textContent = sg.nome;
           sottogenereSelect.appendChild(opt);
         });
-        sottogenereSelect.disabled = false;
-        if (!sottogenereApplied && initialSottogenere > 0) {
+        sottogenereSelect.disabled = data.length === 0;
+        if (!sottogenereApplied && initialSottogenere > 0 && parentId === initialGenere) {
           sottogenereSelect.value = String(initialSottogenere);
           sottogenereApplied = true;
         }

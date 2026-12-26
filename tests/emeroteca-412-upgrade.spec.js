@@ -101,6 +101,21 @@ test('Emeroteca 412 real upgrade, phase from E2E_412_UPGRADE_PHASE', async ({ pa
     if (phase === 'upgrade') {
         const zip = process.env.E2E_ZIP_PATH;
         expect(zip && fs.existsSync(zip), `candidate package not found: ${zip}`).toBeTruthy();
+        if (process.env.BASELINE_VERSION === '0.9.9') {
+            // 0.9.9 caches settings across requests. Writing SQL after login leaves
+            // the installation public. Enable privacy like an administrator does.
+            await page.goto(BASE + '/admin/settings?tab=advanced');
+            const mode = page.locator('#private_mode');
+            await mode.setChecked(true);
+            await Promise.all([
+                page.waitForNavigation({ waitUntil: 'load' }),
+                page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/admin/settings/advanced')),
+                mode.evaluate(field => field.form.requestSubmit()),
+            ]);
+            const before = await request.get(BASE + '/sitemap.xml', { maxRedirects: 0 });
+            expect(before.status(), 'private mode before the upgrade').toBe(302);
+            expect(before.headers().location).toContain('error=private_mode');
+        }
         await page.goto(BASE + '/admin/updates', { waitUntil: 'domcontentloaded' });
         await expect(page.locator('#uppy-manual-update')).toBeVisible({ timeout: 10_000 });
         await page.waitForFunction(() => typeof window.Uppy !== 'undefined' && typeof window.UppyDragDrop !== 'undefined', null, { timeout: 15_000 });
@@ -114,7 +129,9 @@ test('Emeroteca 412 real upgrade, phase from E2E_412_UPGRADE_PHASE', async ({ pa
         // to the upgraded app has a chance to run first-request housekeeping.
         const sitemap = path.join(process.env.E2E_INSTALL_ROOT, 'public/sitemap.xml');
         fs.writeFileSync(sitemap, '<urlset/>');
-        db("INSERT INTO system_settings (category, setting_key, setting_value) VALUES ('advanced','private_mode','1') ON DUPLICATE KEY UPDATE setting_value='1'");
+        if (process.env.BASELINE_VERSION !== '0.9.9') {
+            db("INSERT INTO system_settings (category, setting_key, setting_value) VALUES ('advanced','private_mode','1') ON DUPLICATE KEY UPDATE setting_value='1'");
+        }
         const uploaded = page.waitForResponse(r => r.url().includes('/admin/updates/upload') && r.request().method() === 'POST', { timeout: 120_000 });
         const installed = page.waitForResponse(r => r.url().includes('/admin/updates/install-manual') && r.request().method() === 'POST', { timeout: 540_000 });
         await submit.click();

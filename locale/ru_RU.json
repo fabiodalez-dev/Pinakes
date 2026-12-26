@@ -9679,5 +9679,19 @@
   "Liste private e citazioni": "Личные списки и цитаты",
   "Mancante confermato": "Отсутствие подтверждено",
   "Altra edizione": "Другое издание",
-  "Ignora": "Пропустить"
+  "Ignora": "Пропустить",
+  "Banco e catalogo": "Выдача и каталог",
+  "Diagnostica": "Диагностика",
+  "Autori omonimi": "Авторы с одинаковыми именами",
+  "Copie senza collocazione": "Экземпляры без места хранения",
+  "Copie senza etichetta": "Экземпляры без этикетки",
+  "In scadenza oggi": "Срок истекает сегодня",
+  "Plugin incompatibili": "Несовместимые плагины",
+  "Possibili duplicati": "Возможные дубликаты",
+  "Restituiti oggi": "Возвращено сегодня",
+  "Risultati della ricerca": "Результаты поиска",
+  "Spazio disponibile": "Свободное место",
+  "Tessera, inventario o ISBN": "Билет, инвентарный номер или ISBN",
+  "Ultima attività del cron di arricchimento": "Последний запуск cron для дополнения данных",
+  "Verifica configurazione": "Проверить настройки"
 }

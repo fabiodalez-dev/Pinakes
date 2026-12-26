@@ -1342,6 +1342,13 @@ return function (App $app): void {
         return (new \App\Controllers\RolesController())->save($request, $response, $app->getContainer()->get('db'));
     })->add(new CsrfMiddleware())->add(new AuthMiddleware(['admin']));
 
+    // Exact card codes travel in the request body, never in the URL or history.
+    $desk = function ($request, $response) use ($app) {
+        return (new DashboardController())->desk($request, $response, $app->getContainer()->get('db'));
+    };
+    $app->get('/admin/desk', $desk)->add(new AdminAuthMiddleware());
+    $app->post('/admin/desk', $desk)->add(new CsrfMiddleware())->add(new AdminAuthMiddleware());
+
     // Dashboard (protected admin)
     $app->get('/admin/dashboard', function ($request, $response) use ($app) {
         $db = $app->getContainer()->get('db');

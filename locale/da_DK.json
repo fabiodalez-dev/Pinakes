@@ -9679,5 +9679,19 @@
   "Liste private e citazioni": "Private lister og citater",
   "Mancante confermato": "Bekræftet manglende",
   "Altra edizione": "Anden udgave",
-  "Ignora": "Ignorer"
+  "Ignora": "Ignorer",
+  "Banco e catalogo": "Skranke og katalog",
+  "Diagnostica": "Diagnostik",
+  "Autori omonimi": "Forfattere med samme navn",
+  "Copie senza collocazione": "Eksemplarer uden placering",
+  "Copie senza etichetta": "Eksemplarer uden mærkat",
+  "In scadenza oggi": "Skal afleveres i dag",
+  "Plugin incompatibili": "Inkompatible plugins",
+  "Possibili duplicati": "Mulige dubletter",
+  "Restituiti oggi": "Afleveret i dag",
+  "Risultati della ricerca": "Søgeresultater",
+  "Spazio disponibile": "Ledig plads",
+  "Tessera, inventario o ISBN": "Lånerkort, inventarnummer eller ISBN",
+  "Ultima attività del cron di arricchimento": "Seneste cron-aktivitet for berigelse",
+  "Verifica configurazione": "Tjek konfiguration"
 }

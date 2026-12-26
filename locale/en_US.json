@@ -9679,5 +9679,19 @@
   "Liste private e citazioni": "Private lists and quotes",
   "Mancante confermato": "Confirmed missing",
   "Altra edizione": "Another edition",
-  "Ignora": "Ignore"
+  "Ignora": "Ignore",
+  "Banco e catalogo": "Desk and catalogue",
+  "Diagnostica": "Diagnostics",
+  "Autori omonimi": "Authors with the same name",
+  "Copie senza collocazione": "Copies without a location",
+  "Copie senza etichetta": "Unlabelled copies",
+  "In scadenza oggi": "Due today",
+  "Plugin incompatibili": "Incompatible plugins",
+  "Possibili duplicati": "Possible duplicates",
+  "Restituiti oggi": "Returned today",
+  "Risultati della ricerca": "Search results",
+  "Spazio disponibile": "Available storage",
+  "Tessera, inventario o ISBN": "Card, inventory number or ISBN",
+  "Ultima attività del cron di arricchimento": "Last enrichment cron activity",
+  "Verifica configurazione": "Check configuration"
 }

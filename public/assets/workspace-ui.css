@@ -904,3 +904,32 @@ body.admin-shell main .pk-books-mobile-actions .export-btn-mobile { height: 100%
   body.admin-shell main .pk-month-nav > a { display: inline-flex !important; width: auto !important; flex: 0 0 auto !important; min-width: 48px; min-height: 40px; justify-content: center; }
   body.admin-shell main .pk-month-nav > form { flex: 1 1 100%; }
 }
+
+/* Circulation desk and catalogue checks */
+.admin-shell .pk-desk-open { display: inline-flex; gap: .6rem; align-items: center; color: var(--workspace-accent); font-weight: 600; }
+.admin-shell .pk-desk { max-width: 76rem; margin-inline: auto; padding: 1.5rem clamp(1rem, 3vw, 2.5rem) 4rem; }
+.admin-shell .pk-desk-head, .admin-shell .pk-desk form { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.admin-shell .pk-desk-head { justify-content: space-between; padding-block: 1.25rem; border-bottom: 1px solid var(--pk-line-2); gap: 1rem; }
+.admin-shell .pk-desk h1 { font-size: clamp(1.6rem, 3vw, 2.1rem); letter-spacing: -.035em; font-weight: 700; }
+.admin-shell .pk-desk h2 { font-size: 1.25rem; font-weight: 650; }
+.admin-shell .pk-desk form { min-width: 0; max-width: 100%; }
+.admin-shell .pk-desk :is(input, select) { border: 1px solid var(--pk-line-2); min-width: 0; max-width: 100%; border-radius: .65rem; padding: .6rem .8rem; height: 44px; }
+.admin-shell .pk-desk select { padding-right: 2rem; }
+.admin-shell .pk-desk input[type=search] { flex: 1 1 180px; width: min(320px, 52vw); }
+.admin-shell .pk-desk button { min-height: 44px; background: var(--pk-ink); color: var(--pk-surface); border-radius: .65rem; padding: .5rem 1rem; font-weight: 600; }
+.admin-shell .pk-desk-body { display: grid; grid-template-columns: minmax(180px, 14rem) minmax(0, 1fr); gap: 2rem; }
+.admin-shell .pk-desk nav h2 { font-size: .79rem; color: var(--pk-muted); margin: 1.4rem .8rem .35rem; }
+.admin-shell .pk-desk nav a { display: block; padding: .55rem .8rem; border-radius: .6rem; }
+.admin-shell .pk-desk a:hover { background: var(--pk-row-hover); }
+.admin-shell .pk-desk nav a[aria-current] { background: var(--pk-soft); font-weight: 650; color: var(--workspace-accent); }
+.admin-shell .pk-desk-row { display: flex; justify-content: space-between; gap: 1rem; align-items: center; padding: .85rem .5rem; border-bottom: 1px solid var(--pk-line); color: var(--pk-text); overflow-wrap: anywhere; font-size: .88rem; }
+.admin-shell .pk-desk-row strong { display: block; color: var(--pk-ink); font-size: 1rem; font-weight: 600; }
+.admin-shell .pk-desk-empty { padding-block: 2rem; color: var(--pk-muted); }
+.admin-shell .pk-desk .pk-desk-pager { margin-top: 1.5rem; justify-content: center; gap: 1rem; }
+.admin-shell .pk-desk form.pk-desk-picker { display: none; }
+@media (max-width: 760px) {
+  .admin-shell .pk-desk-body { display: block; }
+  .admin-shell .pk-desk nav { display: none; }
+  .admin-shell .pk-desk form.pk-desk-picker { display: flex; padding-top: 1rem; }
+  .admin-shell .pk-desk-picker select { flex: 1; }
+}

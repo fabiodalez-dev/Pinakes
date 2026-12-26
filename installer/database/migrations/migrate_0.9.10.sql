@@ -94,5 +94,5 @@ CREATE TABLE IF NOT EXISTS `media_details` (
 
 -- Offer Russian on upgrades without changing existing language choices or custom dictionaries.
 INSERT INTO `languages` (`code`, `name`, `native_name`, `flag_emoji`, `is_default`, `is_active`, `translation_file`, `total_keys`, `translated_keys`, `completion_percentage`) VALUES
-('ru_RU', 'Russian', 'Русский', '🇷🇺', 0, 0, 'locale/ru_RU.json', 9681, 6695, 69.16)
+('ru_RU', 'Russian', 'Русский', '🇷🇺', 0, 0, 'locale/ru_RU.json', 9695, 6709, 69.20)
 ON DUPLICATE KEY UPDATE code = code;
