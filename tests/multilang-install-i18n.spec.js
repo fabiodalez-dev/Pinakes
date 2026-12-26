@@ -1,5 +1,5 @@
 // Multi-language installation verification test.
-// Driven by env var E2E_LOCALE (it_IT|en_US|de_DE|fr_FR|da_DK). Expects a fresh sandbox
+// Driven by env var E2E_LOCALE (it_IT|en_US|de_DE|fr_FR|da_DK|ru_RU). Expects a fresh sandbox
 // with empty DB and no .installed marker. Validates:
 //   1. Installer wizard accepts the requested locale
 //   2. Post-install DB seeds match the chosen locale (`generi` table)
@@ -42,6 +42,7 @@ const SEED_EXPECTATIONS = {
   de_DE: { 1: 'Prosa',  2: 'Lyrik',   3: 'Theater', 4: 'Erzählung', 5: 'Sachbuch' },
   fr_FR: { 1: 'Prose',  2: 'Poésie',  3: 'Théâtre', 4: 'Récit', 5: 'Essai' },
   da_DK: { 1: 'Prosa',  2: 'Poesi',   3: 'Teater', 4: 'Skønlitteratur', 5: 'Faglitteratur' },
+  ru_RU: { 1: 'Проза', 2: 'Поэзия', 3: 'Театр', 4: 'Повествование', 5: 'Нон-фикшн' },
 };
 
 // Expected URL slugs for the locale-routed login route.
@@ -52,6 +53,7 @@ const LOGIN_SLUGS = {
   de_DE: 'anmelden',
   fr_FR: 'connexion',
   da_DK: 'log-ind',
+  ru_RU: 'vhod',
 };
 const REGISTER_SLUGS = {
   it_IT: 'registrati',
@@ -59,6 +61,7 @@ const REGISTER_SLUGS = {
   de_DE: 'registrieren',
   fr_FR: 'inscription',
   da_DK: 'registrer',
+  ru_RU: 'registraciya',
 };
 const LOGIN_URL_PATTERNS = {
   it_IT: /\/accedi/,
@@ -66,6 +69,7 @@ const LOGIN_URL_PATTERNS = {
   de_DE: /\/anmelden/,
   fr_FR: /\/connexion/,
   da_DK: /\/log-ind/,
+  ru_RU: /\/vhod/,
 };
 
 const NOT_LOGIN_URL_PATTERNS = {
@@ -74,6 +78,7 @@ const NOT_LOGIN_URL_PATTERNS = {
   de_DE: [/\/accedi/, /\/login(?!\w)/, /\/connexion/, /\/log-ind/],
   fr_FR: [/\/accedi/, /\/login(?!\w)/, /\/anmelden/, /\/log-ind/],
   da_DK: [/\/accedi/, /\/login(?!\w)/, /\/anmelden/, /\/connexion/],
+  ru_RU: [/\/accedi/, /\/login(?!\w)/, /\/anmelden/, /\/connexion/, /\/log-ind/],
 };
 
 // UI string fingerprints to differentiate locales on dashboard / login pages.
@@ -85,6 +90,7 @@ const UI_FINGERPRINTS = {
   de_DE: { positive: /\bAnmelden\b|\bAbmelden\b|\bProfil\b|E-?Mail/i, negative: /\bSign in\b|\bAccedi\b|\bEsci\b/i },
   fr_FR: { positive: /\bConnexion\b|\bDéconnexion\b|\bProfil\b|E-?mail/i, negative: /\bSign in\b|\bAnmelden\b|\bAccedi\b/i },
   da_DK: { positive: /\bLog ind\b|\bLog ud\b|\bProfil\b|E-?mail/i, negative: /\bSign in\b|\bAnmelden\b|\bAccedi\b/i },
+  ru_RU: { positive: /Войти|Профиль|Библиотек|Регистрация|Панель/i, negative: /\bAnmelden\b|\bAccedi\b|\bLog ind\b/i },
 };
 
 function dbQuery(sql) {
@@ -104,7 +110,7 @@ const wrongLoginPatterns = NOT_LOGIN_URL_PATTERNS[LOCALE];
 const uiFingerprint = UI_FINGERPRINTS[LOCALE];
 
 if (!seedExpect || !loginPattern || !uiFingerprint) {
-  throw new Error(`Unsupported E2E_LOCALE=${LOCALE} — must be one of it_IT/en_US/de_DE/fr_FR/da_DK`);
+  throw new Error(`Unsupported E2E_LOCALE=${LOCALE} — must be one of it_IT/en_US/de_DE/fr_FR/da_DK/ru_RU`);
 }
 
 let appReady = false;
@@ -273,9 +279,17 @@ test.describe.serial(`multilang install — ${LOCALE}`, () => {
 
   test(`Authenticated dashboard renders in ${LOCALE}`, async () => {
     test.skip(!appReady, 'Install did not complete');
-    // After step 7, the wizard has already authenticated `page` as admin.
-    // Navigate directly to the admin dashboard (route is locale-agnostic).
-    const resp = await page.goto(`${BASE}/admin/dashboard`);
+    // A login redirect also ends in HTTP 200. Verify the destination after
+    // signing in when the installer and the app use separate sessions.
+    let resp = await page.goto(`${BASE}/admin/dashboard`);
+    if (loginPattern.test(new URL(page.url()).pathname)) {
+      await page.fill('input[name="email"]', ADMIN_EMAIL);
+      await page.fill('input[name="password"]', ADMIN_PASS);
+      await page.click('button[type="submit"]');
+      await page.waitForURL(/\/admin\//);
+      resp = await page.goto(`${BASE}/admin/dashboard`);
+    }
+    expect(new URL(page.url()).pathname).toBe('/admin/dashboard');
     const status = resp ? resp.status() : null;
     console.log(`[diag ${LOCALE}] /admin/dashboard status:`, status, 'landed at:', page.url());
     expect(status, '/admin/dashboard should respond 200').toBe(200);
