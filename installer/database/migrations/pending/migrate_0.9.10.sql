@@ -37,7 +37,15 @@ CREATE TABLE IF NOT EXISTS `reader_journal` (
   CONSTRAINT `journal_book_fk` FOREIGN KEY (`libro_id`) REFERENCES `libri` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- Format-specific details shared by the create and edit forms.
+-- Public publisher descriptions and thumbnails.
+CREATE TABLE IF NOT EXISTS `publisher_profiles` (
+  `editore_id` int NOT NULL,
+  `public_description` text NOT NULL,
+  `logo_png` mediumtext DEFAULT NULL,
+  PRIMARY KEY (`editore_id`),
+  CONSTRAINT `publisher_profile_fk` FOREIGN KEY (`editore_id`) REFERENCES `editori` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS `media_details` (
   `libro_id` int NOT NULL,
   `profile` char(1) NOT NULL,
@@ -45,3 +53,8 @@ CREATE TABLE IF NOT EXISTS `media_details` (
   PRIMARY KEY (`libro_id`),
   CONSTRAINT `media_details_book_fk` FOREIGN KEY (`libro_id`) REFERENCES `libri` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Offer Russian on upgrades without changing existing language choices or custom dictionaries.
+INSERT INTO `languages` (`code`, `name`, `native_name`, `flag_emoji`, `is_default`, `is_active`, `translation_file`, `total_keys`, `translated_keys`, `completion_percentage`) VALUES
+('ru_RU', 'Russian', 'Русский', '🇷🇺', 0, 0, 'locale/ru_RU.json', 9672, 6686, 69.13)
+ON DUPLICATE KEY UPDATE code = code;

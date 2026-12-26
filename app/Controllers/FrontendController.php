@@ -324,6 +324,18 @@ class FrontendController
     public function catalog(Request $request, Response $response, mysqli $db): Response
     {
         $params = $request->getQueryParams();
+        $directory = $params['browse'] ?? null;
+        if (is_string($directory) && isset(\App\Services\CatalogDirectory::labels()[$directory])) {
+            $query = is_string($params['name'] ?? null) ? mb_substr(trim($params['name']), 0, 200) : '';
+            $initial = is_string($params['initial'] ?? null) && preg_match('/^\p{L}$/uD', $params['initial']) ? $params['initial'] : '';
+            $page = min(100000, max(1, (int) ($params['page'] ?? 1)));
+            $items = \App\Services\CatalogDirectory::page($db, $directory, $query, $initial, $page);
+            $container = $this->container;
+            ob_start();
+            include __DIR__ . '/../Views/frontend/directory.php';
+            $response->getBody()->write((string) ob_get_clean());
+            return $response->withHeader('Content-Type', 'text/html; charset=UTF-8');
+        }
 
         // Parametri di paginazione
         $limit = 12;
@@ -2724,7 +2736,7 @@ private function computeFilterOptions(mysqli $db, array $filters = []): array
         // shared with the author and genre archives (localized, name-based
         // canonical, CollectionPage + BreadcrumbList schema).
         $archive_type = 'editore';
-        $archive_info = $publisher;
+        $archive_info = array_merge($publisher, \App\Support\PublisherProfile::read($db, $publisherId));
         $container = $this->container;
         include __DIR__ . '/../Views/frontend/archive.php';
         $content = ob_get_clean();

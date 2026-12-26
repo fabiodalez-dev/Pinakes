@@ -38,3 +38,18 @@ test('shelf keeps discs square and images uncropped', async ({page}) => {
     expect(fit).toBe('contain');
   }
 });
+
+test('browse catalog directories and search by name at phone width', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  await page.goto(base + '/catalogo');
+  for (const kind of ['authors','publishers','series']) {
+    await page.locator('a[href$="?browse=' + kind + '"]').first().click();
+    await expect(page.locator('.pk-dir-nav [aria-current]')).toHaveAttribute('href', new RegExp('browse=' + kind));
+    await expect(page.locator('.pk-dir-letters a')).toHaveCount(27);
+    expect(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.locator('.pk-dir input[type=search]').fill('NoMatchZzx70231');
+    await page.locator('.pk-dir form button').click();
+    await expect(page.locator('.pk-dir-entry')).toHaveCount(0);
+    await expect(page.locator('.pk-dir .pk-lead')).toBeVisible();
+  }
+});

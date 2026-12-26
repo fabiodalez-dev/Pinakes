@@ -1275,6 +1275,14 @@ CREATE TABLE `movimenti_lettore` (
   CONSTRAINT `fk_movimenti_prestito` FOREIGN KEY (`prestito_id`) REFERENCES `prestiti` (`id`) ON DELETE SET NULL,
   CONSTRAINT `fk_movimenti_creato_da` FOREIGN KEY (`creato_da`) REFERENCES `utenti` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB AUTO_INCREMENT=1 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE IF NOT EXISTS `publisher_profiles` (
+  `editore_id` int NOT NULL,
+  `public_description` text NOT NULL,
+  `logo_png` mediumtext DEFAULT NULL,
+  PRIMARY KEY (`editore_id`),
+  CONSTRAINT `publisher_profile_fk` FOREIGN KEY (`editore_id`) REFERENCES `editori` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS `media_details` (
   `libro_id` int NOT NULL,
   `profile` char(1) NOT NULL,

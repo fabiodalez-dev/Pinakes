@@ -9668,5 +9668,7 @@
   "Servizio non disponibile. Riprova più tardi.": "Сервис недоступен. Повторите попытку позже.",
   "ISBN presente": "ISBN в коллекции",
   "Da verificare": "Нужна проверка",
-  "Prova collana:Oscar, ruolo:traduttore o sede:Centrale.": "Примеры поиска — series:Oscar, role:traduttore или branch:Центральная."
+  "Prova collana:Oscar, ruolo:traduttore o sede:Centrale.": "Примеры поиска — series:Oscar, role:traduttore или branch:Центральная.",
+  "Descrizione pubblica": "Общедоступное описание",
+  "Rimuovi logo": "Удалить логотип"
 }

@@ -44,6 +44,8 @@ $db->query("CREATE DATABASE IF NOT EXISTS `{$sandbox}` CHARACTER SET utf8mb4 COL
 $db->select_db($sandbox);
 $t->onCleanup(static function () use ($db, $sandbox, $current): void {
     $db->select_db($sandbox);
+    $db->query('DROP TEMPORARY TABLE IF EXISTS `languages`');
+    $db->query('DROP TABLE IF EXISTS `publisher_profiles`');
     $db->query('DROP TABLE IF EXISTS `media_details`');
     $db->query('DROP TABLE IF EXISTS `reader_journal`');
     $db->query('DROP TABLE IF EXISTS `libri`');
@@ -81,6 +83,8 @@ $t->check(str_contains($expected, '`isbn_set` varchar(20)') && str_contains($exp
 $t->check(!str_contains($expected, 'UNIQUE KEY `idx_libri_isbn_set`'), 'the key is not unique');
 
 $t->section('upgrade');
+// A temporary copy shadows any local languages table for this connection.
+$db->query("CREATE TEMPORARY TABLE `languages` LIKE `{$current}`.`languages`");
 $install($oldLibri);
 $t->check(!str_contains($definition(), 'isbn_set'), 'the old table has neither');
 $db->query("INSERT INTO libri (titolo, isbn13) VALUES ('Old book', '9788804562627')");
@@ -104,6 +108,21 @@ try {
     $unique = $e->getCode() === 1062;
 }
 $t->check($unique, 'isbn13 is still unique');
+
+$t->section('optional language');
+$language = static fn (): array => $db->query("SELECT is_default, is_active, translation_file FROM languages WHERE code='ru_RU'")->fetch_assoc();
+$ru = $language();
+$t->check(!(int) $ru['is_active'] && !(int) $ru['is_default'] && $ru['translation_file'] === 'locale/ru_RU.json',
+    'upgrade offers Russian without enabling it');
+$db->query("UPDATE languages SET is_active=1, translation_file='locale/custom.json' WHERE code='ru_RU'");
+$custom = $language();
+
+$t->section('publisher profiles');
+App\Support\PublisherProfile::save($db, 1, 'First', 'sample');
+App\Support\PublisherProfile::save($db, 1, 'Revised', null);
+$t->check(App\Support\PublisherProfile::read($db, 1) === ['public_description' => 'Revised', 'logo_png' => 'sample'], 'editing text preserves the logo');
+App\Support\PublisherProfile::save($db, 1, 'Revised', '');
+$t->check(App\Support\PublisherProfile::read($db, 1)['logo_png'] === '', 'explicit removal clears the logo');
 
 $t->section('media details');
 foreach (App\Support\MediaDetails::profiles() as $profile => $name) {
@@ -154,4 +173,5 @@ $migrate();
 $t->check($sorted($definition()) === $sorted($expected), 'a run that stopped after the column gets the key');
 
 $t->check(count($reader->entries()) === 2, 'reading history survives the second migration');
+$t->check($language() === $custom, 'upgrading preserves existing Russian settings');
 $t->finish();

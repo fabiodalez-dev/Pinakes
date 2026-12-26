@@ -1574,3 +1574,28 @@ body.pk .is-shelf .pk-card .subtitle-ph { display: none; }
 #reader-journal label { flex: 1 1 150px; font-size: 14px; font-weight: 600; min-width: 0; }
 #reader-journal .journal-note { flex-basis: 100%; }
 #reader-journal :is(input,select,textarea) { display: block; width: 100%; color: var(--pk-ink); background: var(--pk-surface); border: 1px solid var(--pk-line-2); border-radius: 8px; padding: 10px; margin-top: 6px; font-weight: 400; }
+
+/* Catalogue name and series indexes */
+.pk-dir { padding-block: 34px 70px; }
+.pk-dir-nav, .pk-dir-letters, .pk-dir form { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.pk-dir-nav { gap:22px; margin-block: 8px 34px; }
+.pk-dir-nav a, .pk-dir-letters a { color:var(--pk-muted); font-weight:550; padding:6px 0; }
+.pk-dir-nav [aria-current] { color:var(--pk-ink); box-shadow:inset 0 -2px var(--pk-accent); }
+.pk-dir .pk-page-head { margin-bottom:22px; align-items:center }
+.pk-dir form { flex:0 1 420px; }
+.pk-dir input[type=search] { flex:1; min-width:8rem; width:0; border:1px solid var(--pk-line-2); padding:10px 15px; border-radius:24px; color:inherit; background:var(--pk-surface); }
+.pk-dir-letters { gap:4px; padding:12px 0; border-block:1px solid var(--pk-line-2); margin-bottom:14px; }
+.pk-dir-letters a { flex:1; min-width:30px; text-align:center; font-size:14px; border-radius:9px; }
+.pk-dir-letters a:first-child { padding-inline:12px; min-width:max-content; }
+.pk-dir-letters a[aria-current],.pk-dir-letters a:hover { background:var(--pk-ink); color:var(--pk-surface); }
+.pk-dir-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr)); gap:0 32px; margin-bottom:30px; }
+.pk-dir-entry { display:flex; gap:16px; align-items:center; padding:20px 4px; color:var(--pk-ink); border-bottom:1px solid var(--pk-line-2); overflow-wrap:anywhere; }
+.pk-dir-entry:hover, .pk-dir-entry:focus-visible { color:var(--pk-accent-ink); }
+.pk-dir-entry strong { font:600 1.2rem/1.26 Georgia,serif; }
+.pk-dir-entry small { display:block; font-size:13px; color:var(--pk-muted); margin-top:5px; }
+.pk-dir-entry i { margin-left:auto; color:var(--pk-muted); font-size:12px; }
+.pk-dir-icon { display:grid; place-items:center; width:52px; height:52px; flex:none; overflow:hidden; background:#f7e7ed; color:#852348; border-radius:50%; font:1.55rem Georgia,serif; }
+.pk-dir-icon img { width:100%;height:100%;object-fit:cover; }
+.pk-dir-publishers { border-radius:12px; background:#e9efeb; color:#245448; }
+.pk-dir-publishers img { object-fit:contain; background:white; }
+.pk-dir-series { border-radius:3px 8px 8px 3px; background:#eeebf7; color:#473773; border-left:4px solid #ccc5e4; }

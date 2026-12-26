@@ -4,6 +4,8 @@ declare(strict_types=1);
 namespace App\Controllers;
 
 use mysqli;
+use App\Support\DbAtomic;
+use App\Support\PublisherProfile;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
 
@@ -83,15 +85,17 @@ class EditorsController
         'referente_telefono' => 20,
         'referente_email' => 255,
         'codice_fiscale' => 16,
+        'public_description' => 4000,
     ];
 
     private const FIELDS = [
+        'public_description',
         'nome', 'sito_web', 'email', 'telefono', 'indirizzo',
         'referente_nome', 'referente_telefono', 'referente_email', 'codice_fiscale',
     ];
 
     /**
-     * The nine fields of the form, trimmed, exactly as typed.
+     * The text fields of the form, trimmed, exactly as typed.
      *
      * @param array<array-key, mixed> $data
      * @return array<string, string>
@@ -166,12 +170,26 @@ class EditorsController
         return $this->typedFields($old['fields']);
     }
 
+    private function publisherSubmission(Request $request, array $data, array $typed): array
+    {
+        [$payload, $error] = $this->validatePublisher($typed);
+        $logo = null;
+        if ($error === null && array_key_exists('public_description', $data)) {
+            try {
+                $logo = PublisherProfile::thumbnail($request->getUploadedFiles()['publisher_logo'] ?? null, isset($data['remove_logo']));
+            } catch (\Throwable $e) {
+                $error = __('Immagine non valida');
+            }
+        }
+        return [$payload, $error, $logo];
+    }
+
     private function isDuplicateKey(\Throwable $e, mysqli $db): bool
     {
         return ($e instanceof \mysqli_sql_exception && (int) $e->getCode() === 1062) || $db->errno === 1062;
     }
 
-    public function createForm(Request $request, Response $response): Response
+    public function createForm(Request $request, Response $response, ?mysqli $db = null): Response
     {
         // Values typed into a refused submission; empty on a fresh form.
         $editore = $this->takeTypedFields(null);
@@ -190,14 +208,21 @@ class EditorsController
         $data = (array) $request->getParsedBody();
         // CSRF validated by CsrfMiddleware
         $typed = $this->typedFields($data);
-        [$payload, $error] = $this->validatePublisher($typed);
+        [$payload, $error, $logo] = $this->publisherSubmission($request, $data, $typed);
         if ($error !== null) {
             $this->refuse($error, $typed, null);
             return $response->withHeader('Location', url('/admin/publishers/create'))->withStatus(302);
         }
         $repo = new \App\Models\PublisherRepository($db);
         try {
-            $repo->create($payload);
+            if (array_key_exists('public_description', $data)) {
+                DbAtomic::run($db, static function () use ($db, $repo, $payload, $logo): void {
+                    $id = $repo->create($payload);
+                    PublisherProfile::save($db, $id, $payload['public_description'], $logo);
+                }, 'PublisherProfile');
+            } else {
+                $repo->create($payload);
+            }
         } catch (\Throwable $e) {
             // Never log the raw message: a duplicate-key error quotes the
             // offending value, which can be a contact email or a tax code.
@@ -226,7 +251,7 @@ class EditorsController
             return $response->withStatus(404);
         }
         // A refused submission comes back with what the operator typed.
-        $editore = array_merge($editore, $this->takeTypedFields($id));
+        $editore = array_merge($editore, PublisherProfile::read($db, $id), $this->takeTypedFields($id));
         ob_start();
         $data = ['editore' => $editore];
         // extract(['editore'=>$editore]); 
@@ -244,7 +269,7 @@ class EditorsController
         $data = (array) $request->getParsedBody();
         // CSRF validated by CsrfMiddleware
         $typed = $this->typedFields($data);
-        [$payload, $error] = $this->validatePublisher($typed);
+        [$payload, $error, $logo] = $this->publisherSubmission($request, $data, $typed);
         if ($error !== null) {
             $this->refuse($error, $typed, $id);
             return $response->withHeader('Location', url('/admin/publishers/edit/' . $id))->withStatus(302);
@@ -255,7 +280,13 @@ class EditorsController
         try {
             // The rename and the linked books' change stamp run as one unit and
             // throw when it is rolled back; false means nothing was written.
-            $saved = $repo->update($id, $payload);
+            $saved = false;
+            DbAtomic::run($db, static function () use ($db, $repo, $id, $payload, $logo, $data, &$saved): void {
+                $saved = $repo->update($id, $payload);
+                if ($saved && array_key_exists('public_description', $data)) {
+                    PublisherProfile::save($db, $id, $payload['public_description'], $logo);
+                }
+            }, 'PublisherProfile');
         } catch (\Throwable $e) {
             // Never log the raw message: a duplicate-key error quotes the
             // offending value, which can be a contact email or a tax code.

@@ -2583,9 +2583,9 @@ return function (App $app): void {
         $db = $app->getContainer()->get('db');
         return $controller->show($request, $response, $db, (int) $args['id']);
     })->add(new AdminAuthMiddleware()); // back office: same audience as the global BackendPermissionsMiddleware
-    $app->get('/admin/publishers/create', function ($request, $response) {
+    $app->get('/admin/publishers/create', function ($request, $response) use ($app) {
         $controller = new \App\Controllers\EditorsController();
-        return $controller->createForm($request, $response);
+        return $controller->createForm($request, $response, $app->getContainer()->get('db'));
     })->add(new \App\Middleware\RateLimitMiddleware(30, 60))->add(new AdminAuthMiddleware()); // 30 requests per minute
     $app->post('/admin/publishers/create', function ($request, $response) use ($app) {
         $controller = new \App\Controllers\EditorsController();
