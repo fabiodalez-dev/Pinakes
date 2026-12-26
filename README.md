@@ -644,6 +644,16 @@ The versioned REST/JSON API (`/api/v1`) behind the [Pinakes Android app](https:/
 - **Push notifications** through UnifiedPush, vendor-neutral
 - **Activation**: active on fresh installs; on upgrades it is shipped inactive and the administrator turns it on from **Admin → Plugins**
 
+### 22. External sign-in (`oidc-login`)
+
+Sign in through an **OpenID Connect** provider such as Authentik or Keycloak, next to the password ([#98](https://github.com/fabiodalez-dev/Pinakes/issues/98)).
+
+- **Off by default** — password sign-in always stays available, so a wrong setting locks nobody out
+- **Authorization code flow with PKCE** — signed ID tokens (RS256/384/512, ES256/384) checked against the provider's published keys
+- **Linking by the owner** — each user links their account from the profile; linking by verified email address and creating accounts are separate options, and administrators and staff are never linked by address
+- **Groups to user types** — only listed groups count; becoming administrator through a group must be turned on explicitly
+- **Setup** — see [`storage/plugins/oidc-login/README.md`](storage/plugins/oidc-login/README.md)
+
 ---
 
 ## Tech Stack

@@ -37,7 +37,7 @@ use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use Slim\Psr7\Response as SlimResponse;
 
-$sandbox = flowsSandbox('sess', ['utenti', 'user_sessions', 'feedback', 'prestiti', 'movimenti_lettore', 'languages', 'system_settings']);
+$sandbox = flowsSandbox('sess', ['utenti', 'user_sessions', 'feedback', 'prestiti', 'movimenti_lettore', 'languages', 'system_settings', 'plugins', 'plugin_hooks']);
 $db = $sandbox['db'];
 
 $asAdmin = static function (int $id): void {

@@ -593,10 +593,10 @@ return function (App $app): void {
         return $controller->reset($request, $response, $db);
     };
     $registerRouteIfUnique('GET', '/reset-password', $resetPasswordGetHandler); // English fallback
-    $registerRouteIfUnique('POST', '/reset-password', $resetPasswordPostHandler, [new \App\Middleware\RateLimitMiddleware(5, 300, 'reset_password', \App\Middleware\RateLimitMiddleware::SAME_PAGE), new CsrfMiddleware()]); // English fallback
+    $registerRouteIfUnique('POST', '/reset-password', $resetPasswordPostHandler, [new \App\Middleware\RateLimitMiddleware(5, 300, 'reset_password', \App\Middleware\RateLimitMiddleware::SAME_PAGE, ['close_access']), new CsrfMiddleware()]); // English fallback
     foreach ($supportedLocales as $locale) {
         $registerRouteIfUnique('GET', RouteTranslator::getRouteForLocale('reset_password', $locale), $resetPasswordGetHandler);
-        $registerRouteIfUnique('POST', RouteTranslator::getRouteForLocale('reset_password', $locale), $resetPasswordPostHandler, [new \App\Middleware\RateLimitMiddleware(5, 300, 'reset_password', \App\Middleware\RateLimitMiddleware::SAME_PAGE), new CsrfMiddleware()]);
+        $registerRouteIfUnique('POST', RouteTranslator::getRouteForLocale('reset_password', $locale), $resetPasswordPostHandler, [new \App\Middleware\RateLimitMiddleware(5, 300, 'reset_password', \App\Middleware\RateLimitMiddleware::SAME_PAGE, ['close_access']), new CsrfMiddleware()]);
     }
 
     // Frontend user actions: loan/reserve

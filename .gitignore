@@ -273,6 +273,16 @@ storage/plugins/resource-sync/**
 !storage/plugins/resource-sync/migrations/
 !storage/plugins/resource-sync/migrations/*.sql
 
+!storage/plugins/oidc-login/
+storage/plugins/oidc-login/**
+!storage/plugins/oidc-login/*.php
+!storage/plugins/oidc-login/*.json
+!storage/plugins/oidc-login/*.md
+!storage/plugins/oidc-login/views/
+!storage/plugins/oidc-login/views/*.php
+!storage/plugins/oidc-login/classes/
+!storage/plugins/oidc-login/classes/*.php
+
 !storage/plugins/openurl-resolver/
 storage/plugins/openurl-resolver/**
 !storage/plugins/openurl-resolver/*.php
