@@ -9703,5 +9703,19 @@
   "Salva bozza": "Enregistrer le brouillon",
   "Copia dal club": "Copier depuis le club",
   "Segna nel diario": "Noter dans le journal",
-  "È già in corso un arricchimento. Riprova tra poco.": "Un enrichissement est déjà en cours. Réessayez dans un instant."
+  "È già in corso un arricchimento. Riprova tra poco.": "Un enrichissement est déjà en cours. Réessayez dans un instant.",
+  "Copie per collocazione": "Exemplaires par emplacement",
+  "Senza etichetta": "Sans étiquette",
+  "ID autori": "Identifiants des auteurs",
+  "Inizio collocazione": "Début de cote",
+  "Profili di prestito": "Profils de prêt",
+  "Casa": "Maison",
+  "Scuola": "École",
+  "Associazione": "Association",
+  "Scegli un esempio e modifica i valori. Le regole cambiano solo dopo il salvataggio.": "Choisissez un profil et modifiez les valeurs. Les règles changent uniquement après enregistrement.",
+  "Verifica ISBN e copertine": "Vérifier les ISBN et les couvertures",
+  "ISBN non valido": "ISBN non valide",
+  "Copertina esterna non verificata": "Couverture externe non vérifiée",
+  "File della copertina non leggibile": "Fichier de couverture illisible",
+  "Nessuna anomalia rilevata": "Aucune anomalie détectée"
 }

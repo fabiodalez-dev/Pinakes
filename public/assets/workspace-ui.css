@@ -924,6 +924,8 @@ body.admin-shell main .pk-books-mobile-actions .export-btn-mobile { height: 100%
 .admin-shell .pk-desk nav a[aria-current] { background: var(--pk-soft); font-weight: 650; color: var(--workspace-accent); }
 .admin-shell .pk-desk-row { display: flex; justify-content: space-between; gap: 1rem; align-items: center; padding: .85rem .5rem; border-bottom: 1px solid var(--pk-line); color: var(--pk-text); overflow-wrap: anywhere; font-size: .88rem; }
 .admin-shell .pk-desk-row strong { display: block; color: var(--pk-ink); font-size: 1rem; font-weight: 600; }
+.admin-shell .pk-desk-impact { display: flex; flex-wrap: wrap; gap: .25rem 1rem; margin-top: .5rem; }
+.admin-shell .pk-desk-impact b { color: var(--pk-ink); font-variant-numeric: tabular-nums; }
 .admin-shell .pk-desk-empty { padding-block: 2rem; color: var(--pk-muted); }
 .admin-shell .pk-desk .pk-desk-pager { margin-top: 1.5rem; justify-content: center; gap: 1rem; }
 .admin-shell .pk-desk form.pk-desk-picker { display: none; }
@@ -953,3 +955,15 @@ body.admin-shell main .pk-books-mobile-actions .export-btn-mobile { height: 100%
 /* Keep adjacent book, author and publisher links independently tappable. */
 .admin-shell #libri-table td a.line-clamp-2 { min-height: 24px; }
 .admin-shell #libri-table td .min-w-0 a:not(.line-clamp-2) { display: inline-block; line-height: 24px; }
+
+.admin-shell .pk-loan-presets { padding: 1rem 1.25rem; border: 1px solid var(--pk-line-2); border-radius: 1rem; }
+.admin-shell .pk-loan-presets summary { cursor: pointer; font-weight: 650; color: var(--pk-ink); }
+.admin-shell .pk-loan-presets summary span { color: var(--workspace-accent); margin-inline-start: .5rem; font-size: .85rem; }
+.admin-shell .pk-loan-presets p { margin-block: .8rem; color: var(--pk-muted); font-size: .9rem; }
+.admin-shell .pk-loan-options { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.admin-shell .pk-loan-options button { border: 1px solid var(--pk-line-2); border-radius: .6rem; padding: .55rem .85rem; font-weight: 600; min-height: 44px; }
+.admin-shell .pk-loan-options :is(button[aria-pressed=true], #apply-loan-preset:enabled) { background: var(--pk-ink); color: var(--pk-surface); }
+.admin-shell .pk-loan-options button:disabled { opacity: .55; cursor: default; }
+.admin-shell .pk-loan-options a { color: var(--workspace-accent); margin-inline-start: auto; padding-block: .6rem; }
+.admin-shell .pk-loan-preview { display: flex; flex-wrap: wrap; gap: 1rem 3rem; padding-block: 1rem; margin-block: 1rem; border-block: 1px solid var(--pk-line); }
+.admin-shell .pk-loan-preview strong { display: block; font-size: 1.2rem; font-variant-numeric: tabular-nums; }

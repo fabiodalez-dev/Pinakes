@@ -8,6 +8,28 @@
     <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8'); ?>">
     <?php $modulesLocked = !\App\Support\Permissions::mayConfigure(); // optional modules: administrators only ?>
 
+    <?php if (!$modulesLocked): ?>
+      <details class="pk-loan-presets" id="loan-presets">
+        <summary><?= __('Profili di prestito') ?> <span hidden role="status"><?= __('Modifiche non salvate') ?></span></summary>
+        <p><?= __('Scegli un esempio e modifica i valori. Le regole cambiano solo dopo il salvataggio.') ?></p>
+        <div class="pk-loan-options">
+          <?php foreach ([[__('Casa'), 30, 3, 10], [__('Scuola'), 14, 1, 2], [__('Associazione'), 21, 2, 4], [__('Biblioteca'), 30, 2, 5]] as [$label, $days, $renewals, $books]): ?>
+            <button type="button" data-values="<?= (int) $days ?>,<?= (int) $renewals ?>,<?= (int) $books ?>" aria-pressed="false"><?= \App\Support\HtmlHelper::e($label) ?></button>
+          <?php endforeach ?>
+        </div>
+        <div class="pk-loan-preview" aria-live="polite">
+          <?php foreach (['loan_duration_days' => __('Giorni'), 'max_renewals' => __('Rinnovi'), 'max_active_loans_per_user' => __('Prestiti attivi')] as $name => $label): ?>
+            <a href="#<?= \App\Support\HtmlHelper::e($name) ?>" data-setting="<?= \App\Support\HtmlHelper::e($name) ?>"><?= \App\Support\HtmlHelper::e($label) ?><strong></strong></a>
+          <?php endforeach ?>
+        </div>
+        <div class="pk-loan-options">
+          <button type="button" id="apply-loan-preset" disabled><?= __('Applica') ?></button>
+          <button type="button" id="undo-loan-preset" disabled><?= __('Annulla') ?></button>
+          <a href="<?= htmlspecialchars(url('/admin/settings?tab=advanced') . '#catalogue_mode', ENT_QUOTES, 'UTF-8') ?>"><?= __('Modalità Catalogo') ?> →</a>
+        </div>
+      </details>
+    <?php endif ?>
+
     <!-- Automatic approval -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
       <div class="space-y-4">
@@ -696,3 +718,57 @@
     </div>
   </form>
 </section>
+
+<script<?= csp_nonce_attr() ?>>
+(() => {
+    const box = document.getElementById('loan-presets');
+    if (!box) return;
+    const form = box.closest('form');
+    const choices = box.querySelectorAll('button[data-values]');
+    const labels = Array.from(box.querySelectorAll('[data-setting]'));
+    const fields = labels.map(link => form.elements.namedItem(link.dataset.setting));
+    const apply = box.querySelector('#apply-loan-preset');
+    const undo = box.querySelector('#undo-loan-preset');
+    let preview = null;
+    let previous = null;
+    function render() {
+        fields.forEach((field, i) => {
+            const next = preview && preview[i] !== field.value ? ' → ' + preview[i] : '';
+            labels[i].querySelector('strong').textContent = (field.value || '—') + next;
+        });
+        choices.forEach(button => button.setAttribute('aria-pressed', String(preview?.join(',') === button.dataset.values)));
+        apply.disabled = !preview;
+        undo.disabled = !previous;
+        box.querySelector('[role=status]').hidden = fields.every(field => field.value === field.defaultValue);
+    }
+    function fill(values) {
+        preview = null;
+        fields.forEach((field, i) => {
+            field.value = values[i];
+            field.dispatchEvent(new Event('input', {bubbles:true}));
+            field.dispatchEvent(new Event('change', {bubbles:true}));
+        });
+        render();
+    }
+    choices.forEach(button => button.addEventListener('click', () => {
+        preview = button.dataset.values.split(',');
+        render();
+    }));
+    apply.addEventListener('click', () => {
+        if (!preview) return;
+        previous = fields.map(field => field.value);
+        fill(preview);
+    });
+    undo.addEventListener('click', () => {
+        if (!previous) return;
+        const values = previous;
+        previous = null;
+        fill(values);
+    });
+    fields.forEach(field => field.addEventListener('input', () => {
+        preview = null;
+        render();
+    }));
+    render();
+})();
+</script>

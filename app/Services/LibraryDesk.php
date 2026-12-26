@@ -27,17 +27,19 @@ final class LibraryDesk
             'today' => __('In scadenza oggi'),
             'overdue' => __('Prestiti scaduti'),
             'returned' => __('Restituiti oggi'),
+            'shelves' => __('Copie per collocazione'),
             'location' => __('Copie senza collocazione'),
             'label' => __('Copie senza etichetta'),
             'cover' => __('Senza copertina'),
             'summary' => __('Senza descrizione'),
+            'audit' => __('Verifica ISBN e copertine'),
             'duplicates' => __('Possibili duplicati'),
             'authors' => __('Autori omonimi'),
         ];
     }
 
     /** Fetch one extra row for pagination. All filters and sort expressions come from fixed lists. */
-    public function rows(string $queue, int $page = 1, string $code = '', int $branch = 0): array
+    public function rows(string $queue, int $page = 1, string $code = '', int $branch = 0, array $placement = []): array
     {
         $limit = self::PAGE + 1;
         $offset = max(0, min(1000000, $page - 1)) * self::PAGE;
@@ -79,6 +81,32 @@ final class LibraryDesk
                 JOIN utenti u ON u.id = p.utente_id LEFT JOIN copie c ON c.id = p.copia_id LEFT JOIN sedi s ON s.id = c.sede_id
                 WHERE $loan $branchFilter ORDER BY p.data_scadenza, p.id $window")->fetch_all(MYSQLI_ASSOC);
         }
+        if ($queue === 'shelves') {
+            $stmt = $this->db->prepare("SELECT l.id, l.titolo AS title, 'books' AS target, c.id AS copy_id, c.stato, c.numero_inventario,
+                    s.nome AS branch, sc.nome AS shelf, sc.lettera, m.numero_livello AS level_no, l.collocazione
+                FROM copie c JOIN libri l ON l.id = c.libro_id AND l.deleted_at IS NULL
+                LEFT JOIN sedi s ON s.id = c.sede_id
+                LEFT JOIN mensole m ON m.id = l.mensola_id
+                LEFT JOIN scaffali sc ON sc.id = COALESCE(l.scaffale_id, m.scaffale_id)
+                WHERE $visibility $branchFilter
+                  AND (? = 0 OR sc.id = ?) AND (? = 0 OR m.id = ?)
+                  AND (? = '' OR l.collocazione LIKE CONCAT(?, '%') ESCAPE '!')
+                ORDER BY s.nome, sc.ordine, sc.lettera, m.numero_livello, l.collocazione, l.titolo, c.id $window");
+            $shelf = (int) ($placement['shelf'] ?? 0);
+            $level = (int) ($placement['level'] ?? 0);
+            $prefix = strtr($placement['prefix'] ?? '', ['!' => '!!', '%' => '!%', '_' => '!_']);
+            $stmt->execute([$shelf, $shelf, $level, $level, $prefix, $prefix]);
+            $rows = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+            foreach ($rows as $i => $item) {
+                $rows[$i]['detail'] = implode(' · ', array_filter([
+                    $item['branch'], $item['shelf'] ?: $item['lettera'],
+                    $item['level_no'] !== null ? __('Mensola') . ' ' . $item['level_no'] : '',
+                    $item['collocazione'], $item['numero_inventario'] ?: __('Senza etichetta'),
+                    $item['stato'] === 'prestato' ? __('In prestito') : ucfirst(str_replace('_', ' ', (string) $item['stato'])),
+                ], static fn ($value) => $value !== null && $value !== ''));
+            }
+            return $rows;
+        }
         if ($queue === 'location' || $queue === 'label') {
             $filter = $queue === 'location'
                 ? "l.scaffale_id IS NULL AND l.mensola_id IS NULL AND l.posizione_id IS NULL AND COALESCE(TRIM(l.collocazione),'') = ''"
@@ -86,6 +114,33 @@ final class LibraryDesk
             return $this->db->query("SELECT l.id, l.titolo AS title, CONCAT_WS(' · ', c.numero_inventario, s.nome, c.stato) AS detail, 'books' AS target
                 FROM copie c JOIN libri l ON c.libro_id = l.id AND l.deleted_at IS NULL LEFT JOIN sedi s ON s.id = c.sede_id
                 WHERE $visibility AND $filter $branchFilter ORDER BY s.nome, l.titolo, c.id $window")->fetch_all(MYSQLI_ASSOC);
+        }
+        if ($queue === 'audit') {
+            // Validate one page of records, never the entire filesystem on a GET.
+            $rows = $this->db->query("SELECT l.id, l.titolo AS title, 'books' AS target, l.isbn10, l.isbn13, l.copertina_url
+                FROM libri l WHERE l.deleted_at IS NULL AND $visibility
+                ORDER BY l.id $window")->fetch_all(MYSQLI_ASSOC);
+            foreach ($rows as $i => $item) {
+                $issues = [];
+                foreach (['isbn10', 'isbn13'] as $key) {
+                    $value = trim((string) $item[$key]);
+                    if ($value !== '' && !($key === 'isbn10' ? \App\Support\IsbnFormatter::isValidIsbn10($value)
+                        : \App\Support\IsbnFormatter::isValidIsbn13($value))) {
+                        $issues[] = __('ISBN non valido') . ' ' . $value;
+                    }
+                }
+                $url = trim((string) $item['copertina_url']);
+                if ($url === '' || str_contains($url, 'placeholder.jpg')) {
+                    $issues[] = __('Senza copertina');
+                } elseif (preg_match('#^(?:https?:)?//#i', $url)) {
+                    $issues[] = __('Copertina esterna non verificata');
+                } elseif (!\App\Support\LocalCover::available($url, true)) {
+                    $issues[] = __('File della copertina non leggibile');
+                }
+                $rows[$i]['detail'] = $issues ? implode(' · ', $issues) : __('Nessuna anomalia rilevata');
+                $rows[$i]['flagged'] = $issues !== [];
+            }
+            return $rows;
         }
         $alsoVisible = BookVisibility::catalogue($this->db, 'other');
         $condition = match ($queue) {
@@ -97,8 +152,29 @@ final class LibraryDesk
                 AND other.id <> l.id AND other.numero_serie <=> l.numero_serie)",
             default => '0 = 1',
         };
-        return $this->db->query("SELECT l.id, l.titolo AS title, CONCAT_WS(' · ', l.catalog_author_display, l.anno_pubblicazione, l.isbn13) AS detail, 'books' AS target
-            FROM libri l WHERE l.deleted_at IS NULL AND $visibility AND $condition ORDER BY l.titolo, l.id $window")->fetch_all(MYSQLI_ASSOC);
+        // Compare related data on the bounded result page, without joining
+        // all copies, authors and loan records into a Cartesian product.
+        $extra = $queue === 'duplicates' ? ",
+            l.file_url, l.audio_url, l.digital_attachments,
+            (SELECT COUNT(*) FROM copie c WHERE c.libro_id=l.id) AS copies,
+            (SELECT COUNT(*) FROM prestiti p WHERE p.libro_id=l.id) AS loans,
+            (SELECT COUNT(*) FROM prenotazioni r WHERE r.libro_id=l.id) AS reservations,
+            (SELECT GROUP_CONCAT(DISTINCT a.autore_id ORDER BY a.autore_id) FROM libri_autori a WHERE a.libro_id=l.id) AS authors" : '';
+        $rows = $this->db->query("SELECT l.id, l.titolo AS title, CONCAT_WS(' · ', l.catalog_author_display, l.anno_pubblicazione, l.isbn13, l.numero_serie) AS detail, 'books' AS target $extra
+            FROM libri l WHERE l.deleted_at IS NULL AND $visibility AND $condition ORDER BY l.titolo, l.catalog_author_sort, l.anno_pubblicazione, l.numero_serie, l.id $window")->fetch_all(MYSQLI_ASSOC);
+        if ($queue === 'duplicates') {
+            foreach ($rows as $i => $row) {
+                $rows[$i]['impact'] = [
+                    __('Copie') => (int) $row['copies'],
+                    __('Prestiti') => (int) $row['loans'],
+                    __('Prenotazioni') => (int) $row['reservations'],
+                    __('Allegati digitali') => count(\App\Support\DigitalAttachments::fromBook($row)),
+                    __('ID autori') => $row['authors'] ?: '—',
+                ];
+                unset($rows[$i]['file_url'], $rows[$i]['audio_url'], $rows[$i]['digital_attachments']);
+            }
+        }
+        return $rows;
     }
 
     public function diagnostics(): array

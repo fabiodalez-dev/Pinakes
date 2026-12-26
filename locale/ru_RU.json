@@ -9703,5 +9703,19 @@
   "Salva bozza": "Сохранить черновик",
   "Copia dal club": "Скопировать из клуба",
   "Segna nel diario": "Отметить в дневнике",
-  "È già in corso un arricchimento. Riprova tra poco.": "Обогащение данных уже выполняется. Повторите попытку чуть позже."
+  "È già in corso un arricchimento. Riprova tra poco.": "Обогащение данных уже выполняется. Повторите попытку чуть позже.",
+  "Copie per collocazione": "Экземпляры по месту хранения",
+  "Senza etichetta": "Без этикетки",
+  "ID autori": "Идентификаторы авторов",
+  "Inizio collocazione": "Начало шифра хранения",
+  "Profili di prestito": "Профили выдачи",
+  "Casa": "Дом",
+  "Scuola": "Школа",
+  "Associazione": "Объединение",
+  "Scegli un esempio e modifica i valori. Le regole cambiano solo dopo il salvataggio.": "Выберите профиль и измените значения. Правила изменятся только после сохранения.",
+  "Verifica ISBN e copertine": "Проверка ISBN и обложек",
+  "ISBN non valido": "Неверный ISBN",
+  "Copertina esterna non verificata": "Внешняя обложка не проверена",
+  "File della copertina non leggibile": "Файл обложки недоступен",
+  "Nessuna anomalia rilevata": "Проблем не обнаружено"
 }

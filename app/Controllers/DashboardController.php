@@ -29,11 +29,25 @@ class DashboardController
         }
         $code = $posted && is_string($body['code'] ?? null) ? trim($body['code']) : '';
         $page = max(1, min(1000000, (int) filter_var(($posted ? $body : $query)['page'] ?? 1, FILTER_VALIDATE_INT)));
-        $byBranch = in_array($queue, ['pending', 'pickup', 'today', 'overdue', 'returned', 'location', 'label'], true);
+        $byBranch = in_array($queue, ['pending', 'pickup', 'today', 'overdue', 'returned', 'location', 'label', 'shelves'], true);
         $branch = $byBranch ? max(0, (int) filter_var($query['branch'] ?? 0, FILTER_VALIDATE_INT)) : 0;
         $branches = $byBranch ? $db->query('SELECT id, nome FROM sedi WHERE is_active = 1 ORDER BY nome')->fetch_all(MYSQLI_ASSOC) : [];
+        $placement = [];
+        $shelves = $levels = [];
+        $inventory = false;
+        if ($queue === 'shelves') {
+            $placement = [
+                'shelf' => max(0, (int) filter_var($query['shelf'] ?? 0, FILTER_VALIDATE_INT)),
+                'level' => max(0, (int) filter_var($query['level'] ?? 0, FILTER_VALIDATE_INT)),
+                'prefix' => is_string($query['prefix'] ?? null) ? mb_substr(trim($query['prefix']), 0, 50) : '',
+            ];
+            $shelves = $db->query('SELECT id, lettera, nome FROM scaffali ORDER BY ordine, lettera, id')->fetch_all(MYSQLI_ASSOC);
+            $levels = $db->query('SELECT m.id, m.scaffale_id, m.numero_livello, sc.lettera, sc.nome FROM mensole m
+                JOIN scaffali sc ON sc.id=m.scaffale_id ORDER BY sc.ordine, sc.lettera, m.numero_livello, m.id')->fetch_all(MYSQLI_ASSOC);
+            $inventory = \App\Support\Features::enabled('stocktake') && \App\Support\Permissions::can('inventory.manage');
+        }
         $checks = $queue === 'system' ? $desk->diagnostics() : [];
-        $rows = $queue === 'system' ? [] : $desk->rows($queue, $page, $code, $branch);
+        $rows = $queue === 'system' ? [] : $desk->rows($queue, $page, $code, $branch, $placement);
         $hasNext = count($rows) > $desk::PAGE;
         $rows = array_slice($rows, 0, $desk::PAGE);
         $pageTitle = __('Banco e catalogo');

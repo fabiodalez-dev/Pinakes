@@ -9703,5 +9703,19 @@
   "Salva bozza": "Entwurf speichern",
   "Copia dal club": "Vom Buchclub übernehmen",
   "Segna nel diario": "Im Lesetagebuch markieren",
-  "È già in corso un arricchimento. Riprova tra poco.": "Eine Anreicherung läuft bereits. Versuche es gleich noch einmal."
+  "È già in corso un arricchimento. Riprova tra poco.": "Eine Anreicherung läuft bereits. Versuche es gleich noch einmal.",
+  "Copie per collocazione": "Exemplare nach Standort",
+  "Senza etichetta": "Ohne Etikett",
+  "ID autori": "Autoren-IDs",
+  "Inizio collocazione": "Standortpräfix",
+  "Profili di prestito": "Ausleihprofile",
+  "Casa": "Zuhause",
+  "Scuola": "Schule",
+  "Associazione": "Verein",
+  "Scegli un esempio e modifica i valori. Le regole cambiano solo dopo il salvataggio.": "Wähle ein Profil und passe die Werte an. Die Regeln ändern sich erst beim Speichern.",
+  "Verifica ISBN e copertine": "ISBN und Cover prüfen",
+  "ISBN non valido": "Ungültige ISBN",
+  "Copertina esterna non verificata": "Externes Cover nicht geprüft",
+  "File della copertina non leggibile": "Coverdatei nicht lesbar",
+  "Nessuna anomalia rilevata": "Keine Probleme erkannt"
 }

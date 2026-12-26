@@ -9703,5 +9703,19 @@
   "Salva bozza": "Gem kladde",
   "Copia dal club": "Kopiér fra læseklub",
   "Segna nel diario": "Markér i læsedagbog",
-  "È già in corso un arricchimento. Riprova tra poco.": "En berigelse er allerede i gang. Prøv igen om lidt."
+  "È già in corso un arricchimento. Riprova tra poco.": "En berigelse er allerede i gang. Prøv igen om lidt.",
+  "Copie per collocazione": "Eksemplarer efter placering",
+  "Senza etichetta": "Uden etiket",
+  "ID autori": "Forfatter-id’er",
+  "Inizio collocazione": "Start på placering",
+  "Profili di prestito": "Udlånsprofiler",
+  "Casa": "Hjem",
+  "Scuola": "Skole",
+  "Associazione": "Forening",
+  "Scegli un esempio e modifica i valori. Le regole cambiano solo dopo il salvataggio.": "Vælg en profil, og tilpas værdierne. Reglerne ændres først, når du gemmer.",
+  "Verifica ISBN e copertine": "Kontrollér ISBN og omslag",
+  "ISBN non valido": "Ugyldigt ISBN",
+  "Copertina esterna non verificata": "Eksternt omslag ikke kontrolleret",
+  "File della copertina non leggibile": "Ulæselig omslagsfil",
+  "Nessuna anomalia rilevata": "Ingen problemer fundet"
 }

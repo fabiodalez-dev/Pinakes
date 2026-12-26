@@ -71,3 +71,20 @@ test('pickup reminder days: saved from Settings > Loans, clamped, template liste
     await saveReminderDays(page, prior === '' ? '2' : prior);
   }
 });
+
+test('loan profiles preview values before applying and restore unsaved edits', async ({ page }) => {
+  await login(page);
+  await page.goto(`${BASE}/admin/settings?tab=loans`);
+  const preset = page.locator('#loan-presets');
+  await preset.locator('summary').click();
+  const days = page.locator('#loan_duration_days');
+  await days.fill('17');
+  await preset.locator('[data-values="14,1,2"]').click();
+  await expect(days).toHaveValue('17');
+  await expect(preset.locator('[data-setting="loan_duration_days"] strong')).toHaveText('17 → 14');
+  await page.locator('#apply-loan-preset').click();
+  await expect(days).toHaveValue('14');
+  await expect(page.locator('#max_active_loans_per_user')).toHaveValue('2');
+  await page.locator('#undo-loan-preset').click();
+  await expect(days).toHaveValue('17');
+});

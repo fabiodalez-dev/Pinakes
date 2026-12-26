@@ -29,7 +29,7 @@ Pinakes is a self-hosted, full-featured ILS for schools, municipalities, and pri
 
 **Browse the shelves and keep a private reading journal.** Search by series, role or branch. Save a search, group titles in lists and keep quotations with your reading history. Mark a page even when the book has no page count.
 
-**For staff.** Catalogue a set with a shared ISBN, compare a series with Open Library and resume an interrupted metadata pass. Loan statistics count handovers and show all twelve months. External sign-in through OpenID Connect is optional.
+**For staff.** Catalogue a set with a shared ISBN, compare a series with Open Library and resume an interrupted metadata pass. Preview editable loan presets, find copies by shelf and compare possible duplicates. Loan statistics count handovers and show all twelve months. External sign-in through OpenID Connect is optional.
 
 **Before you update.** Back up the database and uploaded files. The updater runs `migrate_0.9.10.sql`. See the [upgrade notes](CHANGELOG.md#0910) for language and provider requirements.
 

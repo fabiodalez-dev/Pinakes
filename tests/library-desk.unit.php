@@ -21,4 +21,21 @@ $t->check($desk->rows('unknown') === [], 'unknown queue cannot select records');
 foreach (LibraryDesk::queues() as $key => $label) {
     $t->check(count($desk->rows($key, 1, '', 1)) <= LibraryDesk::PAGE + 1, "bounded queue $key");
 }
+$stock = $x->book('Shelf', ['collocazione' => $x->prefix . '%A']);
+$copyCode = $t->db->real_escape_string(substr($x->prefix, 0, 24));
+$t->db->query("INSERT INTO copie (libro_id, numero_inventario, stato) VALUES ($stock, '$copyCode', 'prestato')");
+$rows = $desk->rows('shelves', 1, '', 0, ['prefix' => $x->prefix . '%']);
+$t->check(count($rows) === 1 && (int) $rows[0]['id'] === $stock && $rows[0]['stato'] === 'prestato', 'the shelf view preserves loan status');
+$t->check($desk->rows('shelves', 1, '', 0, ['prefix' => $x->prefix . '_']) === [], 'a location prefix is literal');
+$invalid = $x->book('Damaged', ['copertina_url' => '/uploads/copertine/does-not-exist-596.jpg']);
+$position = (int) $t->db->query("SELECT COUNT(*) FROM libri WHERE id < $invalid AND deleted_at IS NULL")->fetch_row()[0];
+$found = [];
+for ($page = intdiv($position, LibraryDesk::PAGE) + 1; $page > 0; $page--) {
+    $audit = $desk->rows('audit', $page);
+    $found = array_filter($audit, static fn ($row) => (int) $row['id'] === $invalid);
+    if ($found || ($audit && (int) $audit[0]['id'] < $invalid)) {
+        break;
+    }
+}
+$t->check($found && reset($found)['flagged'], 'the desk flags a lost cover without issuing a remote lookup');
 $t->finish();
