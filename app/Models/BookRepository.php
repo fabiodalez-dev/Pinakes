@@ -410,6 +410,11 @@ class BookRepository
         if ($this->hasColumn('ean')) {
             $addField('ean', 's', $ean);
         }
+        if ($this->hasColumn('isbn_set')) {
+            $addField('isbn_set', 's', self::nullIfBlank($data['isbn_set'] ?? null));
+        } elseif (self::nullIfBlank($data['isbn_set'] ?? null) !== null) {
+            throw new \RuntimeException(\App\Support\SharedIsbn::unavailableMessage());
+        }
         $addField('genere_id', 'i', $genere_id_val);
         if ($hasSottogenere) {
             $addField('sottogenere_id', 'i', $sottogenere_id_val);
@@ -874,6 +879,11 @@ class BookRepository
         }
         if ($this->hasColumn('edizione')) {
             $addSet('edizione', 's', $data['edizione'] ?? null);
+        }
+        if ($this->hasColumn('isbn_set') && array_key_exists('isbn_set', $data)) {
+            $addSet('isbn_set', 's', self::nullIfBlank($data['isbn_set']));
+        } elseif (self::nullIfBlank($data['isbn_set'] ?? null) !== null) {
+            throw new \RuntimeException(\App\Support\SharedIsbn::unavailableMessage());
         }
         if ($this->hasColumn('luogo_pubblicazione') && array_key_exists('luogo_pubblicazione', $data)) {
             $addSet('luogo_pubblicazione', 's', self::nullIfBlank($data['luogo_pubblicazione']));
@@ -1639,6 +1649,26 @@ class BookRepository
         return $stmt->execute();
     }
 
+    /**
+     * Whether the code is the ISBN of the set of this book: the submitted one, or
+     * the stored one for a client that did not send the field.
+     *
+     * @param array<string, mixed> $data
+     */
+    private function isSetIsbnOf(int $bookId, array $data, string $code): bool
+    {
+        $set = $data['isbn_set'] ?? null;
+        if (!array_key_exists('isbn_set', $data) && $this->hasColumn('isbn_set')) {
+            $stmt = $this->db->prepare('SELECT isbn_set FROM libri WHERE id = ? AND deleted_at IS NULL');
+            $stmt->bind_param('i', $bookId);
+            $stmt->execute();
+            $set = $stmt->get_result()->fetch_row()[0] ?? null;
+            $stmt->close();
+        }
+        $set = \App\Support\SharedIsbn::canonical((string) $set);
+        return $set !== null && \App\Support\SharedIsbn::canonical($code) === $set;
+    }
+
     public function updateOptionals(int $bookId, array $data): void
     {
         $cols = [];
@@ -1681,7 +1711,10 @@ class BookRepository
                 $cols['numero_pagine'] = $validated;
             }
         }
-        if ($this->hasColumn('ean') && !isset($cols['ean']) && !empty($data['scraped_ean'])) {
+        // Not the ISBN of the set: a volume that has it as isbn_set must not take it
+        // back from the online service, the column is unique (#427).
+        if ($this->hasColumn('ean') && !isset($cols['ean']) && !empty($data['scraped_ean'])
+            && !$this->isSetIsbnOf($bookId, $data, (string) $data['scraped_ean'])) {
             $cols['ean'] = (string) $data['scraped_ean'];
         }
         if ($this->hasColumn('data_pubblicazione') && !isset($cols['data_pubblicazione']) && !empty($data['scraped_pub_date'])) {

@@ -49,7 +49,7 @@ unset($workspaceHeader);
 ?>
 
     <!-- Main Form -->
-    <form method="post" action="<?= htmlspecialchars(url('/admin/publishers/create'), ENT_QUOTES, 'UTF-8') ?>" id="form-crea-editore" class="space-y-6">
+    <form method="post" enctype="multipart/form-data" action="<?= htmlspecialchars(url('/admin/publishers/create'), ENT_QUOTES, 'UTF-8') ?>" id="form-crea-editore" class="space-y-6">
       <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8'); ?>">
 
       <!-- Basic Information Section -->
@@ -74,6 +74,10 @@ unset($workspaceHeader);
               <p class="text-xs text-gray-500 mt-1"><?= __("Sito web ufficiale dell'editore") ?></p>
             </div>
           </div>
+
+          <?php if (isset($db) && \App\Support\SchemaInfo::hasTable($db, 'publisher_profiles')): ?>
+              <?php require __DIR__ . '/public-profile.php'; ?>
+          <?php endif; ?>
 
           <div class="form-grid-2">
             <div>

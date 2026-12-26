@@ -391,8 +391,11 @@ I seguenti hook sono effettivamente invocati dal core (verificato nel codice):
 | `publisher.data.get` | Filter | Modifica dati editore | `PublisherRepository` |
 | `login.form.render.before` / `login.form.html` | Action / Filter | Pre-render e modifica HTML del form login | `AuthController` |
 | `login.form.fields` | Action | Campi extra nel form login | `auth/login.php` |
-| `login.validate` | Filter | Validazione custom credenziali (`$isValid, $email, $request, $channel` con `$channel` = `web`/`mobile`/`ncip`/`oai-pmh`/`resourcesync`/`viaf`) | `AuthController`, mobile-api, ncip-server, oai-pmh-server, resource-sync, viaf-authority |
+| `login.validate` | Filter | Validazione custom credenziali (`$isValid, $email, $request, $channel` con `$channel` = `web`/`mobile`/`ncip`/`oai-pmh`/`resourcesync`/`viaf`/`oidc`) | `AuthController`, mobile-api, ncip-server, oai-pmh-server, resource-sync, viaf-authority |
 | `login.success` / `login.failed` | Action | Esito login | `AuthController` |
+| `login.form.after` / `login.error.message` | Action / Filter | Contenuto dopo il form di login; testo per un codice di errore di un plugin | `auth/login.php` |
+| `logout.response` | Filter | Risposta finale del logout, a sessione chiusa | `AuthController` |
+| `profile.security.sections` | Action | Riquadri aggiuntivi nel profilo utente | `profile/index.php` |
 | `scrape.sources` | Filter | Aggiunge/modifica fonti scraping | `ScrapeController` |
 | `scrape.fetch.custom` | Filter | Fetch dati da fonte custom | `ScrapeController` |
 | `scrape.response` | Filter | Modifica payload finale scraping | `ScrapeController` |
@@ -712,6 +715,7 @@ Pinakes distribuisce un set di plugin in `storage/plugins/`. I principali:
 | `dewey-editor` | 1.0.1 | Editor visuale delle classificazioni Dewey (CRUD codici, import/export JSON con validazione). `main_file` diretto `DeweyEditorPlugin.php`. |
 | `digital-library` | 1.3.0 | Gestione eBooks (PDF/ePub) e audiobook con player Green Audio Player e viewer PDF inline. |
 | `scraping-pro` | 1.6.0 | Scraping avanzato libri: Ubik Libri (primario), LibreriaUniversitaria (fallback), Feltrinelli (copertine). |
+| `oidc-login` | 1.0.0 | Accesso con un provider OpenID Connect (Authentik, Keycloak), con corrispondenza tra gruppi e tipi di utente. Disattivo di default; la password resta sempre disponibile. |
 
 Altri plugin presenti in `storage/plugins/`: `bibframe-linked-data` (Linked Data BIBFRAME 2.0 + RDA Registry), `resource-sync` (ResourceSync Z39.99-2014), `openurl-resolver` (OpenURL Z39.88-2004 + COinS), `viaf-authority` (VIAF/ISNI authority control), `musicbrainz`, `deezer`, `goodlib`, `open-library`, `api-book-scraper`.
 

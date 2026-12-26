@@ -509,10 +509,29 @@ final class StaffSeriesController
                 throw new \RuntimeException('createParentWork answered ' . $outcome->status . ' ' . $outcome->location);
             }
 
-            return ResponseEnvelope::success($response, ['book_id' => $bookId, 'title' => $title], [], 201);
+            return ResponseEnvelope::success($response, ['book_id' => $bookId, 'title' => $title, 'renumbered' => $this->renumbered($bookId, $name)], [], 201);
         } catch (\Throwable $e) {
             return $this->fail($response, 'series parent work', $e);
         }
+    }
+
+    /**
+     * The volumes of a new parent work whose number in the series is not a
+     * whole number: the web page names them in its message.
+     *
+     * @return list<array{book_id: int, series_number: string, volume_number: int}>
+     */
+    private function renumbered(int $parentId, string $series): array
+    {
+        $volumes = array_column($this->rows('SELECT volume_id, numero_volume FROM volumi WHERE opera_id = ?', 'i', [$parentId]), 'numero_volume', 'volume_id');
+        $out = [];
+        foreach ($this->repo->getBooksForSeries($series) as $book) {
+            $number = $book['numero_serie'] ?? null;
+            if (isset($volumes[$book['id']]) && CollaneController::isRenumbered($number)) {
+                $out[] = ['book_id' => (int) $book['id'], 'series_number' => trim((string) $number), 'volume_number' => (int) $volumes[$book['id']]];
+            }
+        }
+        return $out;
     }
 
     // ─── Read model ─────────────────────────────────────────────────────────

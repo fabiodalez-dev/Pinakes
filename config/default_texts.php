@@ -129,6 +129,38 @@ return [
             'cookie_marketing_description' => 'Ces cookies sont utilisés pour diffuser des publicités personnalisées.',
         ],
     ],
+    'ru_RU' => [
+        'app' => [
+            'footer_description' => 'Система Pinakes для каталогизации и управления библиотекой.',
+        ],
+        'contacts' => [
+            'page_title' => 'Контакты',
+            'page_content' => '<p>Свяжитесь с библиотекой, чтобы узнать больше.</p>',
+            'privacy_text' => 'Ваши данные защищены согласно политике конфиденциальности.',
+        ],
+        'privacy' => [
+            'page_title' => 'Политика конфиденциальности',
+            'page_content' => '<p>Конфиденциальность ваших данных важна для нас.</p>',
+            'cookie_banner_language' => 'ru',
+            'cookie_banner_country' => 'RU',
+            'cookie_policy_content' => '<p>На этой странице описано использование файлов cookie.</p>',
+        ],
+        'cookie_banner' => [
+            'banner_description' => '<p>На сайте используются файлы cookie. Выберите ваши настройки.</p>',
+            'accept_all_text' => 'Принять все',
+            'reject_non_essential_text' => 'Отклонить необязательные',
+            'save_selected_text' => 'Сохранить выбор',
+            'preferences_button_text' => 'Настройки',
+            'preferences_title' => 'Настройки файлов cookie',
+            'preferences_description' => '<p>Выберите, какие файлы cookie разрешить.</p>',
+            'cookie_essential_name' => 'Необходимые',
+            'cookie_essential_description' => 'Эти файлы нужны для работы сайта.',
+            'cookie_analytics_name' => 'Аналитические',
+            'cookie_analytics_description' => 'Эти файлы помогают понять, как используется сайт.',
+            'cookie_marketing_name' => 'Рекламные',
+            'cookie_marketing_description' => 'Эти файлы используются для показа персонализированной рекламы.',
+        ],
+    ],
     'da_DK' => [
         'app' => [
             'footer_description' => 'Dit Pinakes-system til at katalogisere, administrere og dele din bogsamling.',

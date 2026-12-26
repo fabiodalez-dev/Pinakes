@@ -80,6 +80,15 @@ class PublicApiController
             $types .= 's';
         }
 
+        // The answer is a list: a code that is the ISBN of a multi-volume set
+        // returns its volumes, each with the code in isbn_set (#427).
+        if (\App\Support\SharedIsbn::available($db)) {
+            $volumes = \App\Support\SharedIsbn::volumeIds($db, [$ean, $isbn13, $isbn10]);
+            if ($volumes !== []) {
+                $conditions[] = 'l.id IN (' . implode(',', $volumes) . ')';
+            }
+        }
+
         // Quoted value = exact spelling, accents included (#501).
         $authorCond = ($author !== null && $author !== '')
             ? \App\Support\ExactSearch::filterCondition(['a.nome', 'a.pseudonimo'], $author)
@@ -112,6 +121,7 @@ class PublicApiController
                 l.isbn10,
                 l.isbn13,
                 l.ean,
+                " . \App\Support\SharedIsbn::select($db) . ",
                 l.issn,
                 l.data_acquisizione,
                 l.data_pubblicazione,
@@ -252,7 +262,8 @@ class PublicApiController
                 'prestito' => $loanStatus,
                 'recensioni' => $reviews,
                 'prenotazioni_attive' => $reservationsCount
-            ];
+                // Only on a volume of a multi-volume set (#427): every other answer keeps its keys.
+            ] + ($row['isbn_set'] !== null ? ['isbn_set' => $row['isbn_set']] : []);
         }
 
         return $books;

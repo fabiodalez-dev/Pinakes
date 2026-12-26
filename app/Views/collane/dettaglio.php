@@ -199,6 +199,37 @@ unset($workspaceHeader);
   </div>
   <?php endif; ?>
 
+  <section class="bg-white p-6 rounded-2xl border border-gray-200 shadow" id="series-index">
+    <h3 class="font-semibold"><?= __('Indice della collana') ?></h3>
+    <p class="text-sm text-gray-600 my-2"><?= __('Invia solo il nome della collana a Open Library. L’indice può essere parziale. Un salto di numerazione non prova che manchi un volume.') ?></p>
+    <form method="post" action="<?= htmlspecialchars(url('/admin/series/detail') . '?nome=' . rawurlencode($collana) . '#series-index', ENT_QUOTES, 'UTF-8') ?>">
+      <input type="hidden" name="csrf_token" value="<?= HtmlHelper::e($csrfToken) ?>">
+      <button type="submit" class="inline-flex items-center bg-gray-800 text-white px-4 py-2 rounded-lg"><?= __('Confronta con Open Library') ?></button>
+    </form>
+    <?php if (!empty($indexRequested)): ?>
+      <?php if (!isset($onlineIndex)): ?>
+        <p role="alert"><?= __('Servizio non disponibile. Riprova più tardi.') ?></p>
+      <?php elseif (!$onlineIndex): ?>
+        <p role="status"><?= __('Nessun risultato trovato') ?></p>
+      <?php endif; ?>
+      <?php foreach (($onlineIndex ?? []) as $key => $entries): ?>
+        <h4 class="mt-4 font-semibold">Open Library · <?= HtmlHelper::e($key) ?></h4>
+        <ul class="divide-y divide-gray-200">
+          <?php foreach ($entries as $entry): ?>
+            <li class="flex flex-wrap gap-3 justify-between py-3">
+              <a class="underline" target="_blank" rel="noopener noreferrer" href="<?= HtmlHelper::e('https://openlibrary.org' . $entry['work']) ?>"><?= HtmlHelper::e($entry['position'] . ' · ' . $entry['title']) ?></a>
+              <?php if ($entry['book']): ?>
+                <a class="text-green-800" href="<?= htmlspecialchars(url('/admin/books/' . (int) $entry['book']), ENT_QUOTES, 'UTF-8') ?>"><?= __('ISBN presente') ?></a>
+              <?php else: ?>
+                <span><?= __('Da verificare') ?><?= $entry['candidates'] ? ' · ' . HtmlHelper::e(implode(', ', $entry['candidates'])) : '' ?></span>
+              <?php endif; ?>
+            </li>
+          <?php endforeach; ?>
+        </ul>
+      <?php endforeach; ?>
+    <?php endif; ?>
+  </section>
+
   <!-- Books Table -->
   <?php if (!empty($books)): ?>
   <div class="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
@@ -220,7 +251,7 @@ unset($workspaceHeader);
             <a href="<?= htmlspecialchars(url('/admin/books/' . (int)$b['id']), ENT_QUOTES, 'UTF-8') ?>" class="text-gray-900 hover:text-gray-700 font-medium"><?= HtmlHelper::e($b['titolo']) ?></a>
           </td>
           <td class="px-4 py-3 text-sm text-gray-600"><?= HtmlHelper::e($b['autore'] ?? '') ?></td>
-          <td class="px-4 py-3 text-sm text-gray-500"><?= HtmlHelper::e(($b['isbn13'] ?? '') ?: ($b['isbn10'] ?? '')) ?></td>
+          <td class="px-4 py-3 text-sm text-gray-500"><?= HtmlHelper::e(\App\Support\SharedIsbn::displayCode($b)) ?></td>
           <td class="px-4 py-3 text-right text-sm">
             <form method="post" action="<?= htmlspecialchars(url('/admin/series/remove-book'), ENT_QUOTES, 'UTF-8') ?>" data-swal-confirm="<?= htmlspecialchars(__('Rimuovere questo libro dalla serie?'), ENT_QUOTES, 'UTF-8') ?>" data-swal-confirm-kind="action">
               <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">

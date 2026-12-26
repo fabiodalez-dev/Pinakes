@@ -146,10 +146,11 @@ $profileRoute = route_path('profile');
     overflow: hidden;
   }
 
+  .book-card-icon img.is-missing, .book-card-icon img:not(.is-missing) + i { display: none; }
   .book-card-icon img {
     width: 100%;
     height: 100%;
-    object-fit: cover;
+    object-fit: contain;
   }
 
   .book-card-content {
@@ -359,6 +360,8 @@ $profileRoute = route_path('profile');
   </div>
 </section>
 
+<?php require __DIR__ . '/journal.php'; ?>
+
 <section class="container">
   <div class="flex flex-wrap -mx-3 gap-y-4">
     <!-- Ultimi Arrivi -->
@@ -387,10 +390,9 @@ $profileRoute = route_path('profile');
             <div class="book-card">
               <div class="book-card-icon">
                 <?php if (!empty($coverUrl)): ?>
-                  <img src="<?= HtmlHelper::e(url($coverUrl)) ?>" alt="<?= HtmlHelper::e($libro['titolo'] ?? '') ?>" loading="lazy">
-                <?php else: ?>
-                  <i class="fas fa-book"></i>
+                  <img src="<?= HtmlHelper::e(url($coverUrl)) ?>" alt="<?= HtmlHelper::e($libro['titolo'] ?? '') ?>" loading="lazy" data-pk-fallback-class="is-missing">
                 <?php endif; ?>
+                <i class="fas fa-book" aria-hidden="true"></i>
               </div>
               <div class="book-card-content">
                 <div class="book-card-title"><?= HtmlHelper::e($libro['titolo'] ?? '') ?></div>
@@ -465,10 +467,9 @@ $profileRoute = route_path('profile');
             <div class="book-card">
               <div class="book-card-icon">
                 <?php if (!empty($coverUrl)): ?>
-                  <img src="<?= HtmlHelper::e(url($coverUrl)) ?>" alt="<?= HtmlHelper::e($prestito['titolo_libro'] ?? '') ?>" loading="lazy">
-                <?php else: ?>
-                  <i class="fas fa-book"></i>
+                  <img src="<?= HtmlHelper::e(url($coverUrl)) ?>" alt="<?= HtmlHelper::e($prestito['titolo_libro'] ?? '') ?>" loading="lazy" data-pk-fallback-class="is-missing">
                 <?php endif; ?>
+                <i class="fas fa-book" aria-hidden="true"></i>
               </div>
               <div class="book-card-content">
                 <div class="book-card-title"><?= HtmlHelper::e($prestito['titolo_libro'] ?? '') ?></div>

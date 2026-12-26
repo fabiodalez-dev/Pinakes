@@ -139,11 +139,24 @@ class PasswordController
         }
 
         $csrf_token = Csrf::ensureToken();
+        $resetUserId = (int) $user['id'];
+        $askedToClose = self::names($params, 'close_access');
         ob_start();
         require __DIR__ . '/../Views/auth/reset-password.php';
         $html = ob_get_clean();
         $response->getBody()->write($html);
         return $response;
+    }
+
+    /**
+     * The plugins named in a field of the reset form.
+     *
+     * @param array<array-key, mixed> $data
+     * @return list<string>
+     */
+    private static function names(array $data, string $field): array
+    {
+        return array_values(array_unique(array_filter((array) ($data[$field] ?? []), 'is_string')));
     }
 
     public function reset(Request $request, Response $response, mysqli $db): Response
@@ -155,24 +168,30 @@ class PasswordController
         $token = str_replace(["\r", "\n"], '', $token);
         $pwd1 = (string) ($data['password'] ?? '');
         $pwd2 = (string) ($data['password_confirm'] ?? '');
+        // Back to the form with the token and the ways in that were ticked: a
+        // password that is refused must not untick them unnoticed.
+        $asked = self::names($data, 'close_access');
+        $again = static fn (string $error): Response => $response
+            ->withHeader('Location', RouteTranslator::route('reset_password') . '?' . http_build_query(['token' => $token, 'error' => $error, 'close_access' => $asked]))
+            ->withStatus(302);
         if ($token === '' || $pwd1 === '' || $pwd1 !== $pwd2) {
             // A key the reset page has a text for (two different passwords, or
             // one left empty); 'invalid' fell through to the generic message.
             $key = ($pwd1 !== '' && $pwd2 !== '' && $pwd1 !== $pwd2) ? 'password_mismatch' : 'missing_fields';
-            return $response->withHeader('Location', RouteTranslator::route('reset_password') . '?token=' . urlencode($token) . '&error=' . $key)->withStatus(302);
+            return $again($key);
         }
 
         // Validate password complexity before checking token
         if (strlen($pwd1) < 8) {
-            return $response->withHeader('Location', RouteTranslator::route('reset_password') . '?token=' . urlencode($token) . '&error=password_too_short')->withStatus(302);
+            return $again('password_too_short');
         }
 
         if (strlen($pwd1) > 72) {
-            return $response->withHeader('Location', RouteTranslator::route('reset_password') . '?token=' . urlencode($token) . '&error=password_too_long')->withStatus(302);
+            return $again('password_too_long');
         }
 
         if (!preg_match('/[A-Z]/', $pwd1) || !preg_match('/[a-z]/', $pwd1) || !preg_match('/[0-9]/', $pwd1)) {
-            return $response->withHeader('Location', RouteTranslator::route('reset_password') . '?token=' . urlencode($token) . '&error=password_needs_upper_lower_number')->withStatus(302);
+            return $again('password_needs_upper_lower_number');
         }
 
         // Ensure MySQL and PHP use the same timezone (UTC)
@@ -206,7 +225,14 @@ class PasswordController
             // the account back. Nothing is kept: whoever is at this page holds
             // a link sent to the address, not necessarily the owner's browser.
             try {
-                \App\Support\CredentialRevoker::atomically($db, static function () use ($db, $hash, $uid): void {
+                \App\Support\CredentialRevoker::atomically($db, static function () use ($db, $hash, $uid, $data, $asked): void {
+                    // A plugin turned on while this request was under way has
+                    // not been loaded: it could not say that the account has
+                    // another way in, and has already looked for the accounts
+                    // recovered while it was off. The next attempt asks it.
+                    if (!\App\Support\PluginManager::holdsAllFor($db, 'password.reset')) {
+                        throw new \RuntimeException('a plugin with a say in this was turned on in the meantime');
+                    }
                     $stmt = $db->prepare("UPDATE utenti SET password = ?, token_reset_password = NULL, data_token_reset = NULL WHERE id = ?");
                     if ($stmt === false) {
                         throw new \RuntimeException($db->error);
@@ -216,6 +242,15 @@ class PasswordController
                     $stmt->close();
 
                     \App\Support\CredentialRevoker::revokeAll($db, $uid, false);
+                    // Ways in that a plugin added and this form asked to close.
+                    // Each plugin names those it has closed: one that failed, or
+                    // was turned off while the page was open, names nothing, and
+                    // the reset is undone instead of saying "done".
+                    // One that the form did not offer to close answers false.
+                    $closed = \App\Support\Hooks::apply('password.reset', [], [$uid, $asked, self::names($data, 'close_access_offered')]);
+                    if (!is_array($closed) || array_diff($asked, $closed) !== []) {
+                        throw new \RuntimeException('a way in that the form asked to close is still open');
+                    }
                 });
             } catch (\Throwable $e) {
                 \App\Support\SecureLogger::error(
@@ -226,9 +261,7 @@ class PasswordController
                 // Carry the token, like every other error on this page: the
                 // rollback kept it valid on purpose, and a form without it is
                 // a form nobody can submit.
-                return $response
-                    ->withHeader('Location', RouteTranslator::route('reset_password') . '?token=' . urlencode($token) . '&error=server')
-                    ->withStatus(302);
+                return $again('server');
             }
 
             return $response->withHeader('Location', RouteTranslator::route('login') . '?reset=1')->withStatus(302);

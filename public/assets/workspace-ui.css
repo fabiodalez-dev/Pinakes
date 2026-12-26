@@ -483,6 +483,9 @@ body.admin-shell #sidebar nav .pk-settings-submenu a[aria-current='page'] { font
 .pk-settings-switcher > summary > i:last-child { margin-left: auto; font-size: 11px; }
 .pk-settings-switcher[open] > summary { border-color: var(--workspace-accent); }
 .pk-settings-switcher__menu { position: absolute; z-index: 40; top: calc(100% + 10px); right: 0; width: 600px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding: 20px; max-height: var(--settings-menu-space, 60dvh); overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--pk-line-2); border-radius: 16px; background: var(--pk-surface); box-shadow: 0 16px 40px -16px rgb(27 23 32 / .25); }
+#settings-search, #settings-no-results { grid-column: 1 / -1; }
+#settings-search { width: 100%; padding: 10px 12px; color: var(--pk-ink); background: var(--pk-surface); border: 1px solid var(--pk-line-2); border-radius: 10px; }
+body.admin-shell main #settings-page-menu [hidden] { display: none; }
 .pk-settings-switcher__group { min-width: 0; }
 .pk-settings-switcher__group > p { margin: 0 0 8px; padding-inline: 10px; font: 600 11px/1.4 var(--pk-sans); color: var(--pk-muted); letter-spacing: .04em; text-transform: uppercase; white-space: nowrap; }
 body.admin-shell main .pk-settings-switcher__menu a { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 10px; border-radius: 8px; color: var(--pk-text); font: 500 14px/1.3 var(--pk-sans); white-space: nowrap; }

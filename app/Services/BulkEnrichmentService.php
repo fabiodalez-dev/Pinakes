@@ -17,6 +17,47 @@ class BulkEnrichmentService
 {
     private mysqli $db;
 
+    // Only these constants can contribute column names to SQL.
+    public const TARGETS = [
+        'standard' => '',
+        'image' => 'copertina_url',
+        'description' => 'descrizione',
+        'publisher' => 'editore_id',
+        'pages' => 'numero_pagine',
+        'year' => 'anno_pubblicazione',
+        'language' => 'lingua',
+        'keywords' => 'parole_chiave',
+        'series' => 'collana',
+    ];
+
+    private function condition(string $target): string
+    {
+        $column = self::TARGETS[$target];
+        return match ($target) {
+            'standard' => "(copertina_url IS NULL OR copertina_url = '' OR descrizione IS NULL OR descrizione = '')",
+            'pages', 'year', 'publisher' => "($column IS NULL OR $column = 0)",
+            default => "($column IS NULL OR $column = '')",
+        };
+    }
+
+    /** @return array<string,int> */
+    public function pendingCounts(): array
+    {
+        $parts = [];
+        foreach (array_keys(self::TARGETS) as $target) {
+            $parts[] = 'COUNT(CASE WHEN ' . $this->condition($target) . ' THEN 1 END) AS `' . $target . '`';
+        }
+        $result = $this->db->query('SELECT ' . implode(', ', $parts) . " FROM libri
+            WHERE deleted_at IS NULL AND (NULLIF(TRIM(isbn13), '') IS NOT NULL
+            OR NULLIF(TRIM(isbn10), '') IS NOT NULL OR NULLIF(TRIM(ean), '') IS NOT NULL)");
+        return array_map('intval', $result->fetch_assoc() ?? []);
+    }
+
+    private function cursorKey(): string
+    {
+        return $this->target === 'standard' ? 'cursor' : 'cursor_' . $this->target;
+    }
+
     /** @var (callable(string): string)|null remote cover URL -> stored local path */
     private $coverDownloader;
 
@@ -30,8 +71,11 @@ class BulkEnrichmentService
      * @param (callable(string): array<string,mixed>)|null $scraper Scrapes an
      *        ISBN (tests). Null = ScrapingService, or the E2E stub when enabled.
      */
-    public function __construct(mysqli $db, ?callable $coverDownloader = null, ?callable $scraper = null)
+    public function __construct(mysqli $db, ?callable $coverDownloader = null, ?callable $scraper = null, private readonly string $target = 'standard')
     {
+        if (!isset(self::TARGETS[$target])) {
+            throw new \InvalidArgumentException('Invalid enrichment field');
+        }
         $this->db = $db;
         $this->coverDownloader = $coverDownloader;
         $this->scraper = $scraper;
@@ -97,8 +141,10 @@ class BulkEnrichmentService
     {
         try {
             $stmt = $this->db->prepare(
-                "SELECT setting_value FROM system_settings WHERE category = 'bulk_enrich' AND setting_key = 'cursor' LIMIT 1"
+                "SELECT setting_value FROM system_settings WHERE category = 'bulk_enrich' AND setting_key = ? LIMIT 1"
             );
+            $key = $this->cursorKey();
+            $stmt->bind_param('s', $key);
             $stmt->execute();
             $row = $stmt->get_result()->fetch_assoc();
             $stmt->close();
@@ -114,10 +160,11 @@ class BulkEnrichmentService
             $value = (string) $bookId;
             $stmt = $this->db->prepare("
                 INSERT INTO system_settings (category, setting_key, setting_value)
-                VALUES ('bulk_enrich', 'cursor', ?)
+                VALUES ('bulk_enrich', ?, ?)
                 ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)
             ");
-            $stmt->bind_param('s', $value);
+            $key = $this->cursorKey();
+            $stmt->bind_param('ss', $key, $value);
             $stmt->execute();
             $stmt->close();
         } catch (\Throwable $e) {
@@ -227,8 +274,7 @@ class BulkEnrichmentService
             SELECT COUNT(*) AS cnt FROM libri
             WHERE {$hasIdentifier}
               AND deleted_at IS NULL
-              AND (copertina_url IS NULL OR copertina_url = ''
-                   OR descrizione IS NULL OR descrizione = '')
+              AND {$this->condition($this->target)}
         ");
         if ($result) {
             $pending = (int) ($result->fetch_assoc()['cnt'] ?? 0);
@@ -280,8 +326,7 @@ class BulkEnrichmentService
                    OR NULLIF(TRIM(isbn10), '') IS NOT NULL
                    OR NULLIF(TRIM(ean), '') IS NOT NULL)
               AND deleted_at IS NULL
-              AND (copertina_url IS NULL OR copertina_url = ''
-                   OR descrizione IS NULL OR descrizione = '')
+              AND {$this->condition($this->target)}
               AND {$idCondition}
             ORDER BY id ASC
             LIMIT ?
@@ -399,7 +444,9 @@ class BulkEnrichmentService
             // Check if book actually needs enrichment
             $needsCover = empty($book['copertina_url']);
             $needsDescription = empty($book['descrizione']);
-            if (!$needsCover && !$needsDescription) {
+            if ($this->target === 'standard'
+                ? (!$needsCover && !$needsDescription)
+                : !empty($book[self::TARGETS[$this->target]])) {
                 $result['status'] = 'skipped';
                 return $result;
             }
@@ -421,6 +468,11 @@ class BulkEnrichmentService
             if (empty($scraped) || empty($scraped['title'])) {
                 $result['status'] = 'not_found';
                 return $result;
+            }
+
+            if ($this->target !== 'standard') {
+                $keys = $this->target === 'series' ? ['series', 'collana', 'numero_serie'] : [$this->target];
+                $scraped = array_intersect_key($scraped, array_flip($keys));
             }
 
             // Build UPDATE sets for missing fields only
@@ -549,7 +601,7 @@ class BulkEnrichmentService
                 // The sources take seconds to answer: what a cataloguer saved
                 // meanwhile stays, so the row is read again, locked this time.
                 $lockStmt = $this->db->prepare('
-                    SELECT copertina_url, descrizione, editore_id, anno_pubblicazione, lingua,
+                    SELECT isbn13, isbn10, ean, copertina_url, descrizione, editore_id, anno_pubblicazione, lingua,
                            numero_pagine, parole_chiave, collana, numero_serie
                     FROM libri
                     WHERE id = ? AND deleted_at IS NULL
@@ -566,6 +618,12 @@ class BulkEnrichmentService
                     $this->db->rollback();
                     $this->discardDownloadedCover($downloadedCover);
                     $result['status'] = 'not_found';
+                    return $result;
+                }
+                if ($this->firstNonEmpty([$current['isbn13'], $current['isbn10'], $current['ean']]) !== $isbn) {
+                    $this->db->rollback();
+                    $this->discardDownloadedCover($downloadedCover);
+                    $result['status'] = 'skipped';
                     return $result;
                 }
                 $currentNumber = trim((string) ($current['numero_serie'] ?? ''));
@@ -764,7 +822,23 @@ class BulkEnrichmentService
         $insert->close();
     }
 
-    public function enrichBatch(int $limit = 20, ?callable $onProgress = null): array
+    public function enrichBatch(int $limit = 20, ?callable $onProgress = null, ?int $after = null): array
+    {
+        // Cron and manual passes share providers and cursors. A second
+        // process must not start another batch on the same records.
+        $key = "CONCAT('enrich:', MD5(DATABASE()))";
+        $locked = (int) $this->db->query("SELECT GET_LOCK($key, 0)")->fetch_row()[0];
+        if ($locked !== 1) {
+            throw new \RuntimeException('Enrichment already running');
+        }
+        try {
+            return $this->processBatch($limit, $onProgress, $after);
+        } finally {
+            $this->db->query("SELECT RELEASE_LOCK($key)");
+        }
+    }
+
+    private function processBatch(int $limit, ?callable $onProgress, ?int $after): array
     {
         $summary = [
             'processed' => 0,
@@ -775,7 +849,8 @@ class BulkEnrichmentService
             'details' => [],
         ];
 
-        $pending = $this->findPending($limit);
+        // Explicit full scans never wrap back to unresolved records.
+        $pending = $after === null ? $this->findPending($limit) : $this->pendingSlice('id > ?', $after, $limit);
         $total = count($pending);
 
         if ($total === 0) {
@@ -787,7 +862,9 @@ class BulkEnrichmentService
             $summary['processed']++;
             // After every book, not once per batch: a batch cut short by a
             // timeout must not start over from the same book next time.
-            $this->writeCursor((int) $book['id']);
+            if ($after === null) {
+                $this->writeCursor((int) $book['id']);
+            }
 
             switch ($bookResult['status']) {
                 case 'enriched':

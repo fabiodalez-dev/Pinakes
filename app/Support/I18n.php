@@ -36,6 +36,7 @@ final class I18n
         'de_DE' => 'Deutsch',
         'fr_FR' => 'Français',
         'da_DK' => 'Dansk',
+        'ru_RU' => 'Русский',
     ];
 
     /**
@@ -424,8 +425,15 @@ final class I18n
      */
     public static function translatePlural(string $singular, string $plural, int $count, ...$args): string
     {
-        // TODO: Implement ngettext for proper plural handling
-        // For now, simple singular/plural logic
+        if (self::$locale === 'ru_RU') {
+            $forms = require __DIR__ . '/russian_plurals.php';
+            if (isset($forms[$singular])) {
+                $last = abs($count % 10);
+                $end = abs($count % 100);
+                $index = ($end >= 11 && $end <= 14) ? 2 : ($last === 1 ? 0 : ($last >= 2 && $last <= 4 ? 1 : 2));
+                return sprintf($forms[$singular][$index], ...($args ?: [$count]));
+            }
+        }
 
         // 1. Choose singular or plural form
         $message = ($count === 1) ? $singular : $plural;

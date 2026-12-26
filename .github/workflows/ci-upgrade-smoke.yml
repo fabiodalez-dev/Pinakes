@@ -459,6 +459,25 @@ jobs:
                   . json_encode($second) . "\n");
               exit(1);
           }
+          // Before the version bump, exercise the pending schema in the
+          // disposable baseline tree too. Keep all released-range assertions
+          // above and the full schema comparison below.
+          $next = '0.9.10';
+          $name = "migrate_{$next}.sql";
+          $directory = $baselineRoot . '/installer/database/migrations';
+          $pending = $directory . '/pending/' . $name;
+          if (is_file($pending) && version_compare($target, $next, '<')) {
+              if (!copy($pending, $directory . '/' . $name)) {
+                  throw new RuntimeException("Cannot stage {$name} for the upgrade smoke test");
+              }
+              $preview = $updater->runMigrations($target, $next);
+              $repeat = $updater->runMigrations($target, $next);
+              if (!$preview['success'] || $preview['executed'] !== [$name]
+                  || !$repeat['success'] || $repeat['executed'] !== []) {
+                  throw new RuntimeException("Pending migration failed or was not idempotent: {$name}");
+              }
+              fwrite(STDOUT, "✓ Tested pending {$name} through the baseline Updater\n");
+          }
           fwrite(STDOUT, "✓ Loaded baseline Updater from {$loadedUpdaterFile}, then overlaid target files\n");
           PHP
 
@@ -640,6 +659,15 @@ jobs:
             check_col libri codice_regione
           else
             echo "  ↳ api_keys.key_hash and the film columns not expected before 0.9.6"
+          fi
+          # v0.9.10 — the ISBN shared by the volumes of a set (#427).
+          EXPECT_0910=$(TARGET_VERSION="$TARGET_VERSION" php -r '
+            echo version_compare((string) getenv("TARGET_VERSION"), "0.9.10", ">=") ? "yes" : "no";
+          ')
+          if [ "$BASELINE_SKIPPED" = "true" ] || [ "$EXPECT_0910" = "yes" ]; then
+            check_col libri isbn_set
+          else
+            echo "  ↳ libri.isbn_set not expected before 0.9.10"
           fi
 
           [ "$FAILED" -eq 0 ] || exit 1

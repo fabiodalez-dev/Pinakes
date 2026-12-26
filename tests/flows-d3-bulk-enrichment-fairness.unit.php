@@ -225,6 +225,16 @@ try {
     $service->enrichBook($other);
     $check((string) ($book($other)['numero_serie'] ?? '') === '', 'nor is one added to a series of one\'s own');
 
+    $complete = $mkBook('Missing pages only', ['isbn13' => '9780000000156', 'copertina_url' => '/mine.jpg', 'descrizione' => 'Mine']);
+    $pages = new BulkEnrichmentService($db, null, $scraperFor(['title' => 'T', 'pages' => 256, 'description' => 'D', 'series' => 'Foreign']), 'pages');
+    $count = $pages->pendingCounts()['pages'];
+    $check(in_array($complete, array_column($pages->findPending(100), 'id')), 'page queue includes books with artwork and description');
+    $pages->enrichBook($complete);
+    $check($pages->pendingCounts()['pages'] === $count - 1, 'page count updates');
+    $row = $book($complete);
+    $check(empty($row['collana']) && $row['descrizione'] === 'Mine', 'a targeted batch only fills its selected field');
+    $check($pages->enrichBook($complete)['status'] === 'skipped', 'a second pass skips populated pages');
+
     // (d) The sources take seconds to answer, and a cataloguer may save the
     // book meanwhile: what they typed stays, the rest is still filled in.
     $typedMeanwhile = static function (string $title, string $isbn, string $set, array $extra = []) use ($db, $mkBook, $answer, $writingDownloader): array {
@@ -235,6 +245,8 @@ try {
         });
         return [$id, $service->enrichBook($id)];
     };
+    [$changed, $outcome] = $typedMeanwhile('Changed edition', '9780000000163', "isbn13 = '9780000000170'");
+    $check($outcome['status'] === 'skipped' && empty($book($changed)['descrizione']), 'discard an answer for a previous identifier');
     [$raced] = $typedMeanwhile('Number typed meanwhile', '9780000000118', "numero_serie = '7'");
     $check($number($raced) === ['7', '7'], 'a number typed while the sources answered is kept', json_encode($number($raced)));
     $check((string) ($book($raced)['descrizione'] ?? '') === 'D', 'and the empty fields are still filled');

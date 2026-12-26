@@ -537,6 +537,7 @@ class LibraryThingImportController
             $chunkRecords = (new Statement())->offset(1 + $chunkStart)->limit($chunkSize)->process($reader);
             foreach ($chunkRecords as $rawData) {
                 $parsedData = [];
+                $setLock = null;
                 try {
                     // Validate column count
                     if (count($rawData) !== count($headers)) {
@@ -552,6 +553,10 @@ class LibraryThingImportController
                         throw new \Exception(__('Titolo mancante'));
                     }
 
+                    // Before the transaction: what another import has just committed
+                    // must be seen.
+                    $setCode = $this->setCodeOfRow($db, $parsedData, $this->writtenBookIds);
+                    $setLock = $setCode !== null ? \App\Support\SetVolumeRow::lock($db, $setCode) : null;
                     $db->begin_transaction();
 
                     // What this row creates is counted only once its
@@ -579,6 +584,11 @@ class LibraryThingImportController
                     $upsertResult = $this->upsertBook($db, $parsedData, $editorId, $genreId);
                     $bookId = $upsertResult['id'];
                     $action = $upsertResult['action'];
+                    // The ISBN of a set is no longer an identifier of this row:
+                    // what a source or a listener knows by it is not this volume.
+                    foreach ($upsertResult['moved'] as $column) {
+                        $parsedData[$column] = null;
+                    }
 
                     // Remove old PRINCIPAL author links only — scoped to
                     // ruolo='principale' so a re-import re-writes the authors
@@ -648,6 +658,8 @@ class LibraryThingImportController
                     }
 
                     $db->commit();
+                    \App\Support\SetVolumeRow::unlock($db, $setLock);
+                    $setLock = null;
                     \App\Support\ContentCache::deferBooksChanged();
 
                     $importData['publishers_created'] += $rowPublishersCreated;
@@ -716,6 +728,7 @@ class LibraryThingImportController
 
                 } catch (\Throwable $e) {
                     $db->rollback();
+                    \App\Support\SetVolumeRow::unlock($db, $setLock);
                     $title = $parsedData['titolo'] ?? ($rawData[1] ?? '');
                     $importData['errors'][] = [
                         'line' => $lineNumber,
@@ -1709,9 +1722,31 @@ class LibraryThingImportController
         return $id;
     }
 
+    /**
+     * @param array<string, mixed> $data
+     * @return array{id: int, action: string, moved: list<string>} moved: the
+     *         columns whose code turned out to be the ISBN of a set
+     */
     private function upsertBook(\mysqli $db, array $data, ?int $editorId, ?int $genreId): array
     {
-        $existingBookId = $this->findExistingBook($db, $data);
+        // A row with the ISBN of a multi-volume set (#427): title and series
+        // number say which volume it is, and the code goes to isbn_set.
+        $setCode = $this->setCodeOfRow($db, $data, $this->writtenBookIds);
+        $existingBookId = $setCode !== null
+            ? $this->findVolume($db, $data, $setCode, true, $this->writtenBookIds)
+            : $this->findExistingBook($db, $data);
+        $moved = [];
+        if ($setCode !== null) {
+            [$data, $moved] = \App\Support\SetVolumeRow::withSharedCode($db, $data, $setCode, $existingBookId);
+            // Where the volume has an ISBN of its own, that one stays.
+            if (empty($data['isbn13']) && empty($data['isbn10']) && array_intersect($moved, ['isbn13', 'isbn10']) !== []) {
+                $data['_keep_columns'][] = 'isbn13';
+                $data['_keep_columns'][] = 'isbn10';
+            }
+            if (in_array('ean', $moved, true)) {
+                $data['_keep_columns'][] = 'ean';
+            }
+        }
 
         // The row names an identifier another book already has (e.g. its
         // ISBN-13 is one title and its ISBN-10 another). The file is not
@@ -1730,7 +1765,7 @@ class LibraryThingImportController
         // it. Updating could overwrite an unrelated book, inserting would
         // silently duplicate this one (an export re-imported after fixing a
         // typo in the title). Refused and reported, like the case above.
-        if ($existingBookId === null) {
+        if ($existingBookId === null && $moved === []) {
             $conflictId = $this->bookIdWithAnotherTitle($db, $data);
             if ($conflictId !== null) {
                 throw new \RuntimeException(sprintf(
@@ -1750,18 +1785,18 @@ class LibraryThingImportController
                 $data['_keep_columns'][] = 'genere_id';
             }
             $data = $this->withStoredSeriesNumber($db, $existingBookId, $data);
-            $this->updateBook($db, $existingBookId, $data, $editorId, $genreId);
+            $this->updateBook($db, $existingBookId, $data, $editorId, $genreId, $moved !== [] ? $setCode : null);
             // REG-2 (review): keep collane / libri_collane in sync the same
             // way CsvImportController::syncImportedSeries does, so LT-imported
             // books appear in /admin/series and getBookMemberships finds them.
             $this->syncSeriesAfterImport($db, $existingBookId, $data);
-            return ['id' => $existingBookId, 'action' => 'updated'];
+            return ['id' => $existingBookId, 'action' => 'updated', 'moved' => $moved];
         }
 
         $this->log("[upsertBook] INSERTING new book: {$data['titolo']}");
         $newBookId = $this->insertBook($db, $data, $editorId, $genreId);
         $this->syncSeriesAfterImport($db, $newBookId, $data);
-        return ['id' => $newBookId, 'action' => 'created'];
+        return ['id' => $newBookId, 'action' => 'created', 'moved' => $moved];
     }
 
     /**
@@ -1913,7 +1948,7 @@ class LibraryThingImportController
         return $sql;
     }
 
-    private function updateBook(\mysqli $db, int $bookId, array $data, ?int $editorId, ?int $genreId): void
+    private function updateBook(\mysqli $db, int $bookId, array $data, ?int $editorId, ?int $genreId, ?string $setCode = null): void
     {
         $activityBefore = \App\Support\ActivityLog::loadBookSnapshot($db, $bookId);
         $stmt = $db->prepare('SELECT isbn10, isbn13 FROM libri WHERE id = ? AND deleted_at IS NULL LIMIT 1');
@@ -2104,6 +2139,9 @@ class LibraryThingImportController
                 }
             }
             // If row exists but unchanged, that's fine — continue
+        }
+        if ($setCode !== null) {
+            \App\Support\SetVolumeRow::store($db, $bookId, $setCode);
         }
 
         $activityAfter = \App\Support\ActivityLog::loadBookSnapshot($db, $bookId);
@@ -2303,6 +2341,9 @@ class LibraryThingImportController
         $stmt->execute();
         $bookId = $db->insert_id;
         $stmt->close();
+        if (!empty($data['isbn_set'])) {
+            \App\Support\SetVolumeRow::store($db, (int) $bookId, (string) $data['isbn_set']);
+        }
         $this->syncPrimaryPublisherJunction($db, $bookId, $editorId);
 
         // Create physical copies
@@ -2646,7 +2687,7 @@ class LibraryThingImportController
         $writer->insertOne($headers);
 
         $rowCount = 0;
-        foreach ($libri as $libro) {
+        foreach (\App\Support\SetVolumeRow::forLibraryThing($db, $libri) as $libro) {
             $row = $this->formatLibraryThingRow($libro);
             $writer->insertOne($row);
 

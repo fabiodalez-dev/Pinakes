@@ -350,7 +350,6 @@
                 "phpunit/phpunit": "^8.5.52 || ^9.6.34 || ^10.5.63 || ^11.5.55 || ^12.5.14"
             },
             "time": "2026-08-24T09:06:52+00:00",
-            "published-time": "2026-08-24T09:07:57+00:00",
             "type": "library",
             "installation-source": "dist",
             "autoload": {
@@ -435,7 +434,6 @@
                 "psr/log": "Required for using the Log middleware"
             },
             "time": "2026-12-17T00:46:39+00:00",
-            "published-time": "2026-12-17T00:47:48+00:00",
             "type": "library",
             "extra": {
                 "bamarni-bin": {
@@ -649,7 +647,6 @@
                 "laminas/laminas-httphandlerrunner": "Emit PSR-7 responses"
             },
             "time": "2026-12-15T23:17:28+00:00",
-            "published-time": "2026-12-15T23:18:08+00:00",
             "type": "library",
             "extra": {
                 "bamarni-bin": {
@@ -1224,7 +1221,6 @@
                 "symfony/polyfill-intl-idn": "to handle IDN host via the Symfony polyfill if ext-intl is not present"
             },
             "time": "2026-11-28T14:19:41+00:00",
-            "published-time": "2026-11-28T14:27:14+00:00",
             "type": "library",
             "extra": {
                 "branch-alias": {
@@ -1317,7 +1313,6 @@
                 "symfony/polyfill-intl-idn": "to handle IDN host via the Symfony polyfill if ext-intl is not present"
             },
             "time": "2026-11-28T14:18:10+00:00",
-            "published-time": "2026-11-28T14:27:18+00:00",
             "type": "library",
             "extra": {
                 "branch-alias": {
@@ -1400,7 +1395,6 @@
                 "phpunit/phpunit": "^6 || ^7 || ^8 || ^9 || ^10"
             },
             "time": "2026-12-08T21:56:46+00:00",
-            "published-time": "2026-12-08T21:57:45+00:00",
             "type": "library",
             "extra": {
                 "branch-alias": {
@@ -1556,17 +1550,17 @@
         },
         {
             "name": "nesbot/carbon",
-            "version": "3.15.2",
-            "version_normalized": "3.15.2.0",
+            "version": "3.17.0",
+            "version_normalized": "3.17.0.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/CarbonPHP/carbon.git",
-                "reference": "43b160763c066ffa86450b215fde6253e5c866b1"
+                "reference": "05dde16e4a413e72ac500454b4890fb5e4c27057"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/CarbonPHP/carbon/zipball/43b160763c066ffa86450b215fde6253e5c866b1",
-                "reference": "43b160763c066ffa86450b215fde6253e5c866b1",
+                "url": "https://api.github.com/repos/CarbonPHP/carbon/zipball/05dde16e4a413e72ac500454b4890fb5e4c27057",
+                "reference": "05dde16e4a413e72ac500454b4890fb5e4c27057",
                 "shasum": ""
             },
             "require": {
@@ -1593,7 +1587,7 @@
                 "phpunit/phpunit": "^10.5.67",
                 "squizlabs/php_codesniffer": "^4.0.4"
             },
-            "time": "2026-12-02T10:25:43+00:00",
+            "time": "2026-12-26T11:48:04+00:00",
             "bin": [
                 "bin/carbon"
             ],
@@ -1655,10 +1649,6 @@
                 {
                     "url": "https://opencollective.com/Carbon#sponsor",
                     "type": "opencollective"
-                },
-                {
-                    "url": "https://tidelift.com/subscription/pkg/packagist-nesbot-carbon?utm_source=packagist-nesbot-carbon&utm_medium=referral&utm_campaign=readme",
-                    "type": "tidelift"
                 }
             ],
             "install-path": "../nesbot/carbon"
@@ -1685,7 +1675,6 @@
                 "phpunit/phpunit": "^9.6"
             },
             "time": "2026-12-03T21:49:35+00:00",
-            "published-time": "2026-12-03T21:51:04+00:00",
             "type": "library",
             "installation-source": "dist",
             "autoload": {
@@ -1959,7 +1948,6 @@
                 "phpunit/phpunit": "^8.5.54 || ^9.6.36 || ^10.5.64 || ^11.5.56 || ^12.5.33"
             },
             "time": "2026-08-24T00:54:40+00:00",
-            "published-time": "2026-08-24T01:09:05+00:00",
             "type": "library",
             "extra": {
                 "bamarni-bin": {
@@ -2659,7 +2647,6 @@
                 "squizlabs/php_codesniffer": "^3.13"
             },
             "time": "2026-12-19T14:51:26+00:00",
-            "published-time": "2026-12-19T15:04:07+00:00",
             "type": "library",
             "installation-source": "dist",
             "autoload": {
@@ -3002,7 +2989,6 @@
                 "php": ">=8.1"
             },
             "time": "2026-12-14T16:01:53+00:00",
-            "published-time": "2026-12-16T08:19:03+00:00",
             "type": "library",
             "installation-source": "dist",
             "autoload": {
@@ -3082,7 +3068,6 @@
                 "ext-ctype": "For best performance"
             },
             "time": "2026-04-10T16:19:22+00:00",
-            "published-time": "2026-04-26T14:44:50+00:00",
             "type": "library",
             "extra": {
                 "thanks": {
@@ -3842,7 +3827,6 @@
                 "ext-filter": "Required to use the boolean validator."
             },
             "time": "2026-11-23T00:53:11+00:00",
-            "published-time": "2026-11-23T00:53:39+00:00",
             "type": "library",
             "extra": {
                 "bamarni-bin": {

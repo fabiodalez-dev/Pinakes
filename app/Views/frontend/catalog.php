@@ -125,9 +125,14 @@ ob_start();
                 <p class="catalog-subtitle pk-lead"><?= htmlspecialchars($catalogHeader['subtitle'], ENT_QUOTES, 'UTF-8') ?></p>
                 <?php endif; ?>
             </div>
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px">
+            <?php foreach (\App\Services\CatalogDirectory::labels() as $key => $label): ?>
+                <a class="pk-btn pk-btn--ghost" href="<?= htmlspecialchars(url(route_path('catalog')) . '?browse=' . $key, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?></a>
+            <?php endforeach; ?>
             <?php if (in_array('dvd', array_column($facetMediaTypes, 'value'), true)): ?>
             <a class="pk-btn pk-btn--ghost" href="<?= htmlspecialchars(route_path('films'), ENT_QUOTES, 'UTF-8') ?>"><i class="fas fa-film" aria-hidden="true"></i> <?= htmlspecialchars(__('Esplora i film'), ENT_QUOTES, 'UTF-8') ?></a>
             <?php endif; ?>
+            </div>
         </div>
     </div>
 </section>
@@ -253,6 +258,7 @@ ob_start();
                                 <path fill="currentColor" d="M416 208c0 45.9-14.9 88.3-40 122.7L502.6 457.4c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L330.7 376C296.3 401.1 253.9 416 208 416 93.1 416 0 322.9 0 208S93.1 0 208 0 416 93.1 416 208zM208 352a144 144 0 1 0 0-288 144 144 0 1 0 0 288z"></path>
                             </svg>
                         </div>
+                        <p class="search-hint"><?= htmlspecialchars(__('Prova collana:Oscar, ruolo:traduttore o sede:Centrale.'), ENT_QUOTES, 'UTF-8') ?></p>
                         <p class="search-hint" id="search-hint"><?= htmlspecialchars(__('Usa le virgolette per la grafia esatta: "Häffner" trova solo Häffner, non Haffner.'), ENT_QUOTES, 'UTF-8') ?></p>
                     </div>
 
@@ -467,7 +473,16 @@ ob_start();
                         <div class="pk-view" role="group" aria-label="<?= htmlspecialchars(__("Visualizzazione"), ENT_QUOTES, 'UTF-8') ?>">
                             <button type="button" class="pk-view__btn is-active" data-pk-view="grid" aria-pressed="true"><?= __("Griglia") ?></button>
                             <button type="button" class="pk-view__btn" data-pk-view="list" aria-pressed="false"><?= __("Lista") ?></button>
+                            <button type="button" class="pk-view__btn" data-pk-view="shelf" aria-pressed="false"><?= __("Scaffale") ?></button>
                         </div>
+                        <label class="pk-density" hidden>
+                            <span><?= __("Colonne") ?></span>
+                            <select id="pk-columns" aria-controls="books-grid">
+                                <?php foreach (range(4, 8) as $columns): ?>
+                                    <option value="<?= $columns ?>"<?= $columns === 6 ? ' selected' : '' ?>><?= $columns ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </label>
                     </div>
                 </div>
 

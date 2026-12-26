@@ -37,7 +37,7 @@ class PrivateModeMiddleware implements MiddlewareInterface
      * Locales whose route variants are always registered in web.php. The
      * languages the administrator added are joined to these at request time.
      */
-    private const LOCALES = ['it_IT', 'en_US', 'de_DE', 'fr_FR', 'da_DK'];
+    private const LOCALES = ['it_IT', 'en_US', 'de_DE', 'fr_FR', 'da_DK', 'ru_RU'];
 
     /**
      * Directory prefixes always allowed (static assets, the installer).
@@ -86,7 +86,12 @@ class PrivateModeMiddleware implements MiddlewareInterface
     ];
 
     /** Infrastructure endpoints that are one exact path, nothing below it. */
-    private const ALLOWED_EXACT_PATHS = ['/health', '/robots.txt', '/installer', '/login', '/login.php'];
+    private const ALLOWED_EXACT_PATHS = [
+        '/health', '/robots.txt', '/installer', '/login', '/login.php',
+        // The two steps of the oidc-login plugin: part of signing in, 404
+        // while the plugin is off.
+        '/auth/oidc/start', '/auth/oidc/callback',
+    ];
 
     /**
      * Endpoints that take exactly ONE more segment: the language switch and

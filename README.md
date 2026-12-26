@@ -41,6 +41,16 @@ The showcase contains 50 catalogue books, 8 desiderata, 3 periodicals with 10 is
 
 ---
 
+## Catalogue and languages
+
+The shelf view keeps each cover in proportion. Its preferred width is six columns and it adapts to smaller screens. A signed-in reader can open a private reading journal from a title, record pages, minutes or a percentage and start a new reading after finishing or stopping. The journal requires the database update in the next release.
+
+Russian is an optional language. The initial vocabulary, genre names, home page and CMS translations are adapted from [perchik08’s GPL-3.0 contribution](https://github.com/perchik08/Pinakes/tree/bf6e21983c4261ce7ef12f77b68f4b4320a0dca8). Newer messages may still appear in English. Select Russian in the installer or activate it under Languages. The upgrade registers Russian as inactive and preserves existing language choices and custom dictionary paths. Installing a language leaves existing CMS content and reader records intact.
+
+In the staff book editor, **Specialist metadata** adapts to the chosen profile. Comics use the book circulation type. Board games and video games use the other circulation type. The public page shows populated fields for the current profile, keeping object serial numbers private. An API Book Scraper endpoint can return a `specialist` object keyed by the identifiers in [MediaDetails](app/Support/MediaDetails.php). The form suggests values in empty fields and leaves populated controls alone.
+
+For catalogue sources see [QNAP and SRU](storage/plugins/z39-server/README.md) and [Danish library access](storage/plugins/api-book-scraper/README.md).
+
 ## Requirements
 
 - **PHP 8.2 or higher** — matches `composer.json` (`^8.2`); the installer and the in-app updater enforce this floor.
@@ -643,6 +653,16 @@ The versioned REST/JSON API (`/api/v1`) behind the [Pinakes Android app](https:/
 - **Coverage**: discovery, per-device token authentication, catalogue search, loans and reservations, wishlist, profile, messages, periodicals, archives and desiderata
 - **Push notifications** through UnifiedPush, vendor-neutral
 - **Activation**: active on fresh installs; on upgrades it is shipped inactive and the administrator turns it on from **Admin → Plugins**
+
+### 22. External sign-in (`oidc-login`)
+
+Sign in through an **OpenID Connect** provider such as Authentik or Keycloak, next to the password ([#98](https://github.com/fabiodalez-dev/Pinakes/issues/98)).
+
+- **Off by default** — password sign-in always stays available, so a wrong setting locks nobody out
+- **Authorization code flow with PKCE** — signed ID tokens (RS256/384/512, ES256/384) checked against the provider's published keys
+- **Linking by the owner** — each user links their account from the profile; linking by verified email address and creating accounts are separate options, and administrators and staff are never linked by address
+- **Groups to user types** — only listed groups count; becoming administrator through a group must be turned on explicitly
+- **Setup** — see [`storage/plugins/oidc-login/README.md`](storage/plugins/oidc-login/README.md)
 
 ---
 

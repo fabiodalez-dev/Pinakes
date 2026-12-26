@@ -75,7 +75,7 @@ $publisherWebsite = $archive_type === 'editore'
     ? HtmlHelper::sanitizePublicHttpUrl((string) ($archive_info['sito_web'] ?? ''))
     : '';
 $hasArchiveDetails = ($archive_type === 'autore' && (!empty($archive_info['biografia']) || $authorWebsite !== '' || $authorLinks !== []))
-    || ($archive_type === 'editore' && (!empty($archive_info['indirizzo']) || $publisherWebsite !== ''));
+    || ($archive_type === 'editore' && (!empty($archive_info['indirizzo']) || !empty($archive_info['public_description']) || $publisherWebsite !== ''));
 
 $createBookUrl = static fn(array $book): string => ($book['_record_kind'] ?? '') === 'article' ? url(\App\Support\RouteTranslator::route('periodicals') . '/articolo/' . (int)$book['id']) : book_url($book);
 $defaultCoverUrl = absoluteUrl('/uploads/copertine/placeholder.jpg');
@@ -152,6 +152,9 @@ if ($archive_type === 'autore') {
     if ($publisherWebsite !== '') {
         $archiveOrganization['url'] = $publisherWebsite;
     }
+    if (!empty($archive_info['public_description'])) {
+        $archiveOrganization['description'] = HtmlHelper::metaExcerpt((string) $archive_info['public_description'], 500);
+    }
     $publisherAddress = trim((string) preg_replace('/\s+/u', ' ', (string) ($archive_info['indirizzo'] ?? '')));
     if ($publisherAddress !== '') {
         $archiveOrganization['address'] = $publisherAddress;
@@ -193,6 +196,8 @@ ob_start();
                 <div class="archive-avatar" aria-hidden="true">
                     <?php if ($archive_type === 'autore' && $authorPhoto !== ''): ?>
                         <img src="<?= htmlspecialchars($authorPhoto, ENT_QUOTES, 'UTF-8') ?>" alt="" loading="lazy">
+                    <?php elseif ($archive_type === 'editore' && !empty($archive_info['logo_png'])): ?>
+                        <img class="publisher-logo" style="object-fit:contain;background:white;padding:5px" src="data:image/png;base64,<?= htmlspecialchars($archive_info['logo_png'], ENT_QUOTES, 'UTF-8') ?>" alt="">
                     <?php else: ?>
                         <i class="fas <?= htmlspecialchars($entityIcon, ENT_QUOTES, 'UTF-8') ?>"></i>
                     <?php endif; ?>
@@ -238,6 +243,9 @@ ob_start();
                     <?php endif; ?>
                 <?php else: ?>
                     <div class="publisher-details">
+                        <?php if (!empty($archive_info['public_description'])): ?>
+                            <p style="white-space:pre-line;overflow-wrap:anywhere"><?= htmlspecialchars($archive_info['public_description'], ENT_QUOTES, 'UTF-8') ?></p>
+                        <?php endif; ?>
                         <?php if (!empty($archive_info['indirizzo'])): ?>
                             <p><i class="fas fa-location-dot" aria-hidden="true"></i><span><?= htmlspecialchars((string) $archive_info['indirizzo'], ENT_QUOTES, 'UTF-8') ?></span></p>
                         <?php endif; ?>
@@ -295,6 +303,10 @@ ob_start();
                                     <img class="book-image" src="<?= htmlspecialchars($coverUrl, ENT_QUOTES, 'UTF-8') ?>"
                                          alt="" loading="lazy" decoding="async"
                                          data-pk-fallback-src="<?= htmlspecialchars((string) $defaultCoverUrl, ENT_QUOTES, 'UTF-8') ?>">
+                                    <span class="archive-cover-type">
+                                        <span><?= htmlspecialchars($authorName, ENT_QUOTES, 'UTF-8') ?></span>
+                                        <strong><?= htmlspecialchars(html_entity_decode((string) ($book['titolo'] ?? ''), ENT_QUOTES, 'UTF-8'), ENT_QUOTES, 'UTF-8') ?></strong>
+                                    </span>
                                 </a>
                                 <span class="book-status-badge <?= htmlspecialchars($statusClass, ENT_QUOTES, 'UTF-8') ?>"><span><?= htmlspecialchars($statusLabel, ENT_QUOTES, 'UTF-8') ?></span><?php do_action('book.badge.digital_icons', $book); ?></span>
                             </div>

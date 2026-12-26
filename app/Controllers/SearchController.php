@@ -174,7 +174,7 @@ class SearchController
                 self::AJAX_RELEVANCE_WORD_LIMIT
             );
             $stmt = $db->prepare("
-                SELECT l.id, l.titolo, l.sottotitolo, l.isbn10, l.isbn13, l.ean, l.stato,
+                SELECT l.id, l.titolo, l.sottotitolo, l.isbn10, l.isbn13, l.ean, " . \App\Support\SharedIsbn::select($db) . ", l.stato,
                        (SELECT GROUP_CONCAT(" . \App\Support\AuthorName::displaySql('a') . "
                                 ORDER BY (la.ruolo = 'principale') DESC,
                                          COALESCE(la.ordine_credito, 0), a.nome SEPARATOR ', ')
@@ -209,6 +209,8 @@ class SearchController
                     $isbn = $r['isbn10'];
                 } elseif (!empty($r['ean'])) {
                     $isbn = $r['ean'];
+                } elseif (!empty($r['isbn_set'])) {
+                    $isbn = $r['isbn_set'];
                 }
 
                 $rows[] = [
@@ -379,7 +381,7 @@ class SearchController
         // so on a row it was already allowed to return.
         $wantedColumn = \App\Support\BookVisibility::hasDesiderata($db) ? 'l.is_desiderata' : '0';
         $stmt = $db->prepare("
-            SELECT l.id, l.titolo AS label, l.sottotitolo, l.isbn10, l.isbn13, l.ean,
+            SELECT l.id, l.titolo AS label, l.sottotitolo, l.isbn10, l.isbn13, l.ean, " . \App\Support\SharedIsbn::select($db) . ",
                    {$wantedColumn} AS is_desiderata,
                    (SELECT GROUP_CONCAT(" . \App\Support\AuthorName::displaySql('a') . "
                             ORDER BY (la.ruolo = 'principale') DESC,
@@ -412,6 +414,8 @@ class SearchController
                 $isbn = 'ISBN: ' . $row['isbn10'];
             } elseif (!empty($row['ean'])) {
                 $isbn = 'EAN: ' . $row['ean'];
+            } elseif (!empty($row['isbn_set'])) {
+                $isbn = __("ISBN dell'opera completa") . ': ' . $row['isbn_set'];
             }
 
             $results[] = [

@@ -24,7 +24,7 @@ namespace App\Support;
 final class LocalizedRouteRegistrar
 {
     /** Locales shipped with the app; their route files are always present. */
-    private const BUNDLED_LOCALES = ['it_IT', 'en_US', 'de_DE', 'fr_FR', 'da_DK'];
+    private const BUNDLED_LOCALES = ['it_IT', 'en_US', 'de_DE', 'fr_FR', 'da_DK', 'ru_RU'];
 
     /** @var object Slim\App or a RouteCollectorProxy */
     private object $app;

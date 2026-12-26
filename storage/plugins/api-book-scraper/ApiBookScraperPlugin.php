@@ -530,6 +530,11 @@ class ApiBookScraperPlugin
      */
     private function callApi(string $isbn): ?array
     {
+        if (rtrim($this->apiEndpoint, '/') === \App\Support\DbcCatalogue::ENDPOINT) {
+            $record = \App\Support\DbcCatalogue::lookup($isbn, $this->apiKey, $this->timeout);
+            return $record === null ? null : $this->mapApiResponse($record, $isbn);
+        }
+
         // Costruisce URL con ISBN
         $url = rtrim($this->apiEndpoint, '/');
 
@@ -650,6 +655,7 @@ class ApiBookScraperPlugin
             'weight' => $data['weight'] ?? $data['peso'] ?? null,
             'dimensions' => $data['dimensions'] ?? $data['dimensioni'] ?? null,
             'genres' => $data['genres'] ?? $data['generi'] ?? [],
+            'specialist' => is_array($data['specialist'] ?? null) ? $data['specialist'] : [],
             'subjects' => $data['subjects'] ?? $data['argomenti'] ?? [],
             'author_bio' => $data['author_bio'] ?? $data['biografia_autore'] ?? $data['bio'] ?? null,
             'year' => $data['year'] ?? $data['anno_pubblicazione'] ?? $data['anno'] ?? null,

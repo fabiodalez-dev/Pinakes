@@ -9,7 +9,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['language'])) {
     $selectedLanguage = $_POST['language'];
 
     // Validate language — use canonical locale codes (it_IT, en_US, de_DE, fr_FR, da_DK)
-    $allowedLanguages = ['it_IT', 'en_US', 'de_DE', 'fr_FR', 'da_DK'];
+    $allowedLanguages = ['it_IT', 'en_US', 'de_DE', 'fr_FR', 'da_DK', 'ru_RU'];
     if (!in_array($selectedLanguage, $allowedLanguages, true)) {
         $selectedLanguage = 'it_IT'; // Fallback to Italian
     }
@@ -21,6 +21,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['language'])) {
         'de_DE' => 'de',
         'fr_FR' => 'fr',
         'da_DK' => 'da',
+        'ru_RU' => 'ru',
         default => 'it',
     };
     // app_locale is used by the installer __() helper and must match I18n locale codes
@@ -187,10 +188,35 @@ renderHeader(0, 'Selezione Lingua');
                     </div>
                 </div>
             </label>
+            <!-- Russian Option -->
+            <label class="language-option <?= $currentLanguage === 'ru' ? 'selected' : '' ?>">
+                <div style="display: flex; align-items: center; gap: 15px;">
+                    <input
+                        type="radio"
+                        name="language"
+                        value="ru_RU"
+                        <?= $currentLanguage === 'ru' ? 'checked' : '' ?>
+                        class="language-radio"
+                    >
+                    <svg width="48" height="24" viewBox="0 0 60 30" style="border-radius: 4px; box-shadow: 0 1px 3px rgba(0,0,0,0.15);" aria-hidden="true" focusable="false">
+                        <rect width="60" height="30" fill="#fff"/>
+                        <rect y="10" width="60" height="10" fill="#0039a6"/>
+                        <rect y="20" width="60" height="10" fill="#d52b1e"/>
+                    </svg>
+                    <div style="text-align: left; flex: 1;">
+                        <div style="font-size: 18px; font-weight: 600; color: #1e293b; margin-bottom: 4px;">
+                            Русский
+                        </div>
+                        <div style="font-size: 13px; color: #64748b;">
+                            Язык интерфейса по умолчанию
+                        </div>
+                    </div>
+                </div>
+            </label>
         </div>
 
         <button type="submit" class="btn btn-primary btn-lg">
-            <?= match($currentLanguage) { 'en' => 'Continue', 'de' => 'Weiter', 'fr' => 'Continuer', 'da' => 'Fortsæt', default => 'Continua' } ?> <i class="fas fa-arrow-right"></i>
+            <?= match($currentLanguage) { 'en' => 'Continue', 'de' => 'Weiter', 'fr' => 'Continuer', 'da' => 'Fortsæt', 'ru' => 'Продолжить', default => 'Continua' } ?> <i class="fas fa-arrow-right"></i>
         </button>
     </form>
 </div>

@@ -21,9 +21,9 @@ class UserDashboardController
         $ultimiArrivi = [];
         $prestitiAttivi = [];
 
+        $userId = (int) ($_SESSION['user']['id'] ?? 0);
         try {
             // Get user stats
-            $userId = (int)($_SESSION['user']['id'] ?? 0);
             
             // Count total books. This is a PATRON-facing figure, so it counts
             // holdings: a title the library is still looking for is not a book
@@ -102,6 +102,11 @@ class UserDashboardController
             error_log('UserDashboard error: ' . $e->getMessage());
         }
 
+        $selectedBook = (int) filter_var($request->getQueryParams()['reading'] ?? 0, FILTER_VALIDATE_INT);
+        $journal = (new \App\Services\ReaderJournal($db, $userId))->entries($selectedBook);
+        $journalError = !empty($_SESSION['journal_error']);
+        unset($_SESSION['journal_error']);
+
         // Render view
         ob_start();
         require __DIR__ . '/../Views/user_dashboard/index.php';
@@ -114,7 +119,18 @@ class UserDashboardController
         $html = ob_get_clean();
 
         $response->getBody()->write($html);
-        return $response;
+        return $response->withHeader('Cache-Control', 'private, no-store');
+    }
+
+    public function saveReading(Request $request, Response $response, mysqli $db): Response
+    {
+        $params = (array) $request->getParsedBody();
+        $reader = (int) ($_SESSION['user']['id'] ?? 0);
+        $saved = (new \App\Services\ReaderJournal($db, $reader))->save($params);
+        $_SESSION['journal_error'] = !$saved;
+        $id = (int) filter_var($params['book'] ?? 0, FILTER_VALIDATE_INT);
+        $url = url(route_path('user_dashboard')) . '?reading=' . $id . '#reader-journal';
+        return $response->withHeader('Cache-Control', 'private, no-store')->withHeader('Location', $url)->withStatus(303);
     }
 
     public function prenotazioni(Request $request, Response $response, mysqli $db, mixed $container = null): Response

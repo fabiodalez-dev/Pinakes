@@ -401,10 +401,11 @@ Gli esempi sopra sono **idee/proposte**. Pinakes distribuisce già in `storage/p
 | **frbr-lrm** | 1.0.0 | Modello FRBR/IFLA LRM (`opere`/`espressioni`), pagina `/opera/{slug}`, dedup | `app.routes.register`, `admin.menu.render` |
 | **dewey-editor** | 1.0.1 | Editor visuale classificazioni Dewey (CRUD + import/export JSON) | `app.routes.register` |
 | **digital-library** | 1.3.0 | eBooks (PDF/ePub) e audiobook con player e viewer integrati | `book.detail.digital_buttons`, `book.detail.digital_player`, `book.badge.digital_icons`, `book.form.digital_fields`, `assets.head`, `app.routes.register` |
+| **oidc-login** | 1.0.0 | Accesso con un provider OpenID Connect e gruppi | `app.routes.register`, `login.form.after`, `login.error.message`, `login.success`, `logout.response`, `profile.security.sections` |
 
 Altri plugin presenti: `bibframe-linked-data`, `resource-sync`, `openurl-resolver`, `viaf-authority`, `musicbrainz`, `deezer`, `goodlib`, `open-library`, `api-book-scraper`.
 
-> I plugin con tabelle DB (archives, oai-pmh-server, ncip-server, z39-server, frbr-lrm, viaf-authority) implementano `ensureSchema()` chiamato da `onActivate()` **e** `onInstall()`.
+> I plugin con tabelle DB (archives, oai-pmh-server, ncip-server, z39-server, frbr-lrm, viaf-authority, oidc-login) implementano `ensureSchema()` chiamato da `onActivate()` **e** `onInstall()`.
 
 ---
 
