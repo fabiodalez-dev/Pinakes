@@ -9655,5 +9655,17 @@
   "Metadati specialistici": "Специализированные метаданные",
   "Fumetto": "Комикс",
   "Gioco da tavolo": "Настольная игра",
-  "Videogioco": "Видеоигра"
+  "Videogioco": "Видеоигра",
+  "Cerca nelle impostazioni": "Поиск по настройкам",
+  "Scorri tutto il catalogo in blocchi di 20": "Обработать весь каталог блоками по 20",
+  "Pausa dopo il blocco": "Приостановить после текущего блока",
+  "Riprendi": "Продолжить",
+  "Esporta tutti i risultati in CSV": "Экспортировать все результаты в CSV",
+  "Completa i dati mancanti dei titoli con ISBN o EAN": "Дополнить данные записей с ISBN или EAN",
+  "Indice della collana": "Указатель серии",
+  "Invia solo il nome della collana a Open Library. L’indice può essere parziale. Un salto di numerazione non prova che manchi un volume.": "В Open Library передаётся только название серии. Список может быть неполным. Пропуск номера не означает, что том отсутствует.",
+  "Confronta con Open Library": "Сравнить с Open Library",
+  "Servizio non disponibile. Riprova più tardi.": "Сервис недоступен. Повторите попытку позже.",
+  "ISBN presente": "ISBN в коллекции",
+  "Da verificare": "Нужна проверка"
 }

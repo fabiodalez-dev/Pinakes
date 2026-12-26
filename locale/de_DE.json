@@ -9655,5 +9655,17 @@
   "Metadati specialistici": "Fachspezifische Metadaten",
   "Fumetto": "Comic",
   "Gioco da tavolo": "Brettspiel",
-  "Videogioco": "Videospiel"
+  "Videogioco": "Videospiel",
+  "Cerca nelle impostazioni": "Einstellungen durchsuchen",
+  "Scorri tutto il catalogo in blocchi di 20": "Gesamten Katalog in 20er-Gruppen verarbeiten",
+  "Pausa dopo il blocco": "Nach dieser Gruppe pausieren",
+  "Riprendi": "Fortsetzen",
+  "Esporta tutti i risultati in CSV": "Alle Ergebnisse als CSV exportieren",
+  "Completa i dati mancanti dei titoli con ISBN o EAN": "Fehlende Angaben für Titel mit ISBN oder EAN ergänzen",
+  "Indice della collana": "Reihenverzeichnis",
+  "Invia solo il nome della collana a Open Library. L’indice può essere parziale. Un salto di numerazione non prova che manchi un volume.": "Nur der Reihenname wird an Open Library gesendet. Der Index kann unvollständig sein. Eine Lücke in der Nummerierung allein belegt keinen fehlenden Band.",
+  "Confronta con Open Library": "Mit Open Library vergleichen",
+  "Servizio non disponibile. Riprova più tardi.": "Dienst nicht verfügbar. Später erneut versuchen.",
+  "ISBN presente": "ISBN vorhanden",
+  "Da verificare": "Zu prüfen"
 }

@@ -9655,5 +9655,17 @@
   "Metadati specialistici": "Fagspecifikke metadata",
   "Fumetto": "Tegneserie",
   "Gioco da tavolo": "Brætspil",
-  "Videogioco": "Videospil"
+  "Videogioco": "Videospil",
+  "Cerca nelle impostazioni": "Søg i indstillinger",
+  "Scorri tutto il catalogo in blocchi di 20": "Behandl hele kataloget i grupper på 20",
+  "Pausa dopo il blocco": "Pause efter denne gruppe",
+  "Riprendi": "Fortsæt",
+  "Esporta tutti i risultati in CSV": "Eksportér alle resultater til CSV",
+  "Completa i dati mancanti dei titoli con ISBN o EAN": "Udfyld manglende data for titler med ISBN eller EAN",
+  "Indice della collana": "Serieoversigt",
+  "Invia solo il nome della collana a Open Library. L’indice può essere parziale. Un salto di numerazione non prova che manchi un volume.": "Kun seriens navn sendes til Open Library. Indekset kan være ufuldstændigt. Et hul i nummereringen beviser ikke, at et bind mangler.",
+  "Confronta con Open Library": "Sammenlign med Open Library",
+  "Servizio non disponibile. Riprova più tardi.": "Tjenesten er ikke tilgængelig. Prøv igen senere.",
+  "ISBN presente": "ISBN findes",
+  "Da verificare": "Skal kontrolleres"
 }

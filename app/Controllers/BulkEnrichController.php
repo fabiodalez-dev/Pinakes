@@ -55,14 +55,16 @@ class BulkEnrichController
 
         $params = (array) $request->getParsedBody();
         $field = $params['field'] ?? 'standard';
-        if (!is_string($field) || !isset(BulkEnrichmentService::TARGETS[$field])) {
+        $after = isset($params['after']) ? filter_var($params['after'], FILTER_VALIDATE_INT) : null;
+        if ($after === false || ($after !== null && $after < 0)
+            || !is_string($field) || !isset(BulkEnrichmentService::TARGETS[$field])) {
             $response->getBody()->write('{"success":false}');
             return $response->withHeader('Content-Type', 'application/json')->withStatus(422);
         }
 
         try {
             $service = new BulkEnrichmentService($db, null, null, $field);
-            $results = $service->enrichBatch(20);
+            $results = $service->enrichBatch(20, null, $after);
             $results['pending'] = $service->pendingCounts();
 
             $response->getBody()->write(json_encode([

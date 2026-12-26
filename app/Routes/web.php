@@ -1972,6 +1972,11 @@ return function (App $app): void {
         return $controller->show($request, $response, $db);
     })->add(new AdminAuthMiddleware());
 
+    $app->post('/admin/series/detail', function ($request, $response) use ($app) {
+        $controller = new \App\Controllers\CollaneController();
+        return $controller->show($request, $response, $app->getContainer()->get('db'));
+    })->add(new CsrfMiddleware())->add(new AdminAuthMiddleware());
+
     $app->post('/admin/series/create', function ($request, $response) use ($app) {
         $controller = new \App\Controllers\CollaneController();
         $db = $app->getContainer()->get('db');

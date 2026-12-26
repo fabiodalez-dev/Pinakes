@@ -925,11 +925,7 @@ class FrontendController
         $setBooks = $detail['setBooks'] ?? [];
         $related_books = $detail['related_books'];
 
-        // Series/collection name shown by the "Nella stessa collana" heading.
-        // buildBookDetailStatic() computes an identically-named local $collana
-        // for the sibling query but does not return it, so re-derive it here in
-        // the render scope from the (cached) book row — the field survives
-        // stripSharedCacheFields(), which preserves display metadata.
+        // Older cached entries carry only the primary series.
         $collana = trim((string) ($book['collana'] ?? ''));
 
         $specialist = \App\Support\MediaDetails::read($db, $book_id, true);

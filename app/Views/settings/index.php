@@ -34,6 +34,8 @@ ob_start();
 ?><details class="pk-settings-switcher" id="settings-page-menu">
   <summary><i class="fas fa-sliders-h" aria-hidden="true"></i><span><?= __('Sezioni') ?></span><strong data-settings-current-label><?= HtmlHelper::e($settingsSections[$activeTab]['label']) ?></strong><i class="fas fa-chevron-down" aria-hidden="true"></i></summary>
   <nav class="pk-settings-switcher__menu" aria-label="<?= HtmlHelper::e(__('Sezioni delle impostazioni')) ?>">
+    <input id="settings-search" type="search" autocomplete="off" placeholder="<?= HtmlHelper::e(__('Cerca nelle impostazioni')) ?>" aria-label="<?= HtmlHelper::e(__('Cerca nelle impostazioni')) ?>">
+    <p id="settings-no-results" role="status" hidden><?= __('Nessun risultato trovato') ?></p>
     <?php
     $settingsGroups = [];
     foreach ($settingsSections as $settingsKey => $settingsSection) {
@@ -990,6 +992,39 @@ unset($workspaceHeader);
     const navigation = document.getElementById('workspace-navigation');
     const pageMenu = document.getElementById('settings-page-menu');
     const serverSection = <?= json_encode($activeTab, JSON_HEX_TAG | JSON_HEX_AMP) ?>;
+
+    // Index labels and descriptions only. Never read credentials, field
+    // values, message bodies or other editable content into the index.
+    const search = document.getElementById('settings-search');
+    const groups = pageMenu.querySelectorAll('.pk-settings-switcher__group');
+    const normalise = text => text.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase();
+    const settingsIndex = Array.from(pageMenu.querySelectorAll('[data-settings-section]'), link => {
+      const key = link.dataset.settingsSection;
+      const section = sections[key];
+      const panel = Array.from(panels).find(item => item.dataset.settingsPanel === key);
+      const labels = panel ? Array.from(panel.querySelectorAll('h2, h3, label[for]'), label => label.textContent) : [];
+      return {link, terms: normalise([section.group, section.label, section.description, ...labels].join(' '))};
+    });
+    function filterSettings() {
+      const words = normalise(search.value).trim().split(/\s+/);
+      for (const {link, terms} of settingsIndex) link.hidden = !words.every(word => terms.includes(word));
+      for (const group of groups) group.hidden = !group.querySelector('a:not([hidden])');
+      document.getElementById('settings-no-results').hidden = settingsIndex.some(item => !item.link.hidden);
+    }
+    search.addEventListener('input', filterSettings);
+    search.addEventListener('keydown', event => {
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      settingsIndex.find(item => !item.link.hidden)?.link.click();
+    });
+    pageMenu.addEventListener('toggle', () => {
+      if (!pageMenu.open) {
+        search.value = '';
+        filterSettings();
+      } else if (window.matchMedia('(pointer: fine)').matches) {
+        search.focus({preventScroll: true});
+      }
+    });
 
     function fitSectionMenu(onOpen = false) {
       if (!pageMenu.open) return;

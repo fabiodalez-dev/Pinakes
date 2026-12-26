@@ -9655,5 +9655,17 @@
   "Metadati specialistici": "Specialist metadata",
   "Fumetto": "Comic",
   "Gioco da tavolo": "Board game",
-  "Videogioco": "Video game"
+  "Videogioco": "Video game",
+  "Cerca nelle impostazioni": "Search settings",
+  "Scorri tutto il catalogo in blocchi di 20": "Process the whole catalogue in batches of 20",
+  "Pausa dopo il blocco": "Pause after this batch",
+  "Riprendi": "Resume",
+  "Esporta tutti i risultati in CSV": "Export all results to CSV",
+  "Completa i dati mancanti dei titoli con ISBN o EAN": "Fill missing data for titles with an ISBN or EAN",
+  "Indice della collana": "Series index",
+  "Invia solo il nome della collana a Open Library. L’indice può essere parziale. Un salto di numerazione non prova che manchi un volume.": "Only the series name is sent to Open Library. The index may be incomplete. A gap in numbering alone cannot confirm a missing volume.",
+  "Confronta con Open Library": "Compare with Open Library",
+  "Servizio non disponibile. Riprova più tardi.": "Service unavailable. Try again later.",
+  "ISBN presente": "ISBN in collection",
+  "Da verificare": "Needs review"
 }

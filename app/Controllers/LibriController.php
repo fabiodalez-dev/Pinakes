@@ -3685,10 +3685,13 @@ class LibriController
             $bindValues[] = $autoreId;
         }
 
+        $withDetails = $format !== 'librarything' && \App\Support\SchemaInfo::hasTable($db, 'media_details');
+        $detailColumns = $withDetails ? 'MAX(md.profile) AS md_profile, MAX(md.fields_json) AS md_fields,' : '';
+        $detailJoin = $withDetails ? 'LEFT JOIN media_details md ON md.libro_id = l.id' : '';
         // Build the query. CI-SOFT-DELETE-EXEMPT: l.deleted_at IS NULL is appended to this exact export before prepare/query.
         $query = "
             SELECT
-                l.*,
+                l.*, $detailColumns
                 GROUP_CONCAT(DISTINCT CASE WHEN la.ruolo = 'principale' THEN a.nome END
                              ORDER BY la.ordine_credito, a.nome SEPARATOR ';') as autori_nomi,
                 GROUP_CONCAT(DISTINCT CASE WHEN la.ruolo = 'co-autore' THEN a.nome END
@@ -3713,6 +3716,7 @@ class LibriController
             LEFT JOIN autori a ON la.autore_id = a.id
             LEFT JOIN editori e ON l.editore_id = e.id
             LEFT JOIN generi g ON l.genere_id = g.id
+            $detailJoin
         ";
 
         if (!empty($selectedIds)) {
@@ -3779,6 +3783,7 @@ class LibriController
         // Probed once: the column only exists where the desiderata plugin has
         // run its schema step.
         $exportsDesiderata = $format !== 'librarything' && \App\Support\BookVisibility::hasDesiderata($db);
+        $exportsDetails = $withDetails && array_filter(array_column($libri, 'md_profile')) !== [];
         $exportsIsbnSet = array_filter(array_column($libri, 'isbn_set')) !== [];
         if ($format === 'librarything') {
             $libri = \App\Support\SetVolumeRow::forLibraryThing($db, $libri);
@@ -3827,6 +3832,9 @@ class LibriController
             // Same reason: only a file that has volumes of a set carries it.
             if ($exportsIsbnSet) {
                 $headers[] = 'isbn_set';
+            }
+            if ($exportsDetails) {
+                $headers[] = 'media_details';
             }
         }
 
@@ -3885,6 +3893,12 @@ class LibriController
                 }
                 if ($exportsIsbnSet) {
                     $row[] = $libro['isbn_set'] ?? '';
+                }
+                if ($exportsDetails) {
+                    $row[] = empty($libro['md_profile']) ? '' : json_encode([
+                        'profile' => $libro['md_profile'],
+                        'values' => json_decode($libro['md_fields'], true, 5, JSON_THROW_ON_ERROR),
+                    ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
                 }
             }
 

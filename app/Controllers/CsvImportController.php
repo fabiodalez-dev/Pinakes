@@ -1276,6 +1276,7 @@ class CsvImportController
             'isbn13' => !empty($row['isbn13']) ? $this->normalizeIsbn($row['isbn13']) : null,
             'ean' => !empty($row['ean']) ? $this->normalizeEan($row['ean']) : null,
             'isbn_set' => \App\Support\SharedIsbn::normalize($row['isbn_set'] ?? null),
+            'media_details' => (string) ($row['media_details'] ?? ''),
             'isbn_set_provided' => array_key_exists('isbn_set', $row),
             'titolo' => !empty($row['titolo']) ? trim($row['titolo']) : '',
             'sottotitolo' => !empty($row['sottotitolo']) ? trim($row['sottotitolo']) : null,
@@ -1581,6 +1582,7 @@ class CsvImportController
             'isbn10' => ['isbn10', 'isbn 10', 'isbn-10', 'isbn_10'],
             'isbn13' => ['isbn13', 'isbn 13', 'isbn-13', 'isbn_13', 'isbn', 'isbns'],
             // The ISBN shared by the volumes of a set (#427)
+            'media_details' => ['media_details'],
             'isbn_set' => ['isbn_set', 'isbn set', 'set isbn'],
             'ean' => ['ean', 'ean13', 'ean-13', 'ean_13', 'barcode'],
             'titolo' => ['titolo', 'title', 'título', 'titre', 'titel'],
@@ -2193,6 +2195,10 @@ class CsvImportController
             \App\Support\SetVolumeRow::store($db, $bookId, $data['isbn_set'] ?? null);
         }
 
+        if ($apply['tipo_media']) {
+            \App\Support\MediaDetails::importCell($db, $bookId, (string) ($data['media_details'] ?? ''));
+        }
+
         // #380: with the family unchecked nothing CSV-driven changed, so the
         // dependent syncs are skipped entirely (they must not touch the
         // book's current series memberships / publisher junction).
@@ -2455,6 +2461,8 @@ class CsvImportController
         }
         $this->syncImportedSeries($db, $bookId, $collana, $numeroSerie);
         $this->syncPrimaryPublisherJunction($db, $bookId, $editorId);
+
+        \App\Support\MediaDetails::importCell($db, (int) $bookId, (string) ($data['media_details'] ?? ''));
 
         // Genera copie fisiche nella tabella copie.
         // A request gets none: the whole point is that no copy exists yet. The

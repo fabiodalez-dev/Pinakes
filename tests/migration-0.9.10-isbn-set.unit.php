@@ -120,6 +120,18 @@ foreach (App\Support\MediaDetails::profiles() as $profile => $name) {
     unset($values['seriale']);
     $t->check($public === $values, "public fields for $profile, without serial numbers");
 }
+$cell = json_encode($saved, JSON_THROW_ON_ERROR);
+App\Support\MediaDetails::importCell($db, $oldId, '');
+$t->check(App\Support\MediaDetails::read($db, $oldId) === $saved, 'missing CSV column preserves manual values');
+App\Support\MediaDetails::save($db, $oldId, ['details_profile' => 'L', 'details_fields' => ['indice' => 'changed']]);
+App\Support\MediaDetails::importCell($db, $oldId, $cell);
+$t->check(App\Support\MediaDetails::read($db, $oldId) === $saved, 'staff CSV restores profile and fields from every material');
+try {
+    App\Support\MediaDetails::importCell($db, $oldId, '{"profile":"L","values":{"unknown":"x"}}');
+    $t->check(false, 'unknown keys rejected');
+} catch (InvalidArgumentException $e) {
+    $t->check(App\Support\MediaDetails::read($db, $oldId) === $saved, 'unknown keys rejected without writes');
+}
 $t->section('reader journal');
 $reader = new App\Services\ReaderJournal($db, 1);
 $other = new App\Services\ReaderJournal($db, 2);

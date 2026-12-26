@@ -25,7 +25,7 @@ ob_start();
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
             <div>
 
-                <p class="mt-2 text-sm text-gray-600"><?= __("Arricchisci automaticamente i libri con ISBN cercando copertine e descrizioni mancanti") ?></p>
+                <p class="mt-2 text-sm text-gray-600"><?= __("Completa i dati mancanti dei titoli con ISBN o EAN") ?></p>
             </div>
         </div>
     <?php
@@ -57,7 +57,7 @@ unset($workspaceHeader);
                 </div>
                 <div>
                     <p class="text-sm font-medium text-gray-500"><?= __("Senza copertina") ?></p>
-                    <p class="text-2xl font-bold text-gray-900"><?= htmlspecialchars((string) $stats['missing_cover'], ENT_QUOTES, 'UTF-8') ?></p>
+                    <p data-pending="image" class="text-2xl font-bold text-gray-900"><?= htmlspecialchars((string) $stats['missing_cover'], ENT_QUOTES, 'UTF-8') ?></p>
                 </div>
             </div>
         </div>
@@ -70,7 +70,7 @@ unset($workspaceHeader);
                 </div>
                 <div>
                     <p class="text-sm font-medium text-gray-500"><?= __("Senza descrizione") ?></p>
-                    <p class="text-2xl font-bold text-gray-900"><?= htmlspecialchars((string) $stats['missing_description'], ENT_QUOTES, 'UTF-8') ?></p>
+                    <p data-pending="description" class="text-2xl font-bold text-gray-900"><?= htmlspecialchars((string) $stats['missing_description'], ENT_QUOTES, 'UTF-8') ?></p>
                 </div>
             </div>
         </div>
@@ -83,7 +83,7 @@ unset($workspaceHeader);
                 </div>
                 <div>
                     <p class="text-sm font-medium text-gray-500"><?= __("In attesa") ?></p>
-                    <p class="text-2xl font-bold text-gray-900"><?= htmlspecialchars((string) $stats['pending'], ENT_QUOTES, 'UTF-8') ?></p>
+                    <p data-pending="standard" class="text-2xl font-bold text-gray-900"><?= htmlspecialchars((string) $stats['pending'], ENT_QUOTES, 'UTF-8') ?></p>
                 </div>
             </div>
         </div>
@@ -121,14 +121,20 @@ unset($workspaceHeader);
                     'publisher' => __('Editore'), 'year' => __('Anno di pubblicazione'),
                     'language' => __('Lingua'), 'keywords' => __('Parole chiave'), 'series' => __('Collana'),
                 ] as $key => $label): ?>
-                    <option value="<?= $key ?>" data-label="<?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?> (<?= (int) ($counts[$key] ?? 0) ?>)</option>
+                    <option value="<?= $key ?>" data-count="<?= (int) ($counts[$key] ?? 0) ?>" data-label="<?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?> (<?= (int) ($counts[$key] ?? 0) ?>)</option>
                 <?php endforeach; ?>
             </select>
+            <label class="block text-sm mb-4">
+                <input type="checkbox" id="enrich-all">
+                <?= __('Scorri tutto il catalogo in blocchi di 20') ?>
+            </label>
             <button type="button" id="btn-enrich-now"
                 class="inline-flex items-center px-6 py-3 bg-gray-800 text-white rounded-xl hover:bg-gray-700 transition-all duration-200 shadow-sm hover:shadow-md disabled:opacity-50 disabled:cursor-not-allowed">
                 <i class="fas fa-magic mr-2" id="enrich-icon"></i>
                 <span id="enrich-text"><?= __("Arricchisci Adesso") ?></span>
             </button>
+            <button type="button" hidden id="enrich-pause" class="px-4 py-3"><?= __('Pausa dopo il blocco') ?></button>
+            <p id="enrich-progress" role="status" class="text-sm mt-2"></p>
         </div>
     </div>
 
@@ -137,6 +143,7 @@ unset($workspaceHeader);
         <div class="bg-white rounded-xl shadow-sm border border-gray-200">
             <div class="px-6 py-4 border-b border-gray-200">
                 <h2 class="text-lg font-semibold text-gray-900"><?= __("Risultati Ultimo Batch") ?></h2>
+                <button type="button" id="enrich-csv" class="text-sm underline"><?= __('Esporta tutti i risultati in CSV') ?></button>
                 <p class="text-sm text-gray-500 mt-1" id="results-summary"></p>
             </div>
             <div class="overflow-x-auto">
@@ -164,6 +171,7 @@ const csrfToken = <?= json_encode(Csrf::ensureToken(), JSON_HEX_TAG) ?>;
 const BULK_ENRICH_URLS = <?= json_encode([
     'toggle' => url('/admin/books/bulk-enrich/toggle'),
     'start'  => url('/admin/books/bulk-enrich/start'),
+    'book' => url('/admin/books/'),
 ], JSON_HEX_TAG) ?>;
 
 // Toggle automatic enrichment
@@ -217,47 +225,84 @@ document.getElementById('toggle-enrichment').addEventListener('click', async fun
 });
 
 // Manual enrichment — second alert pair below uses the same SwalApp.error pattern.
-document.getElementById('btn-enrich-now').addEventListener('click', async function () {
-    const btn = this;
-    const icon = document.getElementById('enrich-icon');
-    const text = document.getElementById('enrich-text');
+const allBooks = document.getElementById('enrich-all');
+const field = document.getElementById('enrich-field');
+const pause = document.getElementById('enrich-pause');
+const statusLine = document.getElementById('enrich-progress');
+const runText = document.getElementById('enrich-text');
+const normalLabel = runText.textContent;
+let paused = false;
+let cursor = null;
+let scanSize = 0;
+let report = [];
+function resetPass() {
+    cursor = null;
+    runText.textContent = normalLabel;
+    statusLine.textContent = '';
+}
+field.addEventListener('change', resetPass);
+allBooks.addEventListener('change', resetPass);
+pause.addEventListener('click', () => { paused = true; pause.disabled = true; });
+document.getElementById('enrich-csv').addEventListener('click', () => {
+    const rows = ['book_id,status,fields_updated'];
+    for (const row of report) {
+        rows.push([Number(row.book_id), row.status, row.fields_updated.join('|')].join(','));
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([rows.join('\r\n')], {type: 'text/csv;charset=utf-8'}));
+    a.download = 'pinakes.csv';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
 
-    const field = document.getElementById('enrich-field');
-    field.disabled = true;
-    btn.disabled = true;
+document.getElementById('btn-enrich-now').addEventListener('click', async function () {
+    const icon = document.getElementById('enrich-icon');
+    if (cursor === null) report = [];
+    if (allBooks.checked && cursor === null) cursor = 0;
+    if (!report.length) scanSize = Number(field.selectedOptions[0].dataset.count);
+    this.disabled = field.disabled = allBooks.disabled = true;
+    pause.hidden = !allBooks.checked;
+    pause.disabled = paused = false;
     icon.classList.remove('fa-magic');
     icon.classList.add('fa-spinner', 'fa-spin');
-    text.textContent = <?= json_encode(__("Elaborazione in corso..."), JSON_HEX_TAG) ?>;
-
+    runText.textContent = <?= json_encode(__("Elaborazione in corso..."), JSON_HEX_TAG) ?>;
     try {
-        const response = await fetch(BULK_ENRICH_URLS.start, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/x-www-form-urlencoded',
-                'Accept': 'application/json',
-                'X-Requested-With': 'XMLHttpRequest'
-            },
-            body: 'csrf_token=' + encodeURIComponent(csrfToken) + '&field=' + encodeURIComponent(field.value)
-        });
-
-        const data = await response.json();
-
-        if (data.success && data.results) {
-            showResults(data.results);
-            for (const option of field.options) {
-                option.textContent = option.dataset.label + ' (' + data.results.pending[option.value] + ')';
+        do {
+            const body = new URLSearchParams({csrf_token: csrfToken, field: field.value});
+            if (cursor !== null) body.set('after', String(cursor));
+            const response = await fetch(BULK_ENRICH_URLS.start, {
+                method: 'POST', headers: {'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest'}, body
+            });
+            const data = await response.json();
+            if (!data.success || !data.results) {
+                window.SwalApp.error(undefined, data.error || <?= json_encode(__("Errore durante l'arricchimento"), JSON_HEX_TAG) ?>);
+                break;
             }
-        } else {
-            window.SwalApp.error(undefined, data.error || <?= json_encode(__("Errore durante l'arricchimento"), JSON_HEX_TAG) ?>);
-        }
-    } catch (err) {
+            const batch = data.results;
+            if (batch.details.length || !report.length) showResults(batch);
+            report.push(...batch.details);
+            for (const option of field.options) {
+                option.dataset.count = batch.pending[option.value];
+                option.textContent = option.dataset.label + ' (' + option.dataset.count + ')';
+            }
+            for (const key of ['image', 'description', 'standard']) {
+                document.querySelector('[data-pending="' + key + '"]').textContent = batch.pending[key];
+            }
+            statusLine.textContent = <?= json_encode(__('Elaborati'), JSON_HEX_TAG) ?> + ' ' + report.length + (allBooks.checked ? ' / ' + scanSize : '');
+            if (!allBooks.checked || batch.processed < 20 || report.length >= scanSize || !batch.pending[field.value]) {
+                cursor = null;
+                break;
+            }
+            cursor = batch.details[batch.details.length - 1].book_id;
+        } while (!paused);
+    } catch (error) {
         window.SwalApp.error(undefined, <?= json_encode(__("Errore di rete"), JSON_HEX_TAG) ?>);
     } finally {
-        field.disabled = false;
-        btn.disabled = false;
+        this.disabled = field.disabled = allBooks.disabled = false;
+        pause.hidden = true;
         icon.classList.remove('fa-spinner', 'fa-spin');
         icon.classList.add('fa-magic');
-        text.textContent = <?= json_encode(__("Arricchisci Adesso"), JSON_HEX_TAG) ?>;
+        runText.textContent = cursor === null ? normalLabel : <?= json_encode(__('Riprendi'), JSON_HEX_TAG) ?>;
     }
 });
 
@@ -282,7 +327,11 @@ function showResults(results) {
 
             const tdId = document.createElement('td');
             tdId.className = 'px-6 py-4 whitespace-nowrap text-sm text-gray-900';
-            tdId.textContent = String(item.book_id);
+            const link = document.createElement('a');
+            link.textContent = String(item.book_id);
+            link.href = BULK_ENRICH_URLS.book.replace(/\/$/, '') + '/' + Number(item.book_id);
+            link.className = 'underline';
+            tdId.appendChild(link);
 
             const tdStatus = document.createElement('td');
             tdStatus.className = 'px-6 py-4 whitespace-nowrap text-sm';

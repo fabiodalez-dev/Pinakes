@@ -822,7 +822,23 @@ class BulkEnrichmentService
         $insert->close();
     }
 
-    public function enrichBatch(int $limit = 20, ?callable $onProgress = null): array
+    public function enrichBatch(int $limit = 20, ?callable $onProgress = null, ?int $after = null): array
+    {
+        // Cron and manual passes share providers and cursors. A second
+        // process must not start another batch on the same records.
+        $key = "CONCAT('enrich:', MD5(DATABASE()))";
+        $locked = (int) $this->db->query("SELECT GET_LOCK($key, 0)")->fetch_row()[0];
+        if ($locked !== 1) {
+            throw new \RuntimeException('Enrichment already running');
+        }
+        try {
+            return $this->processBatch($limit, $onProgress, $after);
+        } finally {
+            $this->db->query("SELECT RELEASE_LOCK($key)");
+        }
+    }
+
+    private function processBatch(int $limit, ?callable $onProgress, ?int $after): array
     {
         $summary = [
             'processed' => 0,
@@ -833,7 +849,8 @@ class BulkEnrichmentService
             'details' => [],
         ];
 
-        $pending = $this->findPending($limit);
+        // Explicit full scans never wrap back to unresolved records.
+        $pending = $after === null ? $this->findPending($limit) : $this->pendingSlice('id > ?', $after, $limit);
         $total = count($pending);
 
         if ($total === 0) {
@@ -845,7 +862,9 @@ class BulkEnrichmentService
             $summary['processed']++;
             // After every book, not once per batch: a batch cut short by a
             // timeout must not start over from the same book next time.
-            $this->writeCursor((int) $book['id']);
+            if ($after === null) {
+                $this->writeCursor((int) $book['id']);
+            }
 
             switch ($bookResult['status']) {
                 case 'enriched':

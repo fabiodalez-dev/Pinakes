@@ -138,9 +138,40 @@ final class MediaDetails
                 $fields[$key] = $value;
             }
         }
+        self::write($db, $id, $profile, $fields);
+    }
+
+    private static function write(mysqli $db, int $id, string $profile, array $fields): void
+    {
         $stmt = $db->prepare('INSERT INTO media_details (libro_id, profile, fields_json) VALUES (?, ?, ?)
             ON DUPLICATE KEY UPDATE profile = VALUES(profile), fields_json = VALUES(fields_json)');
         $stmt->execute([$id, $profile, json_encode($fields, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)]);
+    }
+
+    /** Standard staff CSV only. An absent value never erases a manual edit. */
+    public static function importCell(mysqli $db, int $id, string $cell): void
+    {
+        if (trim($cell) === '') {
+            return;
+        }
+        $entry = json_decode($cell, true, 5, JSON_THROW_ON_ERROR);
+        $profile = $entry['profile'] ?? null;
+        $values = $entry['values'] ?? null;
+        if (!is_string($profile) || !isset(self::profiles()[$profile]) || !is_array($values)
+            || !SchemaInfo::hasTable($db, 'media_details')) {
+            throw new \InvalidArgumentException('media_details');
+        }
+        $definitions = self::definitions();
+        $fields = self::read($db, $id)['values'] ?? [];
+        foreach ($values as $key => $value) {
+            if (!is_string($key) || !isset($definitions[$key]) || !is_string($value) || mb_strlen($value) > self::limit($key)) {
+                throw new \InvalidArgumentException('media_details');
+            }
+            if (trim($value) !== '') {
+                $fields[$key] = trim($value);
+            }
+        }
+        self::write($db, $id, $profile, $fields);
     }
 
     public static function limit(string $key): int

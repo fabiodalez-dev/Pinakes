@@ -9655,5 +9655,17 @@
   "Metadati specialistici": "Métadonnées spécialisées",
   "Fumetto": "Bande dessinée",
   "Gioco da tavolo": "Jeu de société",
-  "Videogioco": "Jeu vidéo"
+  "Videogioco": "Jeu vidéo",
+  "Cerca nelle impostazioni": "Rechercher un réglage",
+  "Scorri tutto il catalogo in blocchi di 20": "Parcourir tout le catalogue par lots de 20",
+  "Pausa dopo il blocco": "Pause après ce lot",
+  "Riprendi": "Reprendre",
+  "Esporta tutti i risultati in CSV": "Exporter tous les résultats en CSV",
+  "Completa i dati mancanti dei titoli con ISBN o EAN": "Compléter les données des titres avec ISBN ou EAN",
+  "Indice della collana": "Index de la collection",
+  "Invia solo il nome della collana a Open Library. L’indice può essere parziale. Un salto di numerazione non prova che manchi un volume.": "Seul le nom de la collection est transmis à Open Library. L’index peut être partiel. Un saut de numérotation ne prouve pas qu’un volume manque.",
+  "Confronta con Open Library": "Comparer avec Open Library",
+  "Servizio non disponibile. Riprova più tardi.": "Service indisponible. Réessayez plus tard.",
+  "ISBN presente": "ISBN présent",
+  "Da verificare": "À vérifier"
 }

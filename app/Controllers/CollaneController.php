@@ -110,6 +110,9 @@ class CollaneController
         $relatedCollane = $seriesRepo->getRelatedSeries($collana);
         $books = $seriesRepo->getBooksForSeries($collana);
 
+        $indexRequested = $request->getMethod() === 'POST' && ($metaRow || $books);
+        $onlineIndex = $indexRequested ? \App\Services\SeriesIndex::lookup($collana, $books) : null;
+
         // Check if a multi-volume parent exists for this collana
         $hasParentWork = false;
         $bookIds = array_values(array_filter(array_map(static fn(array $row): int => (int) ($row['id'] ?? 0), $books)));

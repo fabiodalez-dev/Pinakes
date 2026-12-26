@@ -9655,5 +9655,17 @@
   "Metadati specialistici": "Metadati specialistici",
   "Fumetto": "Fumetto",
   "Gioco da tavolo": "Gioco da tavolo",
-  "Videogioco": "Videogioco"
+  "Videogioco": "Videogioco",
+  "Cerca nelle impostazioni": "Cerca nelle impostazioni",
+  "Scorri tutto il catalogo in blocchi di 20": "Scorri tutto il catalogo in blocchi di 20",
+  "Pausa dopo il blocco": "Pausa dopo il blocco",
+  "Riprendi": "Riprendi",
+  "Esporta tutti i risultati in CSV": "Esporta tutti i risultati in CSV",
+  "Completa i dati mancanti dei titoli con ISBN o EAN": "Completa i dati mancanti dei titoli con ISBN o EAN",
+  "Indice della collana": "Indice della collana",
+  "Invia solo il nome della collana a Open Library. L’indice può essere parziale. Un salto di numerazione non prova che manchi un volume.": "Invia solo il nome della collana a Open Library. L’indice può essere parziale. Un salto di numerazione non prova che manchi un volume.",
+  "Confronta con Open Library": "Confronta con Open Library",
+  "Servizio non disponibile. Riprova più tardi.": "Servizio non disponibile. Riprova più tardi.",
+  "ISBN presente": "ISBN presente",
+  "Da verificare": "Da verificare"
 }
