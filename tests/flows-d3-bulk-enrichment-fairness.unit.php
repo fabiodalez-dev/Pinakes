@@ -96,6 +96,21 @@ foreach ($longRequests as $label => $call) {
     }
 }
 $_SESSION = [];
+
+$other = hardeningSandboxConnect($sandbox['name']);
+try {
+    $acquired = $other->query("SELECT GET_LOCK(CONCAT('enrich:', MD5(DATABASE())), 0)")->fetch_row()[0];
+    $check((int) $acquired === 1, 'a concurrent worker acquired the batch lock');
+    $request = $factory->createServerRequest('POST', '/x');
+    $busy = $longRequests['bulk enrichment batch']($request);
+    $payload = json_decode((string) $busy->getBody(), true);
+    $check($busy->getStatusCode() === 409 && ($payload['success'] ?? null) === false && !empty($payload['error']),
+        'the operator gets a conflict while another worker is running');
+} finally {
+    $other->close();
+}
+$check($longRequests['bulk enrichment batch']($request)->getStatusCode() === 200, 'the operator can retry after the worker finishes');
+
 // The endpoints above arm their own set_time_limit(); it must not cut this
 // script short. Sessions are done: stop buffering the output.
 set_time_limit(0);

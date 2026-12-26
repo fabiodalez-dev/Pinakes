@@ -276,6 +276,10 @@ document.getElementById('btn-enrich-now').addEventListener('click', async functi
                 method: 'POST', headers: {'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest'}, body
             });
             const data = await response.json();
+            if (response.status === 409 && data.error) {
+                window.SwalApp.info(undefined, data.error);
+                break;
+            }
             if (!data.success || !data.results) {
                 window.SwalApp.error(undefined, data.error || <?= json_encode(__("Errore durante l'arricchimento"), JSON_HEX_TAG) ?>);
                 break;

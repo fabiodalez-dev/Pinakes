@@ -234,6 +234,7 @@ final class StaffContentOpenApi
                     ])),
                 ])],
                 '/staff/enrich/batch' => ['post' => O::op($t, 'staffEnrichBatch', 'Enrich the next 20 titles now (synchronous; 1 per 2 minutes)', [
+                    '409' => O::err('`conflict` when another enrichment batch is running.'),
                     '200' => O::ok('Batch result.', O::object([
                         'processed' => ['type' => 'integer'], 'enriched' => ['type' => 'integer'], 'not_found' => ['type' => 'integer'],
                         'skipped' => ['type' => 'integer'], 'errors' => ['type' => 'integer'],

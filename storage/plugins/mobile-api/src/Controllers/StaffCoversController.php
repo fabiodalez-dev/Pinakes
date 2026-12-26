@@ -141,6 +141,9 @@ final class StaffCoversController
                 new SlimResponse(),
                 $db
             ));
+            if ($outcome->status === 409) {
+                return ResponseEnvelope::error($response, 'conflict', (string) $outcome->json['error'], 409);
+            }
             $results = is_array($outcome->json['results'] ?? null) ? $outcome->json['results'] : null;
             if ($outcome->status !== 200 || $results === null) {
                 return ResponseEnvelope::error($response, 'internal_error', (string) ($outcome->json['error'] ?? __('Errore interno.')), 500);

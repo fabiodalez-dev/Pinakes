@@ -72,6 +72,12 @@ class BulkEnrichController
                 'success' => true,
                 'results' => $results,
             ], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG));
+        } catch (\App\Services\EnrichmentBusy) {
+            $response->getBody()->write(json_encode([
+                'success' => false,
+                'error' => __('È già in corso un arricchimento. Riprova tra poco.'),
+            ], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG));
+            return $response->withHeader('Content-Type', 'application/json')->withStatus(409);
         } catch (\Throwable $e) {
             // Log full details server-side; never leak raw exception messages
             // (may contain DB schema hints, paths, credentials, stack traces).

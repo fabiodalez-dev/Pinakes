@@ -868,9 +868,12 @@ class BulkEnrichmentService
         // Cron and manual passes share providers and cursors. A second
         // process must not start another batch on the same records.
         $key = "CONCAT('enrich:', MD5(DATABASE()))";
-        $locked = (int) $this->db->query("SELECT GET_LOCK($key, 0)")->fetch_row()[0];
-        if ($locked !== 1) {
-            throw new \RuntimeException('Enrichment already running');
+        $locked = $this->db->query("SELECT GET_LOCK($key, 0)")->fetch_row()[0];
+        if ($locked === null) {
+            throw new \RuntimeException('Could not acquire enrichment lock');
+        }
+        if ((int) $locked !== 1) {
+            throw new EnrichmentBusy('Enrichment already running');
         }
         try {
             if ($after !== null && $operator > 0 && \App\Support\SchemaInfo::hasTable($this->db, 'enrichment_progress')) {
