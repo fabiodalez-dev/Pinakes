@@ -68,28 +68,33 @@ final class DbcCatalogue
             return null;
         }
         foreach ($works as $work) {
-            $edition = $work['manifestations']['mostRelevant'] ?? [];
-            $title = self::plain($edition['titles']['main'] ?? null);
-            if ($title === '' || !is_array($edition['identifiers'] ?? null)) {
+            $editions = $work['manifestations']['mostRelevant'] ?? null;
+            if (!is_array($editions) || !array_is_list($editions)) {
                 continue;
             }
-            foreach ($edition['identifiers'] as $identifier) {
-                if (!str_starts_with(strtoupper(self::plain($identifier['type'] ?? null)), 'ISBN')) {
+            foreach ($editions as $edition) {
+                $title = self::plain($edition['titles']['main'] ?? null);
+                if ($title === '' || !is_array($edition['identifiers'] ?? null)) {
                     continue;
                 }
-                $code = IsbnFormatter::bookVariants(self::plain($identifier['value'] ?? null));
-                if (($code['isbn13'] ?? null) !== $wanted) {
-                    continue;
+                foreach ($edition['identifiers'] as $identifier) {
+                    if (!str_starts_with(strtoupper(self::plain($identifier['type'] ?? null)), 'ISBN')) {
+                        continue;
+                    }
+                    $code = IsbnFormatter::bookVariants(self::plain($identifier['value'] ?? null));
+                    if (($code['isbn13'] ?? null) !== $wanted) {
+                        continue;
+                    }
+                    $authors = is_array($work['creators'] ?? null) ? array_column($work['creators'], 'display') : [];
+                    $year = self::plain($edition['edition']['publicationYear']['display'] ?? null);
+                    return array_filter([
+                        'title' => $title, 'isbn13' => $wanted,
+                        'authors' => array_values(array_filter(array_map(self::plain(...), $authors))),
+                        'description' => self::plain($edition['abstract'] ?? null),
+                        'publisher' => self::plain($edition['publisher'] ?? null),
+                        'year' => preg_match('/^[12]\d{3}$/D', $year) ? $year : null,
+                    ]);
                 }
-                $authors = is_array($work['creators'] ?? null) ? array_column($work['creators'], 'display') : [];
-                $year = self::plain($edition['edition']['publicationYear']['display'] ?? null);
-                return array_filter([
-                    'title' => $title, 'isbn13' => $wanted,
-                    'authors' => array_values(array_filter(array_map(self::plain(...), $authors))),
-                    'description' => self::plain($edition['abstract'] ?? null),
-                    'publisher' => self::plain($edition['publisher'] ?? null),
-                    'year' => preg_match('/^[12]\d{3}$/D', $year) ? $year : null,
-                ]);
             }
         }
         return null;

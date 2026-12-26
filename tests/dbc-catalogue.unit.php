@@ -12,7 +12,10 @@ $edition = [
     'abstract' => ['<b>Tekst</b>'],
     'edition' => ['publicationYear' => ['display' => '1997']],
 ];
-$work = ['manifestations' => ['mostRelevant' => $edition], 'creators' => [['display' => 'Forfatter']]];
+$work = ['manifestations' => ['mostRelevant' => [
+    null, ['titles' => ['main' => ['Wrong edition']], 'identifiers' => [['type' => 'ISBN', 'value' => '9780007348183']]],
+    $edition,
+]], 'creators' => [['display' => 'Forfatter']]];
 $payload = ['data' => ['search' => ['works' => [[], $work]]]];
 $record = DbcCatalogue::matchEdition($payload, '0306406152');
 if (($record['title'] ?? null) !== 'Eksempel' || $record['authors'] !== ['Forfatter']

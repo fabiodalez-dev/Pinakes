@@ -1292,7 +1292,7 @@ class ArchivesPlugin
         // (beside dc.xml, ead.xml…), which is fr_FR's localised base too, so
         // the bases are de-duplicated: FastRoute refuses a route registered twice.
         $documentBases = ['/archives' => true, '/archive' => true];
-        foreach (['it_IT', 'en_US', 'de_DE', 'fr_FR', 'da_DK'] as $locale) {
+        foreach (['it_IT', 'en_US', 'de_DE', 'fr_FR', 'da_DK', 'ru_RU'] as $locale) {
             $base = $publicRouteFor($locale);
             if (!empty($base) && $base !== '/archive') {
                 $app->get($base, $publicIndex);

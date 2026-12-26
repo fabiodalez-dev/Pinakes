@@ -749,6 +749,7 @@ class LibriController
         // Variables are available in the template scope via require
         $setIsbnAvailable = \App\Support\SharedIsbn::available($db);
         $showDetails = \App\Support\SchemaInfo::hasTable($db, 'media_details');
+        $seriesProposal = \App\Services\SeriesIndex::proposal($db, (int) filter_var($request->getQueryParams()['series_gap'] ?? 0, FILTER_VALIDATE_INT));
         require __DIR__ . '/../Views/libri/crea_libro.php';
         $content = ob_get_clean();
         ob_start();
@@ -1774,7 +1775,7 @@ class LibriController
         // Variables are available in the template scope via require
         $setIsbnAvailable = \App\Support\SharedIsbn::available($db);
         $showDetails = \App\Support\SchemaInfo::hasTable($db, 'media_details');
-        $details = \App\Support\MediaDetails::read($db, $id);
+        $details = \App\Support\MediaDetails::read($db, $id, false, $libro['tipo_media'] ?? null);
         require __DIR__ . '/../Views/libri/modifica_libro.php';
         $content = ob_get_clean();
         ob_start();
@@ -3896,7 +3897,7 @@ class LibriController
                 }
                 if ($exportsDetails) {
                     $row[] = empty($libro['md_profile']) ? '' : json_encode([
-                        'profile' => $libro['md_profile'],
+                        'profile' => \App\Support\MediaDetails::effectiveProfile($libro['md_profile'], $libro['tipo_media'] ?? null),
                         'values' => json_decode($libro['md_fields'], true, 5, JSON_THROW_ON_ERROR),
                     ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
                 }

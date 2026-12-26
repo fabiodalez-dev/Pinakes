@@ -137,6 +137,26 @@ ob_start();
     </div>
 </section>
 
+<?php if (!empty($_SESSION['user']['id'])): ?>
+<div class="pk-wrap">
+  <details class="pk-save-query">
+    <summary><?= __('Salva ricerca') ?></summary>
+    <form method="post" action="<?= htmlspecialchars(url('/api/user/reader-items'), ENT_QUOTES, 'UTF-8') ?>">
+      <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(\App\Support\Csrf::ensureToken(), ENT_QUOTES, 'UTF-8') ?>">
+      <input type="hidden" name="kind" value="search">
+      <input type="hidden" name="value">
+      <input type="text" name="label" aria-label="<?= htmlspecialchars(__('Nome'), ENT_QUOTES, 'UTF-8') ?>" maxlength="160" required placeholder="<?= htmlspecialchars(__('Nome'), ENT_QUOTES, 'UTF-8') ?>">
+      <button class="pk-btn pk-btn--ghost" type="submit"><?= __('Salva') ?></button>
+    </form>
+  </details>
+</div>
+<script<?= csp_nonce_attr() ?>>
+document.querySelector('.pk-save-query form').addEventListener('submit', function () {
+  this.elements.value.value = location.search.slice(1) || 'sort=recent';
+});
+</script>
+<?php endif; ?>
+
 <!-- Main Content -->
 <section class="pk-catalog">
     <div class="pk-wrap">

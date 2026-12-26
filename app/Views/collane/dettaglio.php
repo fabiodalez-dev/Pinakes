@@ -221,7 +221,24 @@ unset($workspaceHeader);
               <?php if ($entry['book']): ?>
                 <a class="text-green-800" href="<?= htmlspecialchars(url('/admin/books/' . (int) $entry['book']), ENT_QUOTES, 'UTF-8') ?>"><?= __('ISBN presente') ?></a>
               <?php else: ?>
-                <span><?= __('Da verificare') ?><?= $entry['candidates'] ? ' · ' . HtmlHelper::e(implode(', ', $entry['candidates'])) : '' ?></span>
+                <?php $review = $reviews[$key][$entry['work']] ?? [];
+                    $choices = ['clear' => __('Da verificare'), 'missing' => __('Mancante confermato'),
+                        'other' => __('Altra edizione'), 'ignore' => __('Ignora')]; ?>
+                <form method="post" class="flex flex-wrap gap-2 items-center" action="<?= htmlspecialchars(url('/admin/series/detail') . '?nome=' . rawurlencode($collana) . '#series-index', ENT_QUOTES, 'UTF-8') ?>">
+                  <input type="hidden" name="csrf_token" value="<?= HtmlHelper::e($csrfToken) ?>">
+                  <input type="hidden" name="work" value="<?= HtmlHelper::e($entry['work']) ?>">
+                  <input type="hidden" name="provider" value="<?= HtmlHelper::e((string) $key) ?>">
+                  <?php if ($entry['candidates']): ?><small><?= HtmlHelper::e(implode(', ', $entry['candidates'])) ?></small><?php endif; ?>
+                  <select class="form-input" name="decision" aria-label="<?= HtmlHelper::e($entry['title']) ?>">
+                    <?php foreach ($choices as $value => $text): ?>
+                      <option value="<?= $value ?>" <?= ($review['decision'] ?? 'clear') === $value ? 'selected' : '' ?>><?= HtmlHelper::e($text) ?></option>
+                    <?php endforeach; ?>
+                  </select>
+                  <button type="submit" class="underline"><?= __('Salva') ?></button>
+                  <?php if (!empty($canRequest) && ($review['decision'] ?? '') === 'missing'): ?>
+                    <a class="underline" href="<?= htmlspecialchars(url('/admin/books/create') . '?series_gap=' . (int) $review['id'], ENT_QUOTES, 'UTF-8') ?>"><?= __('Desiderata') ?></a>
+                  <?php endif; ?>
+                </form>
               <?php endif; ?>
             </li>
           <?php endforeach; ?>

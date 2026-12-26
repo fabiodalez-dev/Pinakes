@@ -26,11 +26,7 @@ if (preg_match('/^[A-Za-z0-9_]+$/', $sandbox) !== 1 || $sandbox === $current) {
     exit(1);
 }
 
-// Until the version bump the file waits in migrations/pending/.
 $file = $root . '/installer/database/migrations/migrate_0.9.10.sql';
-if (!is_file($file)) {
-    $file = $root . '/installer/database/migrations/pending/migrate_0.9.10.sql';
-}
 $migration = (string) file_get_contents($file);
 $schema = (string) file_get_contents($root . '/installer/database/schema.sql');
 if ($migration === '' || preg_match('/CREATE TABLE `libri` \(.*?\) ENGINE=InnoDB[^;]*;/s', $schema, $m) !== 1) {
@@ -47,6 +43,9 @@ $t->onCleanup(static function () use ($db, $sandbox, $current): void {
     $db->query('DROP TEMPORARY TABLE IF EXISTS `languages`');
     $db->query('DROP TABLE IF EXISTS `publisher_profiles`');
     $db->query('DROP TABLE IF EXISTS `media_details`');
+    $db->query('DROP TABLE IF EXISTS `series_reviews`');
+    $db->query('DROP TABLE IF EXISTS `reader_items`');
+    $db->query('DROP TABLE IF EXISTS `enrichment_progress`');
     $db->query('DROP TABLE IF EXISTS `reader_journal`');
     $db->query('DROP TABLE IF EXISTS `libri`');
     $db->select_db($current);
@@ -151,11 +150,34 @@ try {
 } catch (InvalidArgumentException $e) {
     $t->check(App\Support\MediaDetails::read($db, $oldId) === $saved, 'unknown keys rejected without writes');
 }
+$multiline = str_repeat("é\r\n", 1999) . 'ab';
+App\Support\MediaDetails::save($db, $oldId, ['details_profile' => 'L', 'details_fields' => ['indice' => $multiline]]);
+$t->check(App\Support\MediaDetails::read($db, $oldId)['values']['indice'] === str_replace("\r", '', $multiline), 'full-length multiline index is preserved');
+try {
+    App\Support\MediaDetails::save($db, $oldId, ['details_profile' => 'L', 'details_fields' => ['indice' => $multiline . 'c']]);
+    $t->check(false, 'oversize field rejected');
+} catch (InvalidArgumentException $e) {
+    $t->check(mb_strlen(App\Support\MediaDetails::read($db, $oldId)['values']['indice']) === 4000, 'oversize field does not replace existing text');
+}
+
+$t->section('reader lists, saved searches and quotations');
+$items = new App\Services\ReaderItems($db, 1);
+$stranger = new App\Services\ReaderItems($db, 2);
+$list = ['kind' => 'list', 'book' => $oldId, 'label' => 'List'];
+$t->check($items->submit($list) && $items->submit($list) && count($items->entries()) === 1, 'adding the same title twice creates a single entry');
+$itemId = $items->entries()[0]['id'];
+$t->check(!$stranger->entries() && !$stranger->submit(['remove' => $itemId]), 'only the owner can see and remove an item');
+$t->check($items->submit(['remove' => $itemId]) && !$items->entries(), 'owner removes an item');
+$search = ['kind' => 'search', 'label' => 'Search'];
+$t->check(!$items->submit($search + ['value' => 'redirect=https://example.com']), 'a redirect is not a saved search');
+$t->check($items->submit($search + ['value' => 'q=Eco&redirect=other']) && $items->entries()[0]['value_text'] === 'q=Eco', 'only public filters survive');
+$t->check($items->submit(['kind' => 'quote', 'value' => $multiline] + $list) && !$stranger->entries(), 'private multiline quotation');
 $t->section('reader journal');
 $reader = new App\Services\ReaderJournal($db, 1);
 $other = new App\Services\ReaderJournal($db, 2);
 $entry = ['book' => $oldId, 'session' => 1, 'state' => 'reading', 'unit' => 'pages', 'progress' => '33', 'note' => 'private'];
 $t->check($reader->save($entry), 'page 33 without a total');
+$t->check($reader->save(['note' => $multiline] + $entry) && $reader->entries()[0]['note'] === str_replace("\r", '', $multiline), 'full-length multiline note');
 $t->check(!$other->entries(), 'notes never cross readers');
 $t->check(!$reader->save(['unit' => 'percent', 'progress' => '101'] + $entry), 'percentage limited to 100');
 $db->query("UPDATE libri SET numero_pagine = 170 WHERE id = {$oldId} AND deleted_at IS NULL");

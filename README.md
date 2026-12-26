@@ -25,11 +25,13 @@ Pinakes is a self-hosted, full-featured ILS for schools, municipalities, and pri
 [![Documentation](https://img.shields.io/badge/Documentazione-Docsify-4285f4?style=for-the-badge&logo=readthedocs&logoColor=white)](https://fabiodalez-dev.github.io/Pinakes/)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/fabiodalez)
 
-## What's New in v0.9.9
+## What's New in v0.9.10
 
-**The books list filters reach the Android app.** The staff area of the app filters the book list by status, by wanted titles and by supplier, like the admin books list, through Mobile API 1.13.0 ([#567](https://github.com/fabiodalez-dev/Pinakes/pull/567)). Each row shows the status of the book. Pinakes Android 1.16.0 uses the new filters; older app versions keep working as before.
+**Browse the shelves and keep a private reading journal.** Search by series, role or branch. Save a search, group titles in lists and keep quotations with your reading history. Mark a page even when the book has no page count.
 
-**Before you update.** No migration and no new setting. The full list is in [CHANGELOG.md](CHANGELOG.md).
+**For staff.** Catalogue a set with a shared ISBN, compare a series with Open Library and resume an interrupted metadata pass. Loan statistics count handovers and show all twelve months. External sign-in through OpenID Connect is optional.
+
+**Before you update.** Back up the database and uploaded files. The updater runs `migrate_0.9.10.sql`. See the [upgrade notes](CHANGELOG.md#0910) for language and provider requirements.
 
 ---
 
@@ -65,13 +67,13 @@ For catalogue sources see [QNAP and SRU](storage/plugins/z39-server/README.md) a
 
 Highlights of the two releases before the current one are below; the README never lists more than the last three versions. The full version-by-version history lives in **[CHANGELOG.md](CHANGELOG.md)**.
 
+### v0.9.9
+
+**Staff book filters on Android.** Mobile API 1.13.0 adds status and wanted-title filters and returns the status of each book. Pinakes Android 1.16.0 uses them alongside the supplier filter ([#567](https://github.com/fabiodalez-dev/Pinakes/pull/567)). No migration.
+
 ### v0.9.8
 
 **Security updates, and a books list you can shape.** Guzzle, Slim and four other libraries fix the December advisories ([#563](https://github.com/fabiodalez-dev/Pinakes/pull/563)), receipts no longer let TCPDF fetch a remote logo itself, wanted titles get a badge and a filter in the admin books list with a Columns menu ([#558](https://github.com/fabiodalez-dev/Pinakes/issues/558)), and events on MariaDB save without a time ([#564](https://github.com/fabiodalez-dev/Pinakes/pull/564)). No migration; details in **[CHANGELOG.md](CHANGELOG.md)**.
-
-### v0.9.7
-
-**A review of every application flow, end to end** ([#552](https://github.com/fabiodalez-dev/Pinakes/pull/552)): private mode no longer reveals a book's title, suspending an account signs it out everywhere, loan limits hold under concurrent requests and a failed update rolls back plugins too. New "Loans on own account" permission ([#555](https://github.com/fabiodalez-dev/Pinakes/issues/555)), a pager above the admin lists ([#544](https://github.com/fabiodalez-dev/Pinakes/issues/544)), safer CSV and LibraryThing imports. Migrations `migrate_0.9.7-beta.2.sql` and `migrate_0.9.7-beta.3.sql`; upgrade notes in **[CHANGELOG.md](CHANGELOG.md)**.
 
 Older releases are in **[CHANGELOG.md](CHANGELOG.md)**.
 

@@ -49,6 +49,63 @@ final class SeriesIndex
         return is_array($result) ? self::compare($name, $result, $books) : null;
     }
 
+    /** A decision always refers to a provider work in the chosen series. */
+    public static function review(\mysqli $db, int $series, array $groups, array $post): array
+    {
+        if ($series < 1 || !\App\Support\SchemaInfo::hasTable($db, 'series_reviews')) {
+            return [];
+        }
+        foreach ($groups as $key => $entries) {
+            if (($post['provider'] ?? null) !== $key) {
+                continue;
+            }
+            foreach ($entries as $entry) {
+                if ($entry['book'] || ($post['work'] ?? null) !== $entry['work']) {
+                    continue;
+                }
+                $decision = $post['decision'] ?? '';
+                if (in_array($decision, ['other', 'missing', 'ignore'], true)) {
+                    $stmt = $db->prepare('INSERT INTO series_reviews (collana_id, series_key, work_key, title, position_label, decision)
+                        VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE decision = VALUES(decision),
+                        title = VALUES(title), position_label = VALUES(position_label)');
+                    $stmt->execute([$series, $key, $entry['work'], mb_substr($entry['title'], 0, 500),
+                        mb_substr($entry['position'], 0, 50), $decision]);
+                } elseif ($decision === 'clear') {
+                    $db->prepare('DELETE FROM series_reviews WHERE collana_id = ? AND series_key = ? AND work_key = ?')
+                        ->execute([$series, $key, $entry['work']]);
+                }
+            }
+        }
+        $stmt = $db->prepare('SELECT * FROM series_reviews WHERE collana_id = ?');
+        $stmt->execute([$series]);
+        $result = [];
+        foreach ($stmt->get_result() as $row) {
+            $result[$row['series_key']][$row['work_key']] = $row;
+        }
+        return $result;
+    }
+
+    public static function canRequest(\mysqli $db): bool
+    {
+        return \App\Support\BookVisibility::hasDesiderata($db)
+            && (bool) $db->query("SELECT 1 FROM plugins WHERE name='desiderata' AND is_active=1")->fetch_row();
+    }
+
+    /** Prefill the staff form only. The operator must explicitly submit it. */
+    public static function proposal(\mysqli $db, int $id): array
+    {
+        if ($id < 1 || !self::canRequest($db) || !\App\Support\SchemaInfo::hasTable($db, 'series_reviews')) {
+            return [];
+        }
+        $stmt = $db->prepare("SELECT r.title AS titolo, r.position_label AS numero_serie, c.nome AS collana
+            FROM series_reviews r JOIN collane c ON c.id = r.collana_id
+            WHERE r.id = ? AND r.decision = 'missing' AND NOT EXISTS
+                (SELECT 1 FROM libri l WHERE l.titolo = r.title AND l.deleted_at IS NULL)");
+        $stmt->execute([$id]);
+        $record = $stmt->get_result()->fetch_assoc();
+        return $record ? $record + ['is_desiderata' => 1] : [];
+    }
+
     public static function compare(string $name, array $docs, array $books): array
     {
         $owned = [];

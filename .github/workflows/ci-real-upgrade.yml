@@ -28,7 +28,15 @@ concurrency:
 
 jobs:
   emeroteca-412:
-    name: Emeroteca 412 — previous release upgraded through the admin UI
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - baseline: '0.7.83'
+            label: Emeroteca 412 — previous release upgraded through the admin UI
+          - baseline: '0.9.9'
+            label: Catalogue — upgrade from 0.9.9 through the admin UI
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
@@ -51,7 +59,7 @@ jobs:
           - 8025:8025
 
     env:
-      BASELINE_VERSION: '0.7.83'
+      BASELINE_VERSION: ${{ matrix.baseline }}
       E2E_ADMIN_EMAIL: admin@pinakes.test
       E2E_ADMIN_PASS: Test1234!
       E2E_DB_HOST: 127.0.0.1
@@ -303,7 +311,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: real-upgrade-${{ github.run_id }}
+          name: real-upgrade-${{ github.run_id }}-${{ matrix.baseline }}
           path: |
             test-results/
             playwright-report/

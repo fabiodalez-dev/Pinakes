@@ -51,7 +51,7 @@ unset($workspaceHeader);
     <!-- Main Form -->
     <?php
       $mode = 'create';
-      $book = [
+      $book = ($seriesProposal ?? []) + [
         'stato' => 'Disponibile',
         'copie_totali' => 1,
         'copie_disponibili' => 1,

@@ -14,6 +14,12 @@ use App\Support\ContributorRoles;
 $tabs = CatalogDirectory::labels();
 $title = $tabs[$directory];
 $catalogPageStyles = true;
+$alphabet = range('A', 'Z');
+if (\App\Support\I18n::getLocale() === 'ru_RU') {
+    $alphabet = array_merge(mb_str_split('АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ'), $alphabet);
+} elseif (\App\Support\I18n::getLocale() === 'da_DK') {
+    $alphabet = array_merge($alphabet, ['Æ', 'Ø', 'Å']);
+}
 $catalogLink = url(route_path('catalog'));
 $seoCanonical = absoluteUrl(route_path('catalog')) . '?' . http_build_query(array_filter([
     'browse' => $directory, 'initial' => $initial, 'page' => $page > 1 ? $page : null,
@@ -45,7 +51,7 @@ ob_start();
         </form>
     </div>
     <div class="pk-dir-letters">
-        <?php foreach (array_merge([''], range('A', 'Z')) as $letter): ?>
+        <?php foreach (array_merge([''], $alphabet) as $letter): ?>
             <a href="<?= $href(['initial' => $letter]) ?>" <?= $letter === $initial ? 'aria-current="true"' : '' ?>><?= $escape($letter ?: __('Tutti')) ?></a>
         <?php endforeach; ?>
     </div>
@@ -71,7 +77,7 @@ ob_start();
             <a class="pk-dir-entry" href="<?= $escape($link) ?>">
                 <span class="pk-dir-icon pk-dir-<?= $escape($directory) ?>" aria-hidden="true">
                     <?php if ($src !== ''): ?><img alt="" src="<?= $escape($src) ?>" loading="lazy">
-                    <?php else: ?><?= $escape(mb_strtoupper(mb_substr($label, 0, 1))) ?><?php endif; ?>
+                    <?php else: ?><?= $escape(mb_strtoupper(mb_substr((string) $item['sort_name'], 0, 1))) ?><?php endif; ?>
                 </span>
                 <span><strong><?= $escape($label) ?></strong>
                     <small><?= $count ?> <?= $escape(__n('libro', 'libri', $count)) ?><?= $credits ? ' · ' . $escape(implode(', ', $credits)) : '' ?></small>

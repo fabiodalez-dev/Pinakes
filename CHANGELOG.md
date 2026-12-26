@@ -2,6 +2,28 @@
 
 Full version-by-version history for Pinakes. The README shows only the last three releases; everything older lives here.
 
+## [0.9.10]
+
+### Catalogue and circulation
+
+- Browse an adjustable shelf with uncropped covers, search directories for authors, publishers and series, and follow related volumes. The catalogue accepts `series:`, `role:` and `branch:` filters. ISBN lookup also works before indexing.
+- Keep lists, saved searches, quotations and rereading sessions in the reader dashboard. Progress can use pages, minutes or a percentage. A page number works without a known total.
+- Share a set ISBN across volumes while keeping individual ISBNs unique (#427). Preserve volume labels such as “Special” and “12bis” when creating a parent work (#594).
+- Count loans on handover, exclude unfulfilled requests and show twelve calendar months including empty months (#592, #593).
+- Edit specialist fields for eight material profiles and exchange them in the staff CSV. The public record omits serial numbers. Publishers can have a public description and logo.
+- Compare a series with Open Library, record staff decisions and prefill a wanted title when Desiderata is active. Coverage varies by series and edition. Missing matches require review.
+- Resume bulk enrichment after reloading the page and download a report. Manual and scheduled passes share a lock. A lookup cannot replace data entered while the provider was responding.
+
+### Integrations and maintenance
+
+- Optional OpenID Connect sign-in (#98), Danish DBC lookup with institutional access (#52), and SRU setup guidance for QNAP (#57). Search settings by section.
+- Add a Russian installer, routes and initial content with a partial dictionary contributed by [perchik08](https://github.com/perchik08/Pinakes/tree/bf6e21983c4261ce7ef12f77b68f4b4320a0dca8) (#476). Some strings use English pending translation.
+- Include import and export fixes (#571, #588), author filtering (#572), session configuration cleanup (#573), scraper and cover changes (#574, #589), the selector parser update (#570) and Carbon 3.17.0.
+
+### Upgrade
+
+Back up the database and uploads first. The updater applies `migrate_0.9.10.sql` for the set identifier, reading history, private items, media fields, publisher profiles, series decisions and enrichment checkpoints. Existing installations retain their language settings. Russian is initially inactive on upgrade. Configure external providers only if needed. Keep staff exports private as they can include serial numbers.
+
 ## [0.9.9]
 
 The Android app's staff book list gets the filters of the web books list. No migration.

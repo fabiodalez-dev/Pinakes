@@ -831,7 +831,7 @@ final class MobileModule
         require_once __DIR__ . '/../Support/CodeLists.php';
         $raw = mb_strtolower(trim($value));
         $codes = [$raw, \App\Plugins\Emeroteca\Support\CodeLists::terminologyCode($raw)];
-        foreach (['it_IT', 'en_US', 'de_DE', 'fr_FR', 'da_DK'] as $locale) {
+        foreach (['it_IT', 'en_US', 'de_DE', 'fr_FR', 'da_DK', 'ru_RU'] as $locale) {
             foreach (\App\Plugins\Emeroteca\Support\CodeLists::languages($locale) as $code => $name) {
                 if (mb_strtolower($name) === $raw) { $codes[] = $code; }
             }

@@ -940,7 +940,7 @@ class FrontendController
         // Older cached entries carry only the primary series.
         $collana = trim((string) ($book['collana'] ?? ''));
 
-        $specialist = \App\Support\MediaDetails::read($db, $book_id, true);
+        $specialist = \App\Support\MediaDetails::read($db, $book_id, true, $book['tipo_media'] ?? null);
         $journalAvailable = !empty($_SESSION['user']['id']) && \App\Support\SchemaInfo::hasTable($db, 'reader_journal');
         $seriesGroups = $detail['seriesGroups'] ?? ($seriesBooks ? [$collana => $seriesBooks] : []);
 

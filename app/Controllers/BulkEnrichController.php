@@ -19,6 +19,7 @@ class BulkEnrichController
         $service = new BulkEnrichmentService($db);
         $stats = $service->getStats();
         $counts = $service->pendingCounts();
+        $checkpoints = BulkEnrichmentService::checkpoints($db, (int) ($_SESSION['user']['id'] ?? 0));
         $enabled = $service->isEnabled();
 
         $pageTitle = __('Arricchimento Massivo');
@@ -64,7 +65,7 @@ class BulkEnrichController
 
         try {
             $service = new BulkEnrichmentService($db, null, null, $field);
-            $results = $service->enrichBatch(20, null, $after);
+            $results = $service->enrichBatch(20, null, $after, (int) ($_SESSION['user']['id'] ?? 0));
             $results['pending'] = $service->pendingCounts();
 
             $response->getBody()->write(json_encode([

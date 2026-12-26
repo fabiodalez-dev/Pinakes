@@ -112,6 +112,8 @@ class CollaneController
 
         $indexRequested = $request->getMethod() === 'POST' && ($metaRow || $books);
         $onlineIndex = $indexRequested ? \App\Services\SeriesIndex::lookup($collana, $books) : null;
+        $reviews = $onlineIndex ? \App\Services\SeriesIndex::review($db, (int) ($metaRow['id'] ?? 0), $onlineIndex, (array) $request->getParsedBody()) : [];
+        $canRequest = $reviews && \App\Services\SeriesIndex::canRequest($db);
 
         // Check if a multi-volume parent exists for this collana
         $hasParentWork = false;

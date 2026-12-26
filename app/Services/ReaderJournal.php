@@ -57,6 +57,9 @@ final class ReaderJournal
         $unit = $input['unit'] ?? '';
         $state = $input['state'] ?? '';
         $note = $input['note'] ?? '';
+        if (is_string($note)) {
+            $note = str_replace(["\r\n", "\r"], "\n", $note);
+        }
         $raw = $input['progress'] ?? '';
         $value = $raw === '' ? null : filter_var($raw, FILTER_VALIDATE_INT);
         if ($this->reader < 1 || !$book || $book < 1 || !$session || $session < 1

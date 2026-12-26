@@ -822,7 +822,48 @@ class BulkEnrichmentService
         $insert->close();
     }
 
-    public function enrichBatch(int $limit = 20, ?callable $onProgress = null, ?int $after = null): array
+    /** Checkpoints contain only IDs, status and changed field names. */
+    public static function checkpoints(mysqli $db, int $operator): array
+    {
+        if ($operator < 1 || !\App\Support\SchemaInfo::hasTable($db, 'enrichment_progress')) {
+            return [];
+        }
+        $stmt = $db->prepare('SELECT target, COUNT(*) AS done FROM enrichment_progress WHERE utente_id = ? GROUP BY target');
+        $stmt->execute([$operator]);
+        return array_column($stmt->get_result()->fetch_all(MYSQLI_ASSOC), 'done', 'target');
+    }
+
+    private function resumeBatch(int $limit, int $operator, int $after): array
+    {
+        $stmt = $this->db->prepare('SELECT result FROM enrichment_progress
+            WHERE utente_id = ? AND target = ? AND libro_id > ? ORDER BY libro_id LIMIT 200');
+        $stmt->execute([$operator, $this->target, $after]);
+        $rows = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+        // Replay acknowledged and interrupted work into the browser CSV
+        // before asking a provider for another book.
+        if ($rows) {
+            $details = array_map(static fn(array $row) => json_decode($row['result'], true, 8, JSON_THROW_ON_ERROR), $rows);
+            $counts = array_count_values(array_column($details, 'status'));
+            return ['processed' => count($rows), 'details' => $details, 'more' => true,
+                'enriched' => $counts['enriched'] ?? 0, 'not_found' => $counts['not_found'] ?? 0,
+                'errors' => $counts['error'] ?? 0, 'skipped' => $counts['skipped'] ?? 0];
+        }
+        $save = $this->db->prepare('INSERT INTO enrichment_progress (utente_id, target, libro_id, result) VALUES (?, ?, ?, ?)');
+        $progress = function (int $index, int $total, array $result) use ($save, $operator): void {
+            $safe = array_intersect_key($result, array_flip(['book_id', 'status', 'fields_updated']));
+            $save->execute([$operator, $this->target, $result['book_id'], json_encode($safe, JSON_THROW_ON_ERROR)]);
+        };
+        $batch = $this->processBatch($limit, $progress, $after);
+        // Only clear after the browser acknowledged the last nonempty response.
+        $batch['more'] = $batch['processed'] > 0;
+        if (!$batch['more']) {
+            $this->db->prepare('DELETE FROM enrichment_progress WHERE utente_id = ? AND target = ?')
+                ->execute([$operator, $this->target]);
+        }
+        return $batch;
+    }
+
+    public function enrichBatch(int $limit = 20, ?callable $onProgress = null, ?int $after = null, int $operator = 0): array
     {
         // Cron and manual passes share providers and cursors. A second
         // process must not start another batch on the same records.
@@ -832,6 +873,9 @@ class BulkEnrichmentService
             throw new \RuntimeException('Enrichment already running');
         }
         try {
+            if ($after !== null && $operator > 0 && \App\Support\SchemaInfo::hasTable($this->db, 'enrichment_progress')) {
+                return $this->resumeBatch($limit, $operator, $after);
+            }
             return $this->processBatch($limit, $onProgress, $after);
         } finally {
             $this->db->query("SELECT RELEASE_LOCK($key)");
@@ -857,6 +901,7 @@ class BulkEnrichmentService
             return $summary;
         }
 
+        $started = microtime(true);
         foreach ($pending as $index => $book) {
             $bookResult = $this->enrichBook($book['id']);
             $summary['processed']++;
@@ -885,6 +930,9 @@ class BulkEnrichmentService
 
             if ($onProgress !== null) {
                 $onProgress($index + 1, $total, $bookResult);
+                if ($after !== null && microtime(true) - $started >= 18) {
+                    break;
+                }
             }
 
             // Rate-limit: 1 second between requests to avoid hammering scraping

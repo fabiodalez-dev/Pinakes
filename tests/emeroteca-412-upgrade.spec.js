@@ -76,6 +76,21 @@ test('Emeroteca 412 real upgrade, phase from E2E_412_UPGRADE_PHASE', async ({ pa
     test.setTimeout(phase === 'upgrade' ? 600_000 : 60_000);
     await login(page);
 
+    if (process.env.BASELINE_VERSION === '0.9.9' && phase === 'prepare') {
+        expect(db("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='libri' AND column_name='isbn_set'")).toBe('0');
+        db("INSERT INTO libri(titolo,numero_pagine) VALUES('Upgrade 099 fixture',170)");
+        return;
+    }
+    if (process.env.BASELINE_VERSION === '0.9.9' && phase === 'verify') {
+        expect(JSON.parse(fs.readFileSync(path.join(process.env.E2E_INSTALL_ROOT, 'version.json'), 'utf8')).version).toBe(expectedAppVersion);
+        expect(db("SELECT numero_pagine FROM libri WHERE titolo='Upgrade 099 fixture' AND deleted_at IS NULL AND isbn_set IS NULL")).toBe('170');
+        expect(db("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('reader_journal','media_details','publisher_profiles','reader_items','enrichment_progress','series_reviews')")).toBe('6');
+        expect(db("SELECT COUNT(*) FROM languages WHERE code='ru_RU' AND is_active=0")).toBe('1');
+        await page.goto(BASE + '/admin/books');
+        await expect(page.locator('#search_text')).toBeVisible();
+        return;
+    }
+
     if (phase === 'prepare') {
         await activate(page);
         expect(db("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='emeroteca_contributi'")).toBe('0');

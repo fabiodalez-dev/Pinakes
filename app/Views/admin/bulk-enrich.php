@@ -231,14 +231,16 @@ const pause = document.getElementById('enrich-pause');
 const statusLine = document.getElementById('enrich-progress');
 const runText = document.getElementById('enrich-text');
 const normalLabel = runText.textContent;
+const checkpoints = <?= json_encode($checkpoints ?? [], JSON_HEX_TAG) ?>;
 let paused = false;
 let cursor = null;
 let scanSize = 0;
 let report = [];
 function resetPass() {
     cursor = null;
-    runText.textContent = normalLabel;
-    statusLine.textContent = '';
+    const done = allBooks.checked ? Number(checkpoints[field.value] || 0) : 0;
+    runText.textContent = done ? <?= json_encode(__('Riprendi'), JSON_HEX_TAG) ?> : normalLabel;
+    statusLine.textContent = done ? <?= json_encode(__('Elaborati'), JSON_HEX_TAG) ?> + ' ' + done : '';
 }
 field.addEventListener('change', resetPass);
 allBooks.addEventListener('change', resetPass);
@@ -259,7 +261,7 @@ document.getElementById('btn-enrich-now').addEventListener('click', async functi
     const icon = document.getElementById('enrich-icon');
     if (cursor === null) report = [];
     if (allBooks.checked && cursor === null) cursor = 0;
-    if (!report.length) scanSize = Number(field.selectedOptions[0].dataset.count);
+    if (!report.length) scanSize = Number(field.selectedOptions[0].dataset.count) + Number(checkpoints[field.value] || 0);
     this.disabled = field.disabled = allBooks.disabled = true;
     pause.hidden = !allBooks.checked;
     pause.disabled = paused = false;
@@ -289,7 +291,12 @@ document.getElementById('btn-enrich-now').addEventListener('click', async functi
                 document.querySelector('[data-pending="' + key + '"]').textContent = batch.pending[key];
             }
             statusLine.textContent = <?= json_encode(__('Elaborati'), JSON_HEX_TAG) ?> + ' ' + report.length + (allBooks.checked ? ' / ' + scanSize : '');
-            if (!allBooks.checked || batch.processed < 20 || report.length >= scanSize || !batch.pending[field.value]) {
+            if (allBooks.checked) checkpoints[field.value] = report.length;
+            if (!allBooks.checked || !(batch.more ?? (batch.processed === 20 && report.length < scanSize && batch.pending[field.value]))) {
+                if (allBooks.checked) {
+                    checkpoints[field.value] = 0;
+                    statusLine.textContent = <?= json_encode(__('Elaborati'), JSON_HEX_TAG) ?> + ' ' + report.length + ' / ' + report.length;
+                }
                 cursor = null;
                 break;
             }

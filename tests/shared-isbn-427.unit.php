@@ -225,7 +225,9 @@ foreach ([$x->isbn13(41), $x->isbn10(41)] as $term) {
 $misprint = substr($x->isbn13(42), 0, 12) . (((int) substr($x->isbn13(42), -1) + 5) % 10);
 $wrong = $x->book('Misprint', ['isbn_set' => $misprint]);
 $t->check($sruIds('=', $misprint) === [$wrong] && $browse($misprint) === [['value' => $misprint, 'frequency' => 1]], 'SRU: a set with a misprinted ISBN is found and browsed by it');
-$t->check(($browse($x->isbn10(42))[0]['value'] ?? '') !== $x->isbn10(42) && !str_contains((string) ($x->row($wrong)['search_index'] ?? ''), $x->isbn10(42)), 'and gets no ISBN-10 made up from it', json_encode($browse($x->isbn10(42))));
+// The ten digits can occur as the suffix of the misprint itself. Test whole terms.
+$indexTerms = explode(' ', (string) ($x->row($wrong)['search_index'] ?? ''));
+$t->check(in_array($misprint, $indexTerms, true) && ($browse($x->isbn10(42))[0]['value'] ?? '') !== $x->isbn10(42) && !in_array($x->isbn10(42), $indexTerms, true), 'and gets no ISBN-10 made up from it', json_encode($browse($x->isbn10(42))));
 if ($db->query("SHOW COLUMNS FROM libri LIKE 'is_desiderata'")->num_rows > 0) {
     $seen = $x->book('Seen', ['isbn13' => $x->isbn13(43)]);
     $x->book('Hidden', ['isbn_set' => $x->isbn13(43), 'is_desiderata' => 1]);

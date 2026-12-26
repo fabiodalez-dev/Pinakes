@@ -48,7 +48,7 @@ $seen = [];
             <option value="<?= $key ?>" <?= $entry['state'] === $key ? 'selected' : '' ?>><?= HtmlHelper::e($label) ?></option>
           <?php endforeach; ?></select>
         </label>
-        <label><?= __('Unità') ?>
+        <label><?= __('Unità di misura') ?>
           <select name="unit"><?php foreach ($units as $key => $label): ?>
             <option value="<?= $key ?>" <?= $unit === $key ? 'selected' : '' ?>><?= HtmlHelper::e($label) ?></option>
           <?php endforeach; ?></select>
@@ -64,12 +64,33 @@ $seen = [];
           <button type="submit" name="action" value="restart" class="ui-button btn-secondary"><?= __('Ricomincia') ?></button>
         <?php endif; ?>
       </form>
+      <?php if ($selectedBook === $bookId): ?>
+        <form class="pk-reader-add" method="post" action="<?= htmlspecialchars(url('/api/user/reader-items'), ENT_QUOTES, 'UTF-8') ?>">
+          <input type="hidden" name="csrf_token" value="<?= HtmlHelper::e(\App\Support\Csrf::ensureToken()) ?>">
+          <input type="hidden" name="book" value="<?= $bookId ?>">
+          <label><?= __('Liste private e citazioni') ?>
+            <select name="kind">
+              <option value="list"><?= __('Lista privata') ?></option>
+              <option value="quote"><?= __('Citazione') ?></option>
+            </select>
+          </label>
+          <label><?= __('Nome') ?><input type="text" name="label" required maxlength="160" list="reader-list-names"></label>
+          <textarea aria-label="<?= __('Citazione') ?>" name="value" maxlength="4000" hidden></textarea>
+          <button type="submit" class="ui-button btn-secondary"><?= __('Aggiungi') ?></button>
+        </form>
+      <?php endif; ?>
       <?php endif; ?>
     </details>
     <?php endforeach; ?>
   </div>
 </section>
 <script<?= csp_nonce_attr() ?>>
+document.querySelectorAll('.pk-reader-add select').forEach(function (choice) {
+  choice.addEventListener('change', function () {
+    choice.form.elements.value.hidden = choice.value !== 'quote';
+    choice.form.elements.value.required = choice.value === 'quote';
+  });
+});
 document.querySelectorAll('#reader-journal select[name=unit]').forEach(function (unit) {
   const pos = unit.form.elements.progress;
   const original = unit.value;

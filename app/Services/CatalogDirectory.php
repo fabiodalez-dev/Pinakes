@@ -64,8 +64,9 @@ final class CatalogDirectory
             $where[] = "a.nome LIKE ? ESCAPE '='";
             $params[] = '%' . strtr($query, ['=' => '==', '%' => '=%', '_' => '=_']) . '%';
         }
+        $sortName = $kind === 'authors' ? "SUBSTRING_INDEX(" . AuthorName::preferredSql('a') . ", ' ', -1)" : $name;
         if ($initial !== '') {
-            $where[] = "LEFT($name, 1) = ?";
+            $where[] = "LEFT($sortName, 1) = ?";
             $params[] = $initial;
         }
         $filter = implode(' AND ', $where);
@@ -73,9 +74,9 @@ final class CatalogDirectory
         $offset = max(0, $page - 1) * self::SIZE;
         $limit = self::SIZE + 1;
         $stmt = $db->prepare("SELECT items.*, $photo FROM (
-            SELECT $id AS id, $name AS label, $roles AS credits, COUNT(DISTINCT l.id) AS titles
-            FROM $from WHERE $filter GROUP BY $group ORDER BY label, id LIMIT $limit OFFSET $offset
-        ) items $extra ORDER BY items.label, items.id");
+            SELECT $id AS id, $name AS label, $sortName AS sort_name, $roles AS credits, COUNT(DISTINCT l.id) AS titles
+            FROM $from WHERE $filter GROUP BY $group ORDER BY sort_name, label, id LIMIT $limit OFFSET $offset
+        ) items $extra ORDER BY items.sort_name, items.label, items.id");
         $stmt->execute($params);
         return $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
     }

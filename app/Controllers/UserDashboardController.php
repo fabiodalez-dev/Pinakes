@@ -104,6 +104,9 @@ class UserDashboardController
 
         $selectedBook = (int) filter_var($request->getQueryParams()['reading'] ?? 0, FILTER_VALIDATE_INT);
         $journal = (new \App\Services\ReaderJournal($db, $userId))->entries($selectedBook);
+        $readerItems = (new \App\Services\ReaderItems($db, $userId))->entries();
+        $readerError = !empty($_SESSION['reader_item_error']);
+        unset($_SESSION['reader_item_error']);
         $journalError = !empty($_SESSION['journal_error']);
         unset($_SESSION['journal_error']);
 
@@ -120,6 +123,14 @@ class UserDashboardController
 
         $response->getBody()->write($html);
         return $response->withHeader('Cache-Control', 'private, no-store');
+    }
+
+    public function saveReaderItem(Request $request, Response $response, mysqli $db): Response
+    {
+        $items = new \App\Services\ReaderItems($db, (int) ($_SESSION['user']['id'] ?? 0));
+        $_SESSION['reader_item_error'] = !$items->submit((array) $request->getParsedBody());
+        return $response->withHeader('Cache-Control', 'private, no-store')
+            ->withHeader('Location', url(route_path('user_dashboard')) . '#reader-items')->withStatus(303);
     }
 
     public function saveReading(Request $request, Response $response, mysqli $db): Response

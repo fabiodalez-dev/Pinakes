@@ -92,7 +92,16 @@ final class MediaDetails
         ];
     }
 
-    public static function read(mysqli $db, int $id, bool $public = false): array
+    public static function effectiveProfile(string $profile, ?string $media): string
+    {
+        if (!isset(self::MEDIA[$media]) || ($media === 'libro' && $profile === 'C')
+            || ($media === 'altro' && in_array($profile, ['G', 'V'], true))) {
+            return $profile;
+        }
+        return self::MEDIA[$media];
+    }
+
+    public static function read(mysqli $db, int $id, bool $public = false, ?string $media = null): array
     {
         if (!SchemaInfo::hasTable($db, 'media_details')) {
             return [];
@@ -103,6 +112,7 @@ final class MediaDetails
         if (!$row) {
             return [];
         }
+        $row['profile'] = self::effectiveProfile($row['profile'], $media);
         $fields = json_decode($row['fields_json'], true);
         $values = [];
         foreach (self::definitions() as $key => [$types, $label]) {
@@ -131,10 +141,12 @@ final class MediaDetails
             if (!str_contains($types, $profile) || !is_string($posted[$key] ?? null)) {
                 continue;
             }
-            $value = trim($posted[$key]);
+            $value = trim(str_replace(["\r\n", "\r"], "\n", $posted[$key]));
             if ($value === '') {
                 unset($fields[$key]);
-            } elseif (mb_strlen($value) <= self::limit($key)) {
+            } elseif (mb_strlen($value) > self::limit($key)) {
+                throw new \InvalidArgumentException('media_details');
+            } else {
                 $fields[$key] = $value;
             }
         }
@@ -164,6 +176,9 @@ final class MediaDetails
         $definitions = self::definitions();
         $fields = self::read($db, $id)['values'] ?? [];
         foreach ($values as $key => $value) {
+            if (is_string($value)) {
+                $value = str_replace(["\r\n", "\r"], "\n", $value);
+            }
             if (!is_string($key) || !isset($definitions[$key]) || !is_string($value) || mb_strlen($value) > self::limit($key)) {
                 throw new \InvalidArgumentException('media_details');
             }

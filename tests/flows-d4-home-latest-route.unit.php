@@ -33,7 +33,8 @@ try {
     // Prime the per-language route tables, then rename api_home in each: the
     // in-memory equivalent of an edited locale/routes_<lang>.json.
     $cacheProperty = new ReflectionProperty(RouteTranslator::class, 'cache');
-    foreach (['it_IT', 'en_US', 'de_DE', 'fr_FR', 'da_DK'] as $locale) {
+    foreach (glob(__DIR__ . '/../locale/routes_*.json') ?: [] as $routesFile) {
+        $locale = substr(basename($routesFile, '.json'), strlen('routes_'));
         RouteTranslator::getRouteForLocale('api_home', $locale);
     }
     $cache = $cacheProperty->getValue();

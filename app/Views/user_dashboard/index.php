@@ -361,6 +361,7 @@ $profileRoute = route_path('profile');
 </section>
 
 <?php require __DIR__ . '/journal.php'; ?>
+<?php require __DIR__ . '/reader-items.php'; ?>
 
 <section class="container">
   <div class="flex flex-wrap -mx-3 gap-y-4">

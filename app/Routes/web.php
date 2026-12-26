@@ -646,6 +646,10 @@ return function (App $app): void {
         return $controller->reservationsCount($request, $response, $db);
     });
 
+    $app->post('/api/user/reader-items', function ($request, $response) use ($app) {
+        return (new UserDashboardController())->saveReaderItem($request, $response, $app->getContainer()->get('db'));
+    })->add(new CsrfMiddleware())->add(new AuthMiddleware(['admin', 'staff', 'standard', 'premium']));
+
     $app->post('/api/user/reading', function ($request, $response) use ($app) {
         return (new UserDashboardController())->saveReading($request, $response, $app->getContainer()->get('db'));
     })->add(new CsrfMiddleware())->add(new AuthMiddleware(['admin', 'staff', 'standard', 'premium']));

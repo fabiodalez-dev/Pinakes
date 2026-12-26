@@ -1599,3 +1599,12 @@ body.pk .is-shelf .pk-card .subtitle-ph { display: none; }
 .pk-dir-publishers { border-radius:12px; background:#e9efeb; color:#245448; }
 .pk-dir-publishers img { object-fit:contain; background:white; }
 .pk-dir-series { border-radius:3px 8px 8px 3px; background:#eeebf7; color:#473773; border-left:4px solid #ccc5e4; }
+.pk-save-query { margin: 0 0 20px; font-size: 14px; }
+.pk-save-query summary { cursor:pointer; font-weight:600; color:var(--pk-accent-ink); }
+.pk-save-query input[type=text], .pk-reader-add input[type=text] { padding:10px 14px; max-width:100%; border:1px solid var(--pk-line-2); border-radius:12px; }
+.pk-reader-row, .pk-save-query form { display:flex; flex-wrap:wrap; gap:12px; align-items:center; padding:14px 0; }
+.pk-reader-row { justify-content:space-between; border-bottom:1px solid var(--pk-line-2); }
+.pk-reader-row > div { flex:1; min-width:min(100%,200px); overflow-wrap:anywhere; }
+.pk-reader-row a { color:var(--pk-accent-ink); font-weight:600; }
+.pk-reader-row blockquote { margin:12px 0; padding-left:16px; border-left:3px solid var(--pk-line-2); }
+.pk-reader-add [hidden] { display:none !important; }
