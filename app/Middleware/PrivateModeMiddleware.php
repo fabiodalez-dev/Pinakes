@@ -37,7 +37,7 @@ class PrivateModeMiddleware implements MiddlewareInterface
      * Locales whose route variants are always registered in web.php. The
      * languages the administrator added are joined to these at request time.
      */
-    private const LOCALES = ['it_IT', 'en_US', 'de_DE', 'fr_FR', 'da_DK'];
+    private const LOCALES = ['it_IT', 'en_US', 'de_DE', 'fr_FR', 'da_DK', 'ru_RU'];
 
     /**
      * Directory prefixes always allowed (static assets, the installer).

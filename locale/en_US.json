@@ -9583,5 +9583,15 @@
   "Unità eliminata durante l'import: il collegamento non è stato impostato.": "Unit deleted during the import: the link was not set.",
   "Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.": "Parent unit %1$s not found for %2$s: the link was not set.",
   "Avvisi sull'importazione": "Import notices",
-  "ISBN dell'opera completa non salvato: il database non è ancora aggiornato. Completa l'aggiornamento e riprova.": "ISBN of the set not saved: the database has not been updated yet. Complete the update and try again."
+  "ISBN dell'opera completa non salvato: il database non è ancora aggiornato. Completa l'aggiornamento e riprova.": "ISBN of the set not saved: the database has not been updated yet. Complete the update and try again.",
+  "Copertine e descrizioni": "Covers and descriptions",
+  "Completa solo i campi vuoti di un massimo di 20 titoli per volta.": "Fill only blank fields on up to 20 titles at a time.",
+  "Diario di lettura": "Reading journal",
+  "Minuti": "Minutes",
+  "Percentuale": "Percentage",
+  "Da leggere": "To read",
+  "Terminato": "Finished",
+  "Interrotto": "Stopped",
+  "Ricomincia": "Start again",
+  "Salvataggio non riuscito. Controlla la posizione e riprova.": "Could not save. Check the position and try again."
 }

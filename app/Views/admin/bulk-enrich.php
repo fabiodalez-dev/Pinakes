@@ -112,7 +112,18 @@ unset($workspaceHeader);
         <!-- Manual Enrichment -->
         <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
             <h2 class="text-lg font-semibold text-gray-900 mb-4"><?= __("Arricchimento Manuale") ?></h2>
-            <p class="text-sm text-gray-600 mb-6"><?= __("Avvia manualmente l'arricchimento di un batch di 20 libri. Verranno cercate copertine e descrizioni mancanti.") ?></p>
+            <p class="text-sm text-gray-600 mb-6"><?= __("Completa solo i campi vuoti di un massimo di 20 titoli per volta.") ?></p>
+            <label for="enrich-field" class="block text-sm font-medium mb-2"><?= __('Dati mancanti') ?></label>
+            <select id="enrich-field" class="border rounded-lg p-2 mb-4 w-full">
+                <?php foreach ([
+                    'standard' => __('Copertine e descrizioni'), 'image' => __('Copertina'),
+                    'description' => __('Descrizione'), 'pages' => __('Numero pagine'),
+                    'publisher' => __('Editore'), 'year' => __('Anno di pubblicazione'),
+                    'language' => __('Lingua'), 'keywords' => __('Parole chiave'), 'series' => __('Collana'),
+                ] as $key => $label): ?>
+                    <option value="<?= $key ?>" data-label="<?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?> (<?= (int) ($counts[$key] ?? 0) ?>)</option>
+                <?php endforeach; ?>
+            </select>
             <button type="button" id="btn-enrich-now"
                 class="inline-flex items-center px-6 py-3 bg-gray-800 text-white rounded-xl hover:bg-gray-700 transition-all duration-200 shadow-sm hover:shadow-md disabled:opacity-50 disabled:cursor-not-allowed">
                 <i class="fas fa-magic mr-2" id="enrich-icon"></i>
@@ -211,6 +222,8 @@ document.getElementById('btn-enrich-now').addEventListener('click', async functi
     const icon = document.getElementById('enrich-icon');
     const text = document.getElementById('enrich-text');
 
+    const field = document.getElementById('enrich-field');
+    field.disabled = true;
     btn.disabled = true;
     icon.classList.remove('fa-magic');
     icon.classList.add('fa-spinner', 'fa-spin');
@@ -224,19 +237,23 @@ document.getElementById('btn-enrich-now').addEventListener('click', async functi
                 'Accept': 'application/json',
                 'X-Requested-With': 'XMLHttpRequest'
             },
-            body: 'csrf_token=' + encodeURIComponent(csrfToken)
+            body: 'csrf_token=' + encodeURIComponent(csrfToken) + '&field=' + encodeURIComponent(field.value)
         });
 
         const data = await response.json();
 
         if (data.success && data.results) {
             showResults(data.results);
+            for (const option of field.options) {
+                option.textContent = option.dataset.label + ' (' + data.results.pending[option.value] + ')';
+            }
         } else {
             window.SwalApp.error(undefined, data.error || <?= json_encode(__("Errore durante l'arricchimento"), JSON_HEX_TAG) ?>);
         }
     } catch (err) {
         window.SwalApp.error(undefined, <?= json_encode(__("Errore di rete"), JSON_HEX_TAG) ?>);
     } finally {
+        field.disabled = false;
         btn.disabled = false;
         icon.classList.remove('fa-spinner', 'fa-spin');
         icon.classList.add('fa-magic');

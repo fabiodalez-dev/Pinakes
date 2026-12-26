@@ -646,6 +646,10 @@ return function (App $app): void {
         return $controller->reservationsCount($request, $response, $db);
     });
 
+    $app->post('/api/user/reading', function ($request, $response) use ($app) {
+        return (new UserDashboardController())->saveReading($request, $response, $app->getContainer()->get('db'));
+    })->add(new CsrfMiddleware())->add(new AuthMiddleware(['admin', 'staff', 'standard', 'premium']));
+
     // Wishlist API (AJAX)
     $app->get('/api/user/wishlist/status', function ($request, $response) use ($app) {
         $db = $app->getContainer()->get('db');

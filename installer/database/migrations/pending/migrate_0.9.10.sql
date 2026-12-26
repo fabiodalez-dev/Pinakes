@@ -18,3 +18,21 @@ SET @sql = IF(@idx_exists = 0, 'ALTER TABLE `libri` ADD KEY `idx_libri_isbn_set`
 PREPARE stmt FROM @sql;
 EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
+
+-- Private reading history.
+CREATE TABLE IF NOT EXISTS `reader_journal` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `utente_id` int NOT NULL,
+  `libro_id` int NOT NULL,
+  `session_no` int unsigned NOT NULL DEFAULT 1,
+  `state` enum('next','reading','finished','stopped') NOT NULL,
+  `unit` enum('pages','minutes','percent') NOT NULL,
+  `progress` int unsigned DEFAULT NULL,
+  `note` text DEFAULT NULL,
+  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `reader_book_session` (`utente_id`,`libro_id`,`session_no`),
+  KEY `reader_recent` (`utente_id`,`updated_at`),
+  CONSTRAINT `journal_reader_fk` FOREIGN KEY (`utente_id`) REFERENCES `utenti` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `journal_book_fk` FOREIGN KEY (`libro_id`) REFERENCES `libri` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

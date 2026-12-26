@@ -470,6 +470,15 @@ CREATE INDEX idx_libri_autori ON libri_autori(libro_id, autore_id);
 - Le query con molte condizioni OR possono essere più lente
 - Le ricerche `cql.anywhere` scansionano molti campi e possono essere più lente
 
+## QNAP, Container Station e PHP YAZ
+
+Il caso [#57](https://github.com/fabiodalez-dev/Pinakes/issues/57) descrive un test Z39.50 riuscito in un container PHP sul NAS. Per importare in Pinakes tramite SRU bastano le dipendenze HTTP e XML dell’app. L’estensione PHP YAZ serve a un client che chiama `yaz_connect` direttamente.
+
+1. In Container Station apri il terminale del container che esegue PHP. Controlla la configurazione con `php --ini` e `php --ri yaz`. Il PHP del NAS, la CLI nel container e il processo PHP-FPM possono caricare file INI diversi. Verifica anche il pool che serve il sito, evitando di esporre una pagina phpinfo pubblica.
+2. Per un client Z39.50 nativo controlla il modulo nella stessa versione PHP e architettura del container e la connettività in uscita verso la porta del server. Costruisci l’immagine con l’estensione abilitata per conservare la configurazione agli aggiornamenti del container. Non serve pubblicare una porta in ingresso sul NAS per fare una ricerca.
+3. Per verificare Pinakes abilita il client in **Plugin → Z39.50/SRU**, scegli un preset SRU accessibile alla biblioteca e salva. Riapri la configurazione per controllare che il server sia rimasto attivo. Cerca un ISBN presente in quel catalogo dal modulo di inserimento. Confronta titolo, autore, edizione e ISBN nell’anteprima del record con la fonte. Annulla prima del salvataggio se è una prova.
+4. Se YAZ restituisce un risultato ma Pinakes non trova il titolo, controlla separatamente URL HTTP del servizio SRU, indice ISBN, sintassi MARC, certificato TLS ed eventuali restrizioni di rete. Una risposta Z39.50 su TCP non conferma il funzionamento dell’endpoint SRU.
+
 ## Troubleshooting
 
 ### Il server non risponde

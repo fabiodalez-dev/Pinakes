@@ -48,6 +48,7 @@ function normalizeInstallerLocale(string $locale): string {
         'de', 'de_de' => 'de_DE',
         'fr', 'fr_fr' => 'fr_FR',
         'da', 'da_dk' => 'da_DK',
+        'ru', 'ru_ru' => 'ru_RU',
         default => 'it_IT',
     };
 }
@@ -599,6 +600,7 @@ function renderHeader($currentStep, $stepTitle) {
         'de_DE' => 'de',
         'fr_FR' => 'fr',
         'da_DK' => 'da',
+        'ru_RU' => 'ru',
         default => 'it',
     };
     $versionFile = dirname(__DIR__) . '/version.json';

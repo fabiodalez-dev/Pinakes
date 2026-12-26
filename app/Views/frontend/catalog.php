@@ -467,7 +467,16 @@ ob_start();
                         <div class="pk-view" role="group" aria-label="<?= htmlspecialchars(__("Visualizzazione"), ENT_QUOTES, 'UTF-8') ?>">
                             <button type="button" class="pk-view__btn is-active" data-pk-view="grid" aria-pressed="true"><?= __("Griglia") ?></button>
                             <button type="button" class="pk-view__btn" data-pk-view="list" aria-pressed="false"><?= __("Lista") ?></button>
+                            <button type="button" class="pk-view__btn" data-pk-view="shelf" aria-pressed="false"><?= __("Scaffale") ?></button>
                         </div>
+                        <label class="pk-density" hidden>
+                            <span><?= __("Colonne") ?></span>
+                            <select id="pk-columns" aria-controls="books-grid">
+                                <?php foreach (range(4, 8) as $columns): ?>
+                                    <option value="<?= $columns ?>"<?= $columns === 6 ? ' selected' : '' ?>><?= $columns ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </label>
                     </div>
                 </div>
 

@@ -932,6 +932,9 @@ class FrontendController
         // stripSharedCacheFields(), which preserves display metadata.
         $collana = trim((string) ($book['collana'] ?? ''));
 
+        $journalAvailable = !empty($_SESSION['user']['id']) && \App\Support\SchemaInfo::hasTable($db, 'reader_journal');
+        $seriesGroups = $detail['seriesGroups'] ?? ($seriesBooks ? [$collana => $seriesBooks] : []);
+
         // Ensure canonical URL structure (author slug + book slug + ID)
         $canonicalPath = book_url([
             'id' => $book_id,
@@ -1157,6 +1160,7 @@ class FrontendController
      *
      * @return array{book: array<string, mixed>, authors: array<int, array<string, mixed>>,
      *               seriesBooks: array<int, array<string, mixed>>,
+     *               seriesGroups?: array<array-key, array<int, array<string, mixed>>>,
      *               setBooks?: list<array<string, mixed>>,
      *               related_books: array<int, array<string, mixed>>}|null
      */
@@ -1254,28 +1258,56 @@ class FrontendController
         // Other volumes in the same series (collana)
         $seriesBooks = [];
         $collana = trim((string) ($book['collana'] ?? ''));
+        $seriesGroups = [];
+        $repo = new \App\Models\SeriesRepository($db);
+        $names = array_column($repo->getBookMemberships($book_id), 'nome');
         if ($collana !== '') {
+            array_unshift($names, $collana);
+        }
+        $names = array_values(array_unique($names));
+        if ($names !== []) {
+            // Unite legacy membership with the explicit links. Each group uses
+            // its own volume number, even when the title belongs to two cycles.
+            $marks = implode(',', array_fill(0, count($names), '?'));
+            $source = "SELECT id AS libro_id, collana AS nome, numero_serie, 0 AS priority
+                       FROM libri WHERE deleted_at IS NULL AND collana IN ($marks)";
+            $args = $names;
+            if ($repo->supportsMemberships()) {
+                $source .= " UNION ALL SELECT lc.libro_id, c.nome, lc.numero_serie, 1
+                            FROM libri_collane lc JOIN collane c ON c.id = lc.collana_id
+                            WHERE c.nome IN ($marks)";
+                $args = array_merge($args, $names);
+            }
             $stmtSeries = $db->prepare("
-                SELECT l.id, l.titolo, l.numero_serie, l.copertina_url,
+                SELECT l.id, l.titolo, m.numero_serie, m.nome AS series_name, l.copertina_url,
                        (SELECT " . \App\Support\AuthorName::displaySql('a') . " FROM libri_autori la JOIN autori a ON la.autore_id = a.id
                         WHERE la.libro_id = l.id AND la.ruolo = 'principale' LIMIT 1) AS autore_principale,
                        (SELECT a.nome FROM libri_autori la JOIN autori a ON la.autore_id = a.id
                         WHERE la.libro_id = l.id AND la.ruolo = 'principale' LIMIT 1) AS autore_principale_nome
-                FROM libri l
-                WHERE l.collana = ? AND l.id != ? AND l.deleted_at IS NULL AND " . \App\Support\BookVisibility::catalogue($db, 'l') . "
-                ORDER BY
-                    CASE WHEN TRIM(l.numero_serie) REGEXP '^[0-9]+$' THEN 0 ELSE 1 END,
-                    CAST(l.numero_serie AS UNSIGNED),
-                    l.titolo
+                FROM libri l JOIN ($source) m ON m.libro_id = l.id
+                WHERE l.id != ? AND l.deleted_at IS NULL AND " . \App\Support\BookVisibility::catalogue($db, 'l') . "
+                ORDER BY m.priority DESC, l.titolo, l.id
             ");
             if ($stmtSeries) {
-                $stmtSeries->bind_param('si', $collana, $book_id);
-                $stmtSeries->execute();
+                $args[] = $book_id;
+                $stmtSeries->execute($args);
                 $resSeries = $stmtSeries->get_result();
                 while ($row = $resSeries->fetch_assoc()) {
-                    $seriesBooks[] = $row;
+                    $seriesGroups[$row['series_name']][$row['id']] ??= $row;
                 }
                 $stmtSeries->close();
+                foreach ($seriesGroups as &$volumes) {
+                    usort($volumes, static function (array $a, array $b): int {
+                        $left = trim((string) $a['numero_serie']);
+                        $right = trim((string) $b['numero_serie']);
+                        return ($left === '') <=> ($right === '') ?: strnatcasecmp($left, $right) ?: strcasecmp($a['titolo'], $b['titolo']);
+                    });
+                    foreach ($volumes as $volume) {
+                        $seriesBooks[$volume['id']] = $volume;
+                    }
+                }
+                unset($volumes);
+                $seriesBooks = array_values($seriesBooks);
             } else {
                 \App\Support\SecureLogger::warning('FrontendController: series query prepare failed', ['db_error' => $db->error]);
             }
@@ -1296,6 +1328,7 @@ class FrontendController
             'book' => $this->stripSharedCacheFields($book),
             'authors' => $authors,
             'seriesBooks' => $seriesBooks,
+            'seriesGroups' => $seriesGroups,
             'setBooks' => $setBooks,
             'related_books' => array_map(
                 fn (array $row): array => $this->stripSharedCacheFields($row),

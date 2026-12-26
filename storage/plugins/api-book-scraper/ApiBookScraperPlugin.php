@@ -530,6 +530,11 @@ class ApiBookScraperPlugin
      */
     private function callApi(string $isbn): ?array
     {
+        if (rtrim($this->apiEndpoint, '/') === \App\Support\DbcCatalogue::ENDPOINT) {
+            $record = \App\Support\DbcCatalogue::lookup($isbn, $this->apiKey, $this->timeout);
+            return $record === null ? null : $this->mapApiResponse($record, $isbn);
+        }
+
         // Costruisce URL con ISBN
         $url = rtrim($this->apiEndpoint, '/');
 

@@ -41,6 +41,14 @@ The showcase contains 50 catalogue books, 8 desiderata, 3 periodicals with 10 is
 
 ---
 
+## Catalogue and languages
+
+The shelf view keeps each cover in proportion. Its preferred width is six columns and it adapts to smaller screens. A signed-in reader can open a private reading journal from a title, record pages, minutes or a percentage and start a new reading after finishing or stopping. The journal requires the database update in the next release.
+
+Russian is an optional language. The initial vocabulary, genre names, home page and CMS translations are adapted from [perchik08’s GPL-3.0 contribution](https://github.com/perchik08/Pinakes/tree/bf6e21983c4261ce7ef12f77b68f4b4320a0dca8). Newer messages may still appear in English. Select Russian in the installer or activate it under Languages. On an existing installation without a Russian entry, import `locale/ru_RU.json` as `ru_RU` and check the localised routes. Installing a language leaves existing CMS content and reader records intact.
+
+For catalogue sources see [QNAP and SRU](storage/plugins/z39-server/README.md) and [Danish library access](storage/plugins/api-book-scraper/README.md).
+
 ## Requirements
 
 - **PHP 8.2 or higher** — matches `composer.json` (`^8.2`); the installer and the in-app updater enforce this floor.

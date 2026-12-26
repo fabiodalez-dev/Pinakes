@@ -18,6 +18,7 @@ class BulkEnrichController
     {
         $service = new BulkEnrichmentService($db);
         $stats = $service->getStats();
+        $counts = $service->pendingCounts();
         $enabled = $service->isEnabled();
 
         $pageTitle = __('Arricchimento Massivo');
@@ -52,10 +53,17 @@ class BulkEnrichController
             session_write_close();
         }
 
-        $service = new BulkEnrichmentService($db);
+        $params = (array) $request->getParsedBody();
+        $field = $params['field'] ?? 'standard';
+        if (!is_string($field) || !isset(BulkEnrichmentService::TARGETS[$field])) {
+            $response->getBody()->write('{"success":false}');
+            return $response->withHeader('Content-Type', 'application/json')->withStatus(422);
+        }
 
         try {
+            $service = new BulkEnrichmentService($db, null, null, $field);
             $results = $service->enrichBatch(20);
+            $results['pending'] = $service->pendingCounts();
 
             $response->getBody()->write(json_encode([
                 'success' => true,

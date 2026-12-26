@@ -537,7 +537,7 @@ $pkHasDigitalFiles = $pkDigitalPlayer !== '' || str_contains($pkDigitalButtons, 
         </nav>
         <div class="book-hero-content pk-bookhero__grid" id="book-hero-content">
             <div class="book-cover-column pk-bookhero__cover" id="book-cover-container">
-                <div class="pk-bigcover">
+                <div class="pk-bigcover" data-pk-media="<?= htmlspecialchars($resolvedTipoMedia, ENT_QUOTES, 'UTF-8') ?>">
                     <div class="pk-book__blank" aria-hidden="true">
                         <?php if ($bookAuthor !== ''): ?><div class="pk-book__blank-author"><?= htmlspecialchars($bookAuthor, ENT_QUOTES, 'UTF-8') ?></div><?php endif; ?>
                         <div class="pk-book__blank-title"><?= htmlspecialchars(html_entity_decode($book['titolo'] ?? '', ENT_QUOTES, 'UTF-8')) ?></div>
@@ -673,6 +673,12 @@ $pkHasDigitalFiles = $pkDigitalPlayer !== '' || str_contains($pkDigitalButtons, 
 
 
                     </div>
+
+                    <?php if (!empty($journalAvailable) && empty($book['is_desiderata'])): ?>
+                    <a class="ui-button btn-secondary" href="<?= htmlspecialchars(url(route_path('user_dashboard')) . '?reading=' . (int) $book['id'] . '#reader-journal', ENT_QUOTES, 'UTF-8') ?>">
+                        <i class="fas fa-bookmark" aria-hidden="true"></i> <?= __('Diario di lettura') ?>
+                    </a>
+                    <?php endif; ?>
 
                     <?php if ($pkQuick !== []): ?>
                     <dl class="pk-quick">
@@ -1366,15 +1372,15 @@ $pkHasDigitalFiles = $pkDigitalPlayer !== '' || str_contains($pkDigitalButtons, 
 </section>
 
 <!-- Series Section (other volumes in the same collana) -->
-<?php if (!empty($seriesBooks)): ?>
+<?php foreach (($seriesGroups ?? []) as $seriesName => $volumes): ?>
 <section class="py-3 book-series-section">
     <div class="container">
         <h3 class="book-series-title">
             <i class="fas fa-layer-group" aria-hidden="true"></i>
-            <?= __("Nella stessa collana") ?>: <em><?= htmlspecialchars($collana, ENT_QUOTES, 'UTF-8') ?></em>
+            <?= __("Nella stessa collana") ?>: <em><?= htmlspecialchars((string) $seriesName, ENT_QUOTES, 'UTF-8') ?></em>
         </h3>
         <div class="flex flex-wrap justify-center gap-2">
-            <?php foreach ($seriesBooks as $sb):
+            <?php foreach ($volumes as $sb):
                 $sbPath = book_path($sb);
             ?>
             <a href="<?= htmlspecialchars(url($sbPath), ENT_QUOTES, 'UTF-8') ?>" class="book-series-chip">
@@ -1387,7 +1393,7 @@ $pkHasDigitalFiles = $pkDigitalPlayer !== '' || str_contains($pkDigitalButtons, 
         </div>
     </div>
 </section>
-<?php endif; ?>
+<?php endforeach; ?>
 
 <!-- Other volumes of a set sold with one ISBN -->
 <?php if (!empty($setBooks)): ?>

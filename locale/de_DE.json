@@ -9583,5 +9583,15 @@
   "Unità eliminata durante l'import: il collegamento non è stato impostato.": "Einheit während des Imports gelöscht: Die Verknüpfung wurde nicht gesetzt.",
   "Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.": "Übergeordnete Einheit %1$s für %2$s nicht gefunden: Die Verknüpfung wurde nicht gesetzt.",
   "Avvisi sull'importazione": "Hinweise zum Import",
-  "ISBN dell'opera completa non salvato: il database non è ancora aggiornato. Completa l'aggiornamento e riprova.": "ISBN des Gesamtwerks nicht gespeichert: Die Datenbank ist noch nicht aktualisiert. Schließen Sie die Aktualisierung ab und versuchen Sie es erneut."
+  "ISBN dell'opera completa non salvato: il database non è ancora aggiornato. Completa l'aggiornamento e riprova.": "ISBN des Gesamtwerks nicht gespeichert: Die Datenbank ist noch nicht aktualisiert. Schließen Sie die Aktualisierung ab und versuchen Sie es erneut.",
+  "Copertine e descrizioni": "Cover und Beschreibungen",
+  "Completa solo i campi vuoti di un massimo di 20 titoli per volta.": "Nur leere Felder für bis zu 20 Titel gleichzeitig ergänzen.",
+  "Diario di lettura": "Lesetagebuch",
+  "Minuti": "Minuten",
+  "Percentuale": "Prozent",
+  "Da leggere": "Leseliste",
+  "Terminato": "Beendet",
+  "Interrotto": "Abgebrochen",
+  "Ricomincia": "Neu starten",
+  "Salvataggio non riuscito. Controlla la posizione e riprova.": "Speichern fehlgeschlagen. Position prüfen und erneut versuchen."
 }

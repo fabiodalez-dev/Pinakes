@@ -865,8 +865,10 @@ body.pk .pk-bookhero__cover { flex: 0 1 340px; min-width: 240px; margin: 0 auto;
 .pk-bigcover .pk-book__blank { padding: 27% 10% 12% 12%; gap: 16px; }
 .pk-bigcover .pk-book__blank-title { font-size: clamp(28px, 12cqw, 38px); line-height: 1.16; }
 .pk-bigcover .pk-book__rule { width: 32px; }
-body.pk .pk-bigcover img.book-cover-large { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; object-fit: cover; border-radius: 0; box-shadow: none; margin: 0; transform: none; }
+body.pk .pk-bigcover img.book-cover-large { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; object-fit: contain; border-radius: 0; box-shadow: none; margin: 0; transform: none; }
 body.pk .pk-bigcover img.book-cover-large.is-missing { display: none; }
+.pk-bigcover[data-pk-media="disco"] { aspect-ratio: 1; }
+.pk-bigcover[data-pk-media="disco"] .pk-book__spine { display: none; }
 .pk-bigcover .pk-book__spine { width: 10px; background: linear-gradient(90deg, rgba(0,0,0,.2), rgba(255,255,255,.22), rgba(0,0,0,0)); }
 /* Only desktop pointers: the cover follows the long digital-content column
    and stops at this hero's bottom, without sticking on phones or tablets. */
@@ -1333,7 +1335,7 @@ body.pk .loans-container .item-cover {
 }
 body.pk .loans-container .item-cover:hover { transform: translateY(-2px); }
 /* Keep artwork opaque above the typeset fallback; it fills the cover frame. */
-body.pk .loans-container .item-cover img { position: relative; background: var(--pk-cover-blank); object-fit: cover; }
+body.pk .loans-container .item-cover img { position: relative; background: var(--pk-cover-blank); object-fit: contain; }
 /* No cover: the placeholder image gives way to the typeset book. */
 body.pk .loans-container .item-cover img[src$="placeholder.jpg"] { opacity: 0; }
 body.pk .loans-container .item-title { margin: 0 0 12px; font-family: var(--pk-serif); font-weight: 500; font-size: 20px; line-height: 1.2; letter-spacing: -.01em; }
@@ -1516,3 +1518,59 @@ body.pk.pk-hero-centered .pk-fan { display: none; }
 @media (max-width: 767px) and (prefers-reduced-motion: reduce) {
     .pk-tabbar, .pk-tabbar.is-visible { transition: none; }
 }
+
+/* Fit the artwork in its original proportions. Keep the title underneath
+   available for failed downloads and browsers with images turned off. */
+body.pk .pk-card .pk-book__img { object-fit: contain; }
+body.pk .pk-card .pk-book[data-pk-media="disco"] { aspect-ratio: 1; width: 100%; }
+.pk-book[data-pk-media="disco"] :is(.pk-book__spine, .pk-book__pages) { display: none; }
+body.pk .pk-grid:not(.is-list) .pk-card .pk-card__panel:has([data-pk-media="disco"]) { aspect-ratio: 2 / 3; display: flex; align-items: flex-end; }
+.pk-density:not([hidden]) { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+.pk-density select { color: inherit; background: var(--pk-surface); border: 1px solid var(--pk-line-2); border-radius: 10px; padding: 7px; }
+#books-container { container-type: inline-size; }
+body.pk .books-grid.pk-grid.is-shelf {
+    --columns: 6; --capacity: 2;
+    grid-template-columns: repeat(min(var(--columns), var(--capacity)), minmax(0, 1fr));
+    gap: 26px 16px;
+}
+#books-grid[data-columns="4"] { --columns: 4; }
+#books-grid[data-columns="5"] { --columns: 5; }
+#books-grid[data-columns="7"] { --columns: 7; }
+#books-grid[data-columns="8"] { --columns: 8; }
+@container (min-width: 410px) { #books-grid.is-shelf { --capacity: 3; } }
+@container (min-width: 550px) { #books-grid.is-shelf { --capacity: 4; } }
+@container (min-width: 690px) { #books-grid.is-shelf { --capacity: 5; } }
+@container (min-width: 828px) { #books-grid.is-shelf { --capacity: 6; } }
+@container (min-width: 968px) { #books-grid.is-shelf { --capacity: 7; } }
+@container (min-width: 1108px) { #books-grid.is-shelf { --capacity: 8; } }
+body.pk .is-shelf .pk-card .pk-card__panel { padding: 0; background: transparent; }
+body.pk .is-shelf .pk-card .pk-card__title { font-size: 14px; line-height: 1.3; overflow-wrap: anywhere; }
+body.pk .is-shelf .pk-card .pk-card__author { font-size: 12px; }
+body.pk .is-shelf .pk-card :is(.pk-card__subtitle, .pk-card__meta, .pk-book__blank-foot) { display: none; }
+body.pk .is-shelf .pk-card .pk-book__blank { padding: 14% 9% 40px; }
+body.pk .is-shelf .pk-card .pk-book__blank-title { font-size: clamp(13px, 1.8cqi, 19px); }
+body.pk .is-shelf .pk-card .pk-book__blank-author { font-size: 10px; }
+body.pk .is-shelf .pk-card .pk-heart { top: 5px; right: 5px; bottom: auto; }
+body.pk .is-shelf .pk-card .pk-card__media { top: 5px; left: 5px; bottom: auto; }
+body.pk #books-grid.is-shelf .pk-card .book-status-badge.pk-card__status {
+    position: relative; inset: auto; margin: 12px 0 0; max-width: 100%; width: fit-content;
+    padding: 3px 6px; background: var(--pk-surface); border: 1px solid var(--pk-line); box-shadow: none;
+}
+body.pk #books-grid.is-shelf .pk-card .pk-card__panel:has([data-pk-media="disco"]) { aspect-ratio: auto; display: block; padding-top: 50%; }
+body.pk .is-shelf .pk-card .pk-book__blank { padding-top: 38px; }
+body.pk .is-shelf .pk-card .pk-book[data-pk-media="disco"] .pk-book__blank { padding: 12% 9%; }
+body.pk .is-shelf .pk-card:hover .pk-card__panel { transform: none; }
+body.pk .is-shelf .pk-card .subtitle-ph { display: none; }
+
+#reader-journal { margin-block: 20px; scroll-margin-top: 110px; }
+#reader-journal .section-card { padding: clamp(16px, 3vw, 32px); }
+#reader-journal h2 { font: 600 26px/1.3 var(--pk-serif); margin: 0 0 16px; }
+#reader-journal details { border-top: 1px solid var(--pk-line); }
+#reader-journal summary { cursor: pointer; padding: 14px 0; overflow-wrap: anywhere; }
+#reader-journal summary > * { margin-inline-end: 14px; }
+#reader-journal summary span, #reader-journal summary small { color: var(--pk-muted); font-size: 14px; }
+#reader-journal progress { width: 110px; accent-color: var(--pk-accent); }
+#reader-journal form { display: flex; flex-wrap: wrap; gap: 14px; padding: 16px; background: var(--pk-soft); border-radius: 12px; }
+#reader-journal label { flex: 1 1 150px; font-size: 14px; font-weight: 600; min-width: 0; }
+#reader-journal .journal-note { flex-basis: 100%; }
+#reader-journal :is(input,select,textarea) { display: block; width: 100%; color: var(--pk-ink); background: var(--pk-surface); border: 1px solid var(--pk-line-2); border-radius: 8px; padding: 10px; margin-top: 6px; font-weight: 400; }

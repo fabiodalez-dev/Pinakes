@@ -9583,5 +9583,15 @@
   "Unità eliminata durante l'import: il collegamento non è stato impostato.": "Unité supprimée pendant l'import : le lien n'a pas été défini.",
   "Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.": "Unité supérieure %1$s introuvable pour %2$s : le lien n'a pas été défini.",
   "Avvisi sull'importazione": "Avis sur l'importation",
-  "ISBN dell'opera completa non salvato: il database non è ancora aggiornato. Completa l'aggiornamento e riprova.": "ISBN de l'ensemble non enregistré : la base de données n'est pas encore à jour. Terminez la mise à jour et réessayez."
+  "ISBN dell'opera completa non salvato: il database non è ancora aggiornato. Completa l'aggiornamento e riprova.": "ISBN de l'ensemble non enregistré : la base de données n'est pas encore à jour. Terminez la mise à jour et réessayez.",
+  "Copertine e descrizioni": "Couvertures et descriptions",
+  "Completa solo i campi vuoti di un massimo di 20 titoli per volta.": "Remplir uniquement les champs vides de 20 titres à la fois au maximum.",
+  "Diario di lettura": "Carnet de lecture",
+  "Minuti": "Minutes",
+  "Percentuale": "Pourcentage",
+  "Da leggere": "À lire",
+  "Terminato": "Terminé",
+  "Interrotto": "Interrompu",
+  "Ricomincia": "Recommencer",
+  "Salvataggio non riuscito. Controlla la posizione e riprova.": "Échec de l’enregistrement. Vérifiez la position et réessayez."
 }

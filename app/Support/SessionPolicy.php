@@ -209,7 +209,7 @@ final class SessionPolicy
             }
         }
 
-        return $locales !== [] ? $locales : ['it_IT', 'en_US', 'de_DE', 'fr_FR', 'da_DK'];
+        return $locales !== [] ? $locales : ['it_IT', 'en_US', 'de_DE', 'fr_FR', 'da_DK', 'ru_RU'];
     }
 
     /** Test hook: clear the computed route cache. */

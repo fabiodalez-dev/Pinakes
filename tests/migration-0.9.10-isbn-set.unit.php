@@ -44,6 +44,7 @@ $db->query("CREATE DATABASE IF NOT EXISTS `{$sandbox}` CHARACTER SET utf8mb4 COL
 $db->select_db($sandbox);
 $t->onCleanup(static function () use ($db, $sandbox, $current): void {
     $db->select_db($sandbox);
+    $db->query('DROP TABLE IF EXISTS `reader_journal`');
     $db->query('DROP TABLE IF EXISTS `libri`');
     $db->select_db($current);
 });
@@ -103,6 +104,18 @@ try {
 }
 $t->check($unique, 'isbn13 is still unique');
 
+$t->section('reader journal');
+$reader = new App\Services\ReaderJournal($db, 1);
+$other = new App\Services\ReaderJournal($db, 2);
+$entry = ['book' => $oldId, 'session' => 1, 'state' => 'reading', 'unit' => 'pages', 'progress' => '33', 'note' => 'private'];
+$t->check($reader->save($entry), 'page 33 without a total');
+$t->check(!$other->entries(), 'notes never cross readers');
+$t->check(!$reader->save(['unit' => 'percent', 'progress' => '101'] + $entry), 'percentage limited to 100');
+$db->query("UPDATE libri SET numero_pagine = 170 WHERE id = {$oldId} AND deleted_at IS NULL");
+$record = $reader->entries()[0];
+$t->check((int) $record['progress'] === 33 && $reader::total('pages', $record) === 170, 'total added later');
+$t->check($reader->save(['state' => 'finished'] + $entry) && $reader->save(['action' => 'restart'] + $entry), 'rereading creates a new session');
+$t->check(!$reader->save(['action' => 'restart'] + $entry), 'stale repeat does not duplicate sessions');
 $t->section('run again');
 $before = $definition();
 $migrate();
@@ -112,4 +125,5 @@ $db->query('ALTER TABLE libri DROP KEY idx_libri_isbn_set');
 $migrate();
 $t->check($sorted($definition()) === $sorted($expected), 'a run that stopped after the column gets the key');
 
+$t->check(count($reader->entries()) === 2, 'reading history survives the second migration');
 $t->finish();

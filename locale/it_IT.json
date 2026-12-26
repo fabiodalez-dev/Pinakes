@@ -9583,5 +9583,15 @@
   "Unità eliminata durante l'import: il collegamento non è stato impostato.": "Unità eliminata durante l'import: il collegamento non è stato impostato.",
   "Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.": "Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.",
   "Avvisi sull'importazione": "Avvisi sull'importazione",
-  "ISBN dell'opera completa non salvato: il database non è ancora aggiornato. Completa l'aggiornamento e riprova.": "ISBN dell'opera completa non salvato: il database non è ancora aggiornato. Completa l'aggiornamento e riprova."
+  "ISBN dell'opera completa non salvato: il database non è ancora aggiornato. Completa l'aggiornamento e riprova.": "ISBN dell'opera completa non salvato: il database non è ancora aggiornato. Completa l'aggiornamento e riprova.",
+  "Copertine e descrizioni": "Copertine e descrizioni",
+  "Completa solo i campi vuoti di un massimo di 20 titoli per volta.": "Completa solo i campi vuoti di un massimo di 20 titoli per volta.",
+  "Diario di lettura": "Diario di lettura",
+  "Minuti": "Minuti",
+  "Percentuale": "Percentuale",
+  "Da leggere": "Da leggere",
+  "Terminato": "Terminato",
+  "Interrotto": "Interrotto",
+  "Ricomincia": "Ricomincia",
+  "Salvataggio non riuscito. Controlla la posizione e riprova.": "Salvataggio non riuscito. Controlla la posizione e riprova."
 }

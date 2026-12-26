@@ -9583,5 +9583,15 @@
   "Unità eliminata durante l'import: il collegamento non è stato impostato.": "Enheden blev slettet under importen: linket blev ikke oprettet.",
   "Unità superiore %1$s non trovata per %2$s: il collegamento non è stato impostato.": "Overordnet enhed %1$s blev ikke fundet for %2$s: tilknytningen blev ikke oprettet.",
   "Avvisi sull'importazione": "Bemærkninger til importen",
-  "ISBN dell'opera completa non salvato: il database non è ancora aggiornato. Completa l'aggiornamento e riprova.": "ISBN for hele værket er ikke gemt: databasen er endnu ikke opdateret. Fuldfør opdateringen, og prøv igen."
+  "ISBN dell'opera completa non salvato: il database non è ancora aggiornato. Completa l'aggiornamento e riprova.": "ISBN for hele værket er ikke gemt: databasen er endnu ikke opdateret. Fuldfør opdateringen, og prøv igen.",
+  "Copertine e descrizioni": "Forsider og beskrivelser",
+  "Completa solo i campi vuoti di un massimo di 20 titoli per volta.": "Udfyld kun tomme felter for op til 20 titler ad gangen.",
+  "Diario di lettura": "Læsedagbog",
+  "Minuti": "Minutter",
+  "Percentuale": "Procent",
+  "Da leggere": "Vil læse",
+  "Terminato": "Afsluttet",
+  "Interrotto": "Afbrudt",
+  "Ricomincia": "Start igen",
+  "Salvataggio non riuscito. Controlla la posizione e riprova.": "Kunne ikke gemme. Kontrollér positionen og prøv igen."
 }

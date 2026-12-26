@@ -42,7 +42,7 @@ $pkTipoMedia = \App\Support\MediaLabels::resolveTipoMedia(
 <div class="book-card pk-card<?= ($pkCardClass ?? '') !== '' ? ' ' . $pkE((string) $pkCardClass) : '' ?>" data-book-id="<?= $pkId ?>">
     <div class="book-image-container pk-card__panel">
         <a href="<?= $pkE($pkUrl) ?>" class="pk-card__link" tabindex="-1" aria-hidden="true"></a>
-        <div class="pk-book">
+        <div class="pk-book" data-pk-media="<?= $pkE($pkTipoMedia) ?>">
             <div class="pk-book__pages"></div>
             <div class="pk-book__cover">
                 <div class="pk-book__blank" aria-hidden="true">
