@@ -107,8 +107,12 @@ try {
     $check($busy->getStatusCode() === 409 && ($payload['success'] ?? null) === false && !empty($payload['error']),
         'the operator gets a conflict while another worker is running');
 } finally {
+    // A client disconnect can return before the server processes QUIT.
+    // Wait for the same explicit release that the production worker uses.
+    $released = $other->query("SELECT RELEASE_LOCK(CONCAT('enrich:', MD5(DATABASE())))")->fetch_row()[0];
     $other->close();
 }
+$check((int) $released === 1, 'the worker released the batch lock before retry');
 $check($longRequests['bulk enrichment batch']($request)->getStatusCode() === 200, 'the operator can retry after the worker finishes');
 
 // The endpoints above arm their own set_time_limit(); it must not cut this
