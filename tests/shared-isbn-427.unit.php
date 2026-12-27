@@ -20,6 +20,8 @@ $db = $t->db;
 $_SESSION['user'] = ['id' => 0, 'tipo_utente' => 'admin'];
 
 $t->section('the code');
+$t->check(SharedIsbn::normalize('ISBN1034567890') === SharedIsbn::normalize('1034567890'), 'the first digits of a compact ISBN belong to the code');
+$t->check(SharedIsbn::normalize('ISBN-13: 9780306406157') === '9780306406157', 'explicit ISBN length label');
 $t->check(SharedIsbn::normalize(' 0-306-40615-2 ') === '9780306406157', 'an ISBN-10 becomes its ISBN-13');
 $t->check(SharedIsbn::normalize('ISBN 978-0-306-40615-7') === '9780306406157', 'label and dashes are dropped');
 $t->check(SharedIsbn::normalize('036000291452') === '0036000291452', 'a UPC becomes an EAN-13');
