@@ -434,6 +434,32 @@ $shared = ['isbn13' => $x->isbn13(91), 'ean' => $barcode('47'), 'collana' => $x-
 $one = $csv->importParsedRow($db, $shared + ['titolo' => $x->title('Shared 1'), 'numero_serie' => '1'], [], $state);
 $refused(static fn () => $csv->importParsedRow($db, $shared + ['titolo' => $x->title('Shared 2'), 'numero_serie' => '2'], [], $state));
 $t->check($x->row($one['id'])['titolo'] === $x->title('Shared 1'), 'two volumes that also share a barcode: the first is not written over');
+foreach (['CSV' => 26, 'LibraryThing' => 27, 'MARC' => 28] as $format => $n) {
+    // Another process imports a row with the ISBN of a book while this one, not
+    // committed yet, records that ISBN as the one of a set.
+    $code = $x->isbn13($n);
+    $owner = $x->book("Two {$format} owner", ['isbn13' => $code]);
+    $before = $x->row($owner);
+    $process = null;
+    $pipes = [];
+    $waited = false;
+    $state = [];
+    $volume = $csv->importParsedRow($db, ['titolo' => $x->title("Two {$format} volume"), 'isbn_set' => $code], [], $state, null, true, static function () use (&$process, &$pipes, &$waited, $other, $x, $t, $format, $code): void {
+        $process = proc_open([PHP_BINARY, $t->root . '/tests/helpers/shared-isbn-427-import.php', $format, $x->title("Two {$format} row"), $code], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        $connection = (int) fgets($pipes[1]);
+        // Until it waits for the lock, or has gone on without it.
+        do {
+            usleep(20000);
+            $waited = $other->query("SELECT 1 FROM information_schema.PROCESSLIST WHERE ID = {$connection} AND STATE = 'User lock'")->num_rows > 0;
+        } while (!$waited && proc_get_status($process)['running']);
+    });
+    $output = trim((string) stream_get_contents($pipes[1]));
+    $errors = trim((string) stream_get_contents($pipes[2]));
+    proc_close($process);
+    $theirs = json_decode($output, true);
+    $t->check($waited && ($theirs['action'] ?? '') === 'created' && !in_array((int) $theirs['id'], [$owner, $volume['id']], true)
+        && $x->codes((int) $theirs['id'])['isbn_set'] === $code && $x->row($owner) === $before, "{$format}: a second import waits for the first, adds its own volume and leaves the book with that ISBN as it was", json_encode([$waited, $output, $errors, $x->row($owner)['titolo']]));
+}
 $other->close();
 
 $t->section('MARC records');
