@@ -445,9 +445,17 @@ test.describe('Statistics', () => {
             }
             expect(num(await page.locator('[data-visitors="totale"]').innerText())).toBe(d.visitors.total);
             expect(num(await page.locator('[data-visitors="soci"]').innerText())).toBe(d.visitors.members);
-            // The page keeps the months in a local variable: read them from the chart.
-            const chart = await page.evaluate(() => window.Chart.getChart('loansPerMonthChart').data.datasets[0].data);
-            expect(d.loans_by_month.map((m) => m.total)).toEqual(chart);
+            // The page keeps the months in a local variable: read them from the
+            // chart, whose labels are the months as the page's language writes them.
+            const { chart, months } = await page.evaluate((rows) => {
+                const { labels, datasets } = window.Chart.getChart('loansPerMonthChart').data;
+                const label = ({ month }) => {
+                    const [year, number] = month.split('-').map(Number);
+                    return new Date(year, number - 1).toLocaleDateString(document.documentElement.lang, { month: 'short', year: 'numeric' });
+                };
+                return { chart: labels.map((l, i) => [l, datasets[0].data[i]]), months: rows.map((r) => [label(r), r.total]) };
+            }, d.loans_by_month);
+            expect(months).toEqual(chart);
         } finally {
             await page.close();
         }

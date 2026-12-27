@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Keep a local test run cool: low priority and at most TEST_CPU_PERCENT of one
 # CPU for the runner and all its children (15 by default, 0 to opt out).
+# The quota needs a systemd user manager; without one the run is only held to a
+# single CPU, and says so.
 # Does nothing in CI. Usage, before the runner starts any work:
 #   bash tests/quiet-test.sh "$$" || exit $?
 # Only move the calling process and its future children, never the login shell.
@@ -29,8 +31,12 @@ if [[ -e /sys/fs/cgroup/cgroup.controllers ]] && command -v busctl >/dev/null &&
         sleep 0.01
     done
 fi
-# On Linux without a user manager use one allowed CPU instead.
+# Without a user manager there is no quota: use one allowed CPU instead.
 if command -v taskset >/dev/null && [[ -r /proc/$PPID/status ]]; then
     cpu=$(awk '/^Cpus_allowed_list:/ {print $2}' "/proc/$PPID/status")
-    taskset -apc "${cpu%%[,-]*}" "$PPID" >/dev/null || true
+    if taskset -apc "${cpu%%[,-]*}" "$PPID" >/dev/null; then
+        echo "quiet-test: no CPU quota without systemd, this run may use one whole CPU" >&2
+        exit 0
+    fi
 fi
+echo "quiet-test: no way to limit the CPU here, this run only has a low priority" >&2

@@ -141,16 +141,17 @@ try {
     require_once $root . '/storage/plugins/oai-pmh-server/OaiPmhServerPlugin.php';
     $oaiClass = 'App\\Plugins\\OaiPmhServer\\OaiPmhServerPlugin';
     $oaiPlugin = new $oaiClass($db, new \App\Support\HookManager($db));
-    // The harvest asks for what changed since the first of the two rows: both
-    // are inside its first page, whatever the size of the catalogue.
+    // The harvest asks for what changed since the first of the two rows and
+    // follows the resumption tokens: a token alone does not prove a book is there.
     $since = (string) $db->query("SELECT MIN(updated_at) AS since FROM libri WHERE id IN ({$wantedId}, {$heldId})")->fetch_assoc()['since'];
-    $oaiRequest = (new \Slim\Psr7\Factory\ServerRequestFactory())->createServerRequest('GET', '/oai')->withQueryParams([
-        'verb' => 'ListRecords',
-        'metadataPrefix' => 'oai_dc',
-        'set' => 'books',
-        'from' => gmdate('Y-m-d\TH:i:s\Z', (int) strtotime($since)),
-    ]);
-    $oai = (string) $oaiPlugin->oaiPmhAction($oaiRequest, new \Slim\Psr7\Response())->getBody();
+    $params = ['verb' => 'ListRecords', 'metadataPrefix' => 'oai_dc', 'set' => 'books', 'from' => gmdate('Y-m-d\TH:i:s\Z', (int) strtotime($since))];
+    $oai = '';
+    do {
+        $oaiRequest = (new \Slim\Psr7\Factory\ServerRequestFactory())->createServerRequest('GET', '/oai')->withQueryParams($params);
+        $oaiPage = (string) $oaiPlugin->oaiPmhAction($oaiRequest, new \Slim\Psr7\Response())->getBody();
+        $oai .= $oaiPage;
+        $params = ['verb' => 'ListRecords', 'resumptionToken' => preg_match('~<resumptionToken[^>]*>([^<]+)</resumptionToken>~', $oaiPage, $m) === 1 ? $m[1] : ''];
+    } while ($params['resumptionToken'] !== '');
     $check(str_contains($oai, '<ListRecords>') && str_contains($oai, $heldTitle), 'OAI-PMH ListRecords still harvests a real holding');
     $check(!str_contains($oai, $wantedTitle), 'OAI-PMH ListRecords does not harvest a requested book');
 
