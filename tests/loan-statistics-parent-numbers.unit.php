@@ -118,6 +118,16 @@ $t->check(count(array_unique($volumes)) === 8 && min($volumes ?: [0]) >= 1, 'the
 $message = (string) ($_SESSION['success_message'] ?? '');
 $t->check(str_contains($message, '12bis') && str_contains($message, 'Special') && str_contains($message, '99999999'), 'and the message names them', $message);
 
+// A book that is already a volume of another work is not linked again: its number is free here.
+$series = "{$prefix} Shared";
+$other = $book('Other work');
+$taken = $book('Taken', $series, '1');
+$left = $book('Left', $series, 'Special');
+$db->query("INSERT INTO volumi (opera_id, volume_id, numero_volume) VALUES ({$other}, {$taken}, 1)");
+(new \App\Controllers\CollaneController())->createParentWork($request->withParsedBody(['collana' => $series, 'parent_title' => "{$prefix} Shared Parent"]), (new ResponseFactory())->createResponse(), $db);
+$t->check((int) $t->scalar("SELECT numero_volume FROM volumi WHERE volume_id = {$left}") === 1, 'a book of another work takes no number', (string) $t->scalar("SELECT numero_volume FROM volumi WHERE volume_id = {$left}"));
+$t->check((int) $t->scalar("SELECT opera_id FROM volumi WHERE volume_id = {$taken}") === $other, 'and stays where it was');
+
 $full = array_map(static fn (int $n): array => ['numero_serie' => (string) $n], range(1, 65535));
 $t->check(\App\Controllers\CollaneController::volumeNumbers($full)[65534] === 65535, 'the last number a volume can have is used');
 $stopped = false;

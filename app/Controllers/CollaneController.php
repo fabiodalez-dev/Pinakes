@@ -682,11 +682,22 @@ class CollaneController
             $seriesRepo = new SeriesRepository($db);
             $seriesRepo->assignPrimarySeries($parentId, $collana);
 
-            // Link all books in the collana as volumes.
+            // Link all books in the collana as volumes, except those that are
+            // volumes of another work already: they would take a number here
+            // and then be refused (volumi.volume_id is unique).
             $rows = array_values(array_filter(
                 $seriesRepo->getBooksForSeries($collana),
                 static fn(array $row): bool => (int) ($row['id'] ?? 0) !== $parentId
             ));
+            if ($rows !== []) {
+                $ids = implode(',', array_map(static fn(array $row): int => (int) $row['id'], $rows));
+                $linked = $db->query("SELECT volume_id FROM volumi WHERE volume_id IN ({$ids})");
+                if (!$linked instanceof \mysqli_result) {
+                    throw new \RuntimeException('Unable to read the volumes of other works');
+                }
+                $taken = array_fill_keys(array_map('intval', array_column($linked->fetch_all(MYSQLI_ASSOC), 'volume_id')), true);
+                $rows = array_values(array_filter($rows, static fn(array $row): bool => !isset($taken[(int) $row['id']])));
+            }
             if ($rows !== []) {
                 $numbers = self::volumeNumbers($rows);
                 $stmtInsert = $db->prepare("INSERT IGNORE INTO volumi (opera_id, volume_id, numero_volume) VALUES (?, ?, ?)");
