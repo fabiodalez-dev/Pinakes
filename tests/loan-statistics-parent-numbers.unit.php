@@ -16,6 +16,7 @@ use Slim\Psr7\Factory\ResponseFactory;
 use Slim\Psr7\Factory\ServerRequestFactory;
 
 $t = require __DIR__ . '/helpers/flows-review-d3.php';
+require_once $t->root . '/storage/plugins/mobile-api/MobileApiPlugin.php';
 require_once $t->root . '/app/helpers.php';
 $db = $t->db;
 $prefix = 'ZZ_STAT_' . $t->run;
@@ -126,5 +127,61 @@ try {
     $stopped = true;
 }
 $t->check($stopped, 'and there is no number after it: refused, not cut down to one already taken');
+
+$t->section('the same through the Mobile API');
+/** Runs $afterCommit once, right after a commit; from then on it can refuse every statement. */
+final class AfterCommitDb extends mysqli
+{
+    public ?Closure $afterCommit = null;
+    public bool $refuse = false;
+
+    public function commit(int $flags = 0, ?string $name = null): bool
+    {
+        $done = parent::commit($flags, $name);
+        $hook = $this->afterCommit;
+        $this->afterCommit = null;
+        $hook !== null && $hook($this);
+        return $done;
+    }
+
+    public function prepare(string $query): mysqli_stmt|false
+    {
+        return $this->refuse ? throw new mysqli_sql_exception('link lost after the commit') : parent::prepare($query);
+    }
+
+    public function query(string $query, int $result_mode = MYSQLI_STORE_RESULT): mysqli_result|bool
+    {
+        return $this->refuse ? throw new mysqli_sql_exception('link lost after the commit') : parent::query($query, $result_mode);
+    }
+}
+$viaApi = static function (string $label, Closure $afterCommit) use ($t, $db, $prefix, $book): array {
+    $name = "{$prefix} {$label}";
+    $db->query("INSERT INTO collane (nome) VALUES ('{$name}')");
+    $seriesId = (int) $db->insert_id;
+    $first = $book("{$label} 1", $name, '1');
+    $special = $book("{$label} S", $name, 'Special');
+    /** @var AfterCommitDb $link */
+    $link = ($t->connect)(AfterCommitDb::class);
+    $link->set_charset('utf8mb4');
+    \App\Support\DateHelper::synchronizeDatabaseSession($link);
+    $link->afterCommit = static fn (AfterCommitDb $c) => $afterCommit($c, $special);
+    $body = (new \Slim\Psr7\Factory\StreamFactory())->createStream((string) json_encode(['title' => "{$name} Parent"]));
+    $request = (new ServerRequestFactory())->createServerRequest('POST', '/staff/series')->withHeader('Content-Type', 'application/json')->withBody($body);
+    $response = (new \App\Plugins\MobileApi\Controllers\StaffSeriesController($link))->parentWork($request, (new ResponseFactory())->createResponse(), $seriesId);
+    $link->close();
+    $parent = (int) $t->scalar("SELECT id FROM libri WHERE titolo = '{$name} Parent'");
+    $data = json_decode((string) $response->getBody(), true)['data'] ?? null;
+    $expected = ['book_id' => $parent, 'title' => "{$name} Parent", 'renumbered' => [['book_id' => $special, 'series_number' => 'Special', 'volume_number' => 2]]];
+    return [$parent > 0 && $response->getStatusCode() === 201 && $data === $expected, json_encode([$response->getStatusCode(), $data, $expected])];
+};
+[$ok, $detail] = $viaApi('Edited', static function (AfterCommitDb $c, int $special) use ($db): void {
+    $db->query("UPDATE libri SET numero_serie = '7' WHERE id = {$special}");
+    $db->query("UPDATE libri_collane SET numero_serie = '7' WHERE libro_id = {$special}");
+});
+$t->check($ok, 'a number changed right after the creation is still reported as it was', $detail);
+[$ok, $detail] = $viaApi('Lost', static function (AfterCommitDb $c): void {
+    $c->refuse = true;
+});
+$t->check($ok, 'a work already saved is answered with its id, whatever fails afterwards', $detail);
 
 $t->finish();

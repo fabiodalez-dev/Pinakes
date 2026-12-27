@@ -598,7 +598,7 @@ class CollaneController
     }
 
     /** Whether the book had a number in the series that a volume cannot have. */
-    public static function isRenumbered(mixed $seriesNumber): bool
+    private static function isRenumbered(mixed $seriesNumber): bool
     {
         return trim((string) $seriesNumber) !== '' && self::wholeNumber($seriesNumber) === null;
     }
@@ -611,9 +611,15 @@ class CollaneController
 
     /**
      * Create a multi-volume parent work from a collana.
+     *
+     * @param list<array{book_id: int, series_number: string, volume_number: int}> $renumbered
+     *        filled with the books whose number in the series could not be a
+     *        volume number, as this creation read and wrote them
+     * @param-out list<array{book_id: int, series_number: string, volume_number: int}> $renumbered
      */
-    public function createParentWork(Request $request, Response $response, mysqli $db): Response
+    public function createParentWork(Request $request, Response $response, mysqli $db, array &$renumbered = []): Response
     {
+        $renumbered = [];
         $data = $request->getParsedBody() ?? [];
         $collana = trim((string) ($data['collana'] ?? ''));
         // SEC1-1 (review): cap parent title length to the libri.titolo column
@@ -653,7 +659,6 @@ class CollaneController
         // canonical availability projection are one logical write.
         $parentId = 0;
         $linkedCount = 0;
-        $renumbered = [];
         $db->begin_transaction();
         try {
             // Zero copies, but is_desiderata defaults to 0, so the parent work
@@ -696,7 +701,7 @@ class CollaneController
                     if ($stmtInsert->affected_rows > 0) {
                         $linkedCount++;
                         if (self::isRenumbered($row['numero_serie'] ?? null)) {
-                            $renumbered[] = sprintf('%s → %d', trim((string) $row['numero_serie']), $num);
+                            $renumbered[] = ['book_id' => $bookId, 'series_number' => trim((string) $row['numero_serie']), 'volume_number' => $num];
                         }
                     }
                 }
@@ -710,6 +715,7 @@ class CollaneController
             $db->commit();
         } catch (\Throwable $e) {
             $db->rollback();
+            $renumbered = [];
             \App\Support\SecureLogger::error('CollaneController::createParentWork failed', ['error' => $e->getMessage()]);
             $_SESSION['error_message'] = $e instanceof \DomainException ? $e->getMessage() : __('Errore nella creazione dell\'opera');
             return $response->withHeader('Location', url('/admin/series'))->withStatus(302);
@@ -722,7 +728,8 @@ class CollaneController
 
         $_SESSION['success_message'] = sprintf(__('Opera "%s" creata con %d volumi'), $parentTitle, $linkedCount);
         if ($renumbered !== []) {
-            $_SESSION['success_message'] .= '. ' . sprintf(__('Numeri di volume da controllare: %s'), implode(', ', $renumbered));
+            $changes = array_map(static fn (array $r): string => sprintf('%s → %d', $r['series_number'], $r['volume_number']), $renumbered);
+            $_SESSION['success_message'] .= '. ' . sprintf(__('Numeri di volume da controllare: %s'), implode(', ', $changes));
         }
         return $response->withHeader('Location', url('/admin/books/' . $parentId))->withStatus(302);
     }
