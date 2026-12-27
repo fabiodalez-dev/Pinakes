@@ -130,7 +130,7 @@ $check(is_array($pj) && version_compare((string) ($pj['version'] ?? '0'), '1.0.1
 // Render badges.php in isolation (stub __()).
 if (!function_exists('__')) { function __($s) { return $s; } }
 $renderBadges = static function (string $context): string {
-    $sources = ['anna' => ['label' => "Anna's Archive", 'icon' => 'fas fa-book-open', 'url' => 'https://x/%s']];
+    $sources = ['archive' => ['label' => 'Internet Archive', 'icon' => 'fas fa-book-open', 'url' => 'https://x/%s']];
     $query = 'Test Book';
     $isbn = '';
     ob_start();
