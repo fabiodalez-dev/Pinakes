@@ -20,6 +20,9 @@
 set -uo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || exit 2
 
+# PHPStan and the suites below stay within the local CPU budget.
+bash tests/quiet-test.sh "$$" || exit $?
+
 CIQ_TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/pinakes-ci-quality.XXXXXX")" || exit 2
 readonly CIQ_TMP_DIR
 cleanup_ciq_tmp() { rm -rf -- "$CIQ_TMP_DIR"; }

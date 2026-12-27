@@ -456,6 +456,7 @@ phpunit.xml
 tests/*
 !tests/*.spec.js
 !tests/*.config.js
+!tests/quiet-test.sh
 !tests/*.unit.php
 !tests/*.integration.php
 !tests/*.test.sh
