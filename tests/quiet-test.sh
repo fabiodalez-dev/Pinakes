@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Keep a local test run cool: low priority and at most TEST_CPU_PERCENT of one
-# CPU for the runner and all its children (15 by default, 0 to opt out).
+# CPU for the runner and all its children (1 to 15, default 15).
 # The quota needs a systemd user manager; without one the run is only held to a
 # single CPU, and says so.
 # Does nothing in CI. Usage, before the runner starts any work:
 #   bash tests/quiet-test.sh "$$" || exit $?
 # Only move the calling process and its future children, never the login shell.
 set -eu
-[[ ${1:-} == "$PPID" && -z ${CI:-} && ${TEST_CPU_PERCENT:-15} != 0 ]] || exit 0
+[[ ${1:-} == "$PPID" && -z ${CI:-} ]] || exit 0
 quota=${TEST_CPU_PERCENT:-15}
-[[ $quota =~ ^[1-9][0-9]{0,3}$ ]] || { echo 'Invalid TEST_CPU_PERCENT' >&2; exit 2; }
+[[ $quota =~ ^([1-9]|1[0-5])$ ]] || { echo 'Invalid TEST_CPU_PERCENT' >&2; exit 2; }
 # Playwright reloads its config in workers that already share the quota.
 if grep -qs '/quiet-tests-[0-9]*\.scope$' "/proc/$PPID/cgroup"; then exit 0; fi
 renice -n 10 -p "$PPID" >/dev/null 2>&1 || true
@@ -30,6 +30,11 @@ if [[ -e /sys/fs/cgroup/cgroup.controllers ]] && command -v busctl >/dev/null &&
         if grep -qs "/quiet-tests-$PPID.scope$" "/proc/$PPID/cgroup"; then exit 0; fi
         sleep 0.01
     done
+fi
+# A configured shared budget must also cover simultaneous runs.
+if (( ${#slice[@]} )); then
+    echo "quiet-test: could not join quiettests.slice" >&2
+    exit 1
 fi
 # Without a user manager there is no quota: use one allowed CPU instead.
 if command -v taskset >/dev/null && [[ -r /proc/$PPID/status ]]; then

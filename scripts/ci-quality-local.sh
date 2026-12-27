@@ -58,7 +58,7 @@ warn() { printf "  ${Y}⚠${N} %s\n" "$1"; }
 
 # 1 ── PHPStan (level 5) ──────────────────────────────────────────────────────
 step "PHPStan (level 5, full tree)"
-if "$PHPSTAN" analyse --no-progress --memory-limit=512M >"$CIQ_TMP_DIR/phpstan.log" 2>&1; then
+if "$PHPSTAN" analyse --debug --no-progress --memory-limit=512M >"$CIQ_TMP_DIR/phpstan.log" 2>&1; then
   ok "no errors"
 else
   bad "PHPStan errors:"; tail -20 "$CIQ_TMP_DIR/phpstan.log" | sed 's/^/    /'
