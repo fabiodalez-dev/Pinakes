@@ -41,8 +41,7 @@ test.describe.serial('GoodLib custom domains', () => {
   });
 
   test('accepts suggested mirrors and custom hosts in the same field', async ({ page }) => {
-    const annaCustom = 'https://annas-archive.custom.test/path?q=ignored';
-    const zlibCustom = 'z-lib.custom.test:8443';
+    const zlibCustom = 'https://z-lib.custom.test:8443/path?q=ignored';
 
     // Navigate to admin — will redirect to login page regardless of locale
     await page.goto(`${BASE_URL}/admin/dashboard`);
@@ -58,17 +57,14 @@ test.describe.serial('GoodLib custom domains', () => {
     // the plugin's stored (encrypted) settings, which are shared state a prior
     // run may have left disabled. Enable them explicitly so the badges render —
     // this is also the real operator flow (tick the sources, then set domains).
-    await page.locator('#goodlib_anna').check();
+    await page.locator('#goodlib_archive').check();
     await page.locator('#goodlib_zlib').check();
     await page.locator('#goodlib_gutenberg').check();
     await page.locator('#goodlib_frontend').check();
     await page.locator('#goodlib_admin').check();
 
-    await expect(page.locator('#goodlib_anna_domain_select option')).toHaveCount(4);
     await expect(page.locator('#goodlib_zlib_domain_select option')).toHaveCount(6);
 
-    await page.locator('#goodlib_anna_domain_select').selectOption('__custom__');
-    await page.locator('#goodlib_anna_domain_custom').fill(annaCustom);
     await page.locator('#goodlib_zlib_domain_select').selectOption('__custom__');
     await page.locator('#goodlib_zlib_domain_custom').fill(zlibCustom);
     await page.getByRole('button', { name: 'Salva' }).click();
@@ -79,9 +75,9 @@ test.describe.serial('GoodLib custom domains', () => {
     // Use admin book detail (locale-independent URL)
     await page.goto(`${BASE_URL}/admin/books/${book.id}`);
 
-    await expect(page.getByRole('link', { name: "Anna's Archive" })).toHaveAttribute(
+    await expect(page.getByRole('link', { name: 'Internet Archive' })).toHaveAttribute(
       'href',
-      /https:\/\/annas-archive\.custom\.test\/search\?q=/
+      /https:\/\/archive\.org\/search\?query=/
     );
     await expect(page.getByRole('link', { name: 'Z-Library' })).toHaveAttribute(
       'href',

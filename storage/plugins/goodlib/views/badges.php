@@ -12,6 +12,22 @@
  */
 $context = $context ?? 'frontend';
 /** @var string $isbn */
+
+// The Internet Archive reads the query as a search language, where "?",
+// brackets, slashes and capital AND/OR/NOT are commands: only the words are
+// sent, and only texts are asked for.
+$words = trim((string) preg_replace('/[^\p{L}\p{M}\p{N}\'’]+/u', ' ', $query));
+$words = (string) preg_replace_callback('/\b(?:AND|OR|NOT|TO)\b/u', static fn (array $m): string => strtolower($m[0]), $words);
+if (preg_match('/[\p{L}\p{N}]/u', $words) !== 1) {
+    $words = '';
+    if ($isbn === '') {
+        // A title made of signs only: nothing to ask the Internet Archive for.
+        unset($sources['archive']);
+    }
+}
+if ($sources === []) {
+    return;
+}
 ?>
 <div class="plugin-source-search plugin-source-search--<?= $context === 'admin' ? 'admin' : 'frontend' ?> text-base text-gray-600">
   <div class="plugin-source-search__heading inline-flex items-center gap-2 font-medium">
@@ -22,11 +38,15 @@ $context = $context ?? 'frontend';
     <?php foreach ($sources as $key => $source): ?>
       <?php
         $sourceLabel = __($source['label']);
-        // Anna's Archive and Z-Library: prefer ISBN for exact edition match
-        // Gutenberg: always use title+author (ISBN search not supported)
-        $useIsbn = $isbn !== '' && ($key === 'anna' || $key === 'zlib');
+        // Z-Library: prefer ISBN for exact edition match
+        // Internet Archive and Gutenberg: always use title+author (ISBN search not supported)
+        $useIsbn = $isbn !== '' && $key === 'zlib';
         $searchTerm = $useIsbn ? $isbn : $query;
-        $encodedTerm = urlencode($searchTerm);
+        $sentTerm = $searchTerm;
+        if ($key === 'archive') {
+            $sentTerm = ($words !== '' ? $words : $isbn) . ' mediatype:texts';
+        }
+        $encodedTerm = urlencode($sentTerm);
       ?>
       <a href="<?= htmlspecialchars(sprintf($source['url'], $encodedTerm), ENT_QUOTES, 'UTF-8') ?>"
          target="_blank"
