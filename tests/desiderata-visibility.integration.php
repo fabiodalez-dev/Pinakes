@@ -7,9 +7,10 @@ declare(strict_types=1);
  * — the mobile app and the interoperability protocols — because that is where a
  * wish quietly becomes a holding in another catalogue's eyes.
  *
- * Every check drives the real class or the real HTTP endpoint. A test that only
- * grepped the sources for the filter would pass on a filter placed inside a
- * single-quoted string, which ships as literal text into the SQL.
+ * Every check drives the real class, never a server that may or may not be
+ * running. A test that only grepped the sources for the filter would pass on a
+ * filter placed inside a single-quoted string, which ships as literal text into
+ * the SQL.
  *
  * WHERE EACH SECTION RUNS
  *   A, B, B2, C, C2 run against the INSTALLATION's database. They are
@@ -133,29 +134,51 @@ try {
     }
 
     echo "B. Harvesting and search protocols\n";
-    // OAI-PMH and SRU answer over HTTP on the dev server; drive them as a
-    // harvester would rather than trusting the query text.
-    $base = getenv('E2E_BASE_URL') ?: 'http://localhost:8081';
-    $http = static function (string $url): string {
-        $context = stream_context_create(['http' => ['timeout' => 20, 'ignore_errors' => true]]);
-        return (string) @file_get_contents($url, false, $context);
-    };
+    // Drive the actions behind /oai and /api/sru in this process, as a
+    // harvester's request would reach them. Over HTTP the answer depended on
+    // what listened on the port: nothing (CI), so the checks were skipped, or a
+    // site with the plugin off, whose 404 page was read as a harvest.
+    require_once $root . '/storage/plugins/oai-pmh-server/OaiPmhServerPlugin.php';
+    $oaiClass = 'App\\Plugins\\OaiPmhServer\\OaiPmhServerPlugin';
+    $oaiPlugin = new $oaiClass($db, new \App\Support\HookManager($db));
+    // The harvest asks for what changed since the first of the two rows: both
+    // are inside its first page, whatever the size of the catalogue.
+    $since = (string) $db->query("SELECT MIN(updated_at) AS since FROM libri WHERE id IN ({$wantedId}, {$heldId})")->fetch_assoc()['since'];
+    $oaiRequest = (new \Slim\Psr7\Factory\ServerRequestFactory())->createServerRequest('GET', '/oai')->withQueryParams([
+        'verb' => 'ListRecords',
+        'metadataPrefix' => 'oai_dc',
+        'set' => 'books',
+        'from' => gmdate('Y-m-d\TH:i:s\Z', (int) strtotime($since)),
+    ]);
+    $oai = (string) $oaiPlugin->oaiPmhAction($oaiRequest, new \Slim\Psr7\Response())->getBody();
+    $check(str_contains($oai, '<ListRecords>') && str_contains($oai, $heldTitle), 'OAI-PMH ListRecords still harvests a real holding');
+    $check(!str_contains($oai, $wantedTitle), 'OAI-PMH ListRecords does not harvest a requested book');
 
-    $oai = $http($base . '/oai?verb=ListRecords&metadataPrefix=oai_dc');
-    if ($oai !== '' && !str_contains($oai, 'badVerb')) {
-        $check(!str_contains($oai, $wantedTitle), 'OAI-PMH ListRecords does not harvest a requested book');
-        $check(str_contains($oai, $heldTitle) || str_contains($oai, 'resumptionToken'), 'OAI-PMH still harvests the collection');
-    } else {
-        echo "     NOTE: /oai unreachable, skipping the harvesting checks\n";
+    // The class files endpoint.php loads for /api/sru.
+    foreach ([
+        'Exceptions/CQLException.php',
+        'Exceptions/InvalidCQLSyntaxException.php',
+        'Exceptions/UnsupportedIndexException.php',
+        'Exceptions/UnsupportedRelationException.php',
+        'Exceptions/SRUQueryException.php',
+        'Exceptions/DatabaseException.php',
+        'CQLParser.php',
+        'RecordFormatter.php',
+        'DublinCoreFormatter.php',
+        'MARCXMLFormatter.php',
+        'MODSFormatter.php',
+        'UNIMARCXMLFormatter.php',
+        'SRUServer.php',
+    ] as $sruFile) {
+        require_once $root . '/storage/plugins/z39-server/classes/' . $sruFile;
     }
-
-    $sru = $http($base . '/api/sru?operation=searchRetrieve&version=1.2&query=' . rawurlencode("dc.title=ZZVIS"));
-    if ($sru !== '') {
-        $check(!str_contains($sru, $wantedTitle), 'SRU searchRetrieve does not return a requested book');
-        $check(str_contains($sru, $heldTitle), 'SRU searchRetrieve still returns the holding');
-    } else {
-        echo "     NOTE: /api/sru unreachable, skipping the SRU checks\n";
-    }
+    $sru = (new \Z39Server\SRUServer($db, ['supported_formats' => 'dc', 'default_format' => 'dc', 'default_records' => '10', 'max_records' => '100', 'enable_logging' => 'false']))->handleRequest([
+        'operation' => 'searchRetrieve',
+        'version' => '1.2',
+        'query' => "dc.title={$token}",
+    ]);
+    $check(str_contains($sru, $heldTitle), 'SRU searchRetrieve still returns the holding');
+    $check(!str_contains($sru, $wantedTitle), 'SRU searchRetrieve does not return a requested book');
 
     echo "B2. A withdrawn holding is REPORTED as deleted, not silently dropped\n";
     // The sections above only prove that a book flagged from birth never
@@ -185,10 +208,6 @@ try {
     // incremental window below returns happened at or after this instant.
     $mark = (string) $db->query('SELECT NOW() AS n')->fetch_assoc()['n'];
     $db->query('UPDATE libri SET is_desiderata = 1 WHERE id = ' . $transitionId);
-
-    require_once $root . '/storage/plugins/oai-pmh-server/OaiPmhServerPlugin.php';
-    $oaiClass = 'App\\Plugins\\OaiPmhServer\\OaiPmhServerPlugin';
-    $oaiPlugin = new $oaiClass($db, new \App\Support\HookManager($db));
 
     // GetRecord: a deleted header, never idDoesNotExist.
     $resolved = $callPrivate($oaiPlugin, 'resolveIdentifier', ["oai:pinakes:book:{$transitionId}", 'pinakes']);
