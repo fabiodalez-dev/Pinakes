@@ -38,7 +38,8 @@ final class SetVolumeRow
      *
      * @param array<string, mixed> $row
      * @param bool $foreignId the id of the row is another program's (LibraryThing):
-     *        it confirms a volume only together with the series number
+     *        it confirms a volume only together with the series number, and never
+     *        one with an identifier of its own that is not the row's
      * @throws \RuntimeException when more than one volume could be the one
      */
     public static function volume(\mysqli $db, array $row, string $code, bool $foreignId = false): ?int
@@ -60,7 +61,9 @@ final class SetVolumeRow
             // The id of the record, confirmed by its place in the set or by its title,
             // unless the number in the row is the one of another volume.
             if ((int) $volume['id'] === (int) ($row['id'] ?? 0)
-                && ($sameNumber || (!$foreignId && $sameTitle && ($number === '' || !in_array($number, $numbers, true))))) {
+                && ($foreignId
+                    ? $sameNumber && !self::otherIdentifiers($row, $volume, $code)
+                    : $sameNumber || ($sameTitle && ($number === '' || !in_array($number, $numbers, true))))) {
                 return (int) $volume['id'];
             }
             if ($sameTitle && !self::otherIdentifiers($row, $volume, $code)) {

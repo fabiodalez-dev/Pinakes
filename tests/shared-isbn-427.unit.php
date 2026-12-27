@@ -107,6 +107,14 @@ $t->check(count($public) === 3 && array_column($public, 'isbn_set', 'id')[$secon
 $public10 = (new ReflectionMethod(\App\Controllers\PublicApiController::class, 'findBooks'))->invoke(new \App\Controllers\PublicApiController(), $db, null, null, $x->isbn10(1), null);
 $t->check(array_column($public10, 'id') == array_column($public, 'id'), 'the public API gives the same volumes for the ISBN-10', json_encode([array_column($public10, 'id'), array_column($public, 'id')]));
 
+$wantedColumn = $db->query("SHOW COLUMNS FROM libri LIKE 'is_desiderata'")->num_rows > 0;
+if ($wantedColumn) {
+    $other = $x->book('Other form', ['ean' => $x->isbn13(9)]);
+    $x->book('Wanted', ['isbn_set' => $x->isbn13(9), 'is_desiderata' => 1]);
+    $shown = (new ReflectionMethod(\App\Controllers\PublicApiController::class, 'findBooks'))->invoke(new \App\Controllers\PublicApiController(), $db, null, null, $x->isbn10(9), null);
+    $t->check($shown === [], 'a wanted volume does not show through the public API by what it makes others match', json_encode(array_column($shown, 'id')));
+}
+
 $ownOnly = array_values(array_filter($public, static fn (array $b): bool => $b['id'] !== $second && $b['isbn13'] === $set));
 $t->check(count($ownOnly) === 1 && !array_key_exists('isbn_set', $ownOnly[0]), 'a book without one keeps exactly the keys it had');
 
@@ -179,6 +187,17 @@ $submit('Opera 2 bis', ['isbn_set' => ['x']], $two['id']);
 $t->check($x->codes($two['id'])['isbn_set'] === $code, 'a value that is not text does not clear it');
 $move = $submit('Plain', ['isbn13' => $code], $plain);
 $t->check($move['status'] === 409 && $move['json']['existing_book']['set_offer']['isbn_set'] === $code, 'an existing book given the ISBN of the set gets the same offer', json_encode($move['json']));
+$cover = '/uploads/copertine/zz-set427-' . $t->run . '.jpg';
+$coverFile = $t->root . '/public' . $cover;
+$t->ensureDir(dirname($coverFile));
+file_put_contents($coverFile, 'x');
+$t->onCleanup(static function () use ($coverFile): void {
+    is_file($coverFile) && unlink($coverFile);
+});
+$db->query("UPDATE libri SET copertina_url = '{$cover}' WHERE id = {$plain}");
+$remove = ['remove_cover' => '1', 'copertina_url' => $cover];
+$t->check($submit('Plain', $remove + ['isbn13' => $code], $plain)['status'] === 409 && is_file($coverFile) && $x->row($plain)['copertina_url'] === $cover, 'a save that is refused does not remove the cover');
+$t->check($submit('Plain', $remove, $plain)['status'] === 302 && !is_file($coverFile) && $x->row($plain)['copertina_url'] === null, 'one that goes through does', json_encode([is_file($coverFile), $x->row($plain)['copertina_url']]));
 $submit('Opera 2', ['isbn_set' => ''], $two['id']);
 $t->check($x->codes($two['id'])['isbn_set'] === null, 'an emptied field is cleared');
 $log = $db->query("SELECT COUNT(*) FROM log_modifiche WHERE tabella = 'libri' AND record_id = {$two['id']} AND CONCAT_WS(' ', dati_precedenti, dati_nuovi) LIKE '%isbn\\_set%'")->fetch_row()[0];

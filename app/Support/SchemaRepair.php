@@ -218,13 +218,21 @@ final class SchemaRepair
     }
 
     /**
-     * Data a column needs when it arrives late. utenti.privacy_accettata is
+     * Data, or the index, a column needs when it arrives late. utenti.privacy_accettata is
      * only written at registration, so an install that missed it could not
      * register anyone; a reader with a recorded acceptance date accepted.
      * Returns false when the backfill statement failed.
      */
     private static function afterColumnAdded(\mysqli $db, string $table, string $column): bool
     {
+        if ($table === 'libri' && $column === 'isbn_set') {
+            // SharedIsbn uses the column as soon as it is there: not without its index.
+            try {
+                return $db->query('ALTER TABLE `libri` ADD KEY `idx_libri_isbn_set` (`isbn_set`)') === true || $db->errno === 1061;
+            } catch (\Throwable $e) {
+                return (int) $e->getCode() === 1061;
+            }
+        }
         if ($table !== 'utenti' || $column !== 'privacy_accettata') {
             return true;
         }

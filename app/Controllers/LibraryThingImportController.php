@@ -553,11 +553,7 @@ class LibraryThingImportController
                         throw new \Exception(__('Titolo mancante'));
                     }
 
-                    // Before the transaction: what another import has just committed
-                    // must be seen.
-                    $setCode = $this->setCodeOfRow($db, $parsedData, $this->writtenBookIds);
-                    $setLock = $setCode !== null ? \App\Support\SetVolumeRow::lock($db, $setCode) : null;
-                    $db->begin_transaction();
+                    $setLock = $this->beginRow($db, $parsedData);
 
                     // What this row creates is counted only once its
                     // transaction commits: a row refused after the publisher /
@@ -1720,6 +1716,35 @@ class LibraryThingImportController
             return null;
         }
         return $id;
+    }
+
+    /**
+     * Start the transaction of a row, holding the lock of the set it belongs to.
+     * The lock is taken first, so that what another import has just committed is
+     * seen; the code is then read again in the transaction, whose first read fixes
+     * what upsertBook() sees: a set recorded in between would be written unlocked.
+     *
+     * @param array<string, mixed> $data
+     * @return string|null the lock, for SetVolumeRow::unlock()
+     */
+    private function beginRow(\mysqli $db, array $data): ?string
+    {
+        for ($attempt = 0; $attempt < 3; $attempt++) {
+            $code = $this->setCodeOfRow($db, $data, $this->writtenBookIds);
+            $lock = $code !== null ? \App\Support\SetVolumeRow::lock($db, $code) : null;
+            try {
+                $db->begin_transaction();
+                if ($this->setCodeOfRow($db, $data, $this->writtenBookIds) === $code) {
+                    return $lock;
+                }
+                $db->rollback();
+            } catch (\Throwable $e) {
+                \App\Support\SetVolumeRow::unlock($db, $lock);
+                throw $e;
+            }
+            \App\Support\SetVolumeRow::unlock($db, $lock);
+        }
+        throw new \RuntimeException('The multi-volume set of the row keeps changing.');
     }
 
     /**

@@ -212,6 +212,49 @@ $t->check($refused(static fn () => $row(['titolo' => $x->title('Which'), 'isbn13
 $t->check($refused(static fn () => $lt(['Title' => $x->title('Which'), 'ISBNs' => $code])), 'LibraryThing: the same');
 $r = $lt(['Book Id' => (string) $plain, 'Title' => $x->title('Which'), 'ISBNs' => $code, 'Series' => $x->title('W') . ' ; 2']);
 $t->check($r['id'] === $numbered, 'LibraryThing: the number comes before a Book Id that may be of another program', json_encode($r));
+$code = $x->isbn13(95);
+$x->book('Foreign one', ['isbn13' => $code]);
+$own = $x->book('Foreign two', ['isbn_set' => $code, 'isbn13' => $x->isbn13(96), 'numero_serie' => '2']);
+$foreign = ['Book Id' => (string) $own, 'Title' => $x->title('Foreign two'), 'Series' => $x->title('F') . ' ; 2'];
+$r = $lt($foreign + ['ISBNs' => $code]);
+$t->check($r['id'] === $own && $x->codes($own)['isbn13'] === $x->isbn13(96), 'LibraryThing: a Book Id and the number, with no other ISBN, are the volume', json_encode($r));
+$r = $lt($foreign + ['ISBNs' => $code . ', ' . $x->isbn10(97)]);
+$t->check($r['action'] === 'created' && $x->codes($own)['isbn13'] === $x->isbn13(96) && $x->codes($own)['isbn10'] === null, 'but not when the row has another ISBN: the one of the volume is not replaced', json_encode([$r, $x->codes($own)]));
+$homonym = $x->book('Foreign three');
+$r = $lt(['Book Id' => (string) $homonym, 'Title' => $x->title('Foreign three'), 'ISBNs' => $code, 'Series' => $x->title('F') . ' ; 3']);
+$t->check($r['action'] === 'created' && $x->codes($homonym)['isbn_set'] === null, 'LibraryThing: a book outside the set is not taken in by a Book Id without its number', json_encode($r));
+$joins = $x->book('Foreign four', ['numero_serie' => '4']);
+$r = $lt(['Book Id' => (string) $joins, 'Title' => $x->title('Foreign four'), 'ISBNs' => $code, 'Series' => $x->title('F') . ' ; 4']);
+$t->check($r['id'] === $joins && $x->codes($joins)['isbn_set'] === $code, 'with its number it is', json_encode($r));
+
+$t->section('a set recorded by somebody else while a row is being read');
+$env = Dotenv\Dotenv::parse((string) @file_get_contents($t->root . '/.env'));
+$setting = static fn (string $name): string => (string) (getenv("E2E_{$name}") ?: ($env[$name] ?? ''));
+/** Another request writes a volume just before the transaction of the row starts. */
+$racing = new class($setting('DB_HOST') ?: '127.0.0.1', $setting('DB_USER'), $setting('DB_PASS'), $setting('DB_NAME'), (int) ($setting('DB_PORT') ?: 3306), $setting('DB_SOCKET') ?: null) extends \mysqli {
+    public ?\Closure $before = null;
+    public function begin_transaction(int $flags = 0, ?string $name = null): bool
+    {
+        $before = $this->before;
+        $this->before = null;
+        $before?->__invoke();
+        return parent::begin_transaction($flags, $name);
+    }
+};
+$racing->set_charset('utf8mb4');
+$code = $x->isbn13(98);
+$racing->before = static fn () => $x->book('Race one', ['isbn_set' => $code]);
+$importer = new \App\Controllers\LibraryThingImportController();
+$parsed = (new ReflectionMethod($importer, 'parseLibraryThingRow'))->invoke($importer, ['Title' => $x->title('Race two'), 'ISBNs' => $code]);
+$lock = (new ReflectionMethod($importer, 'beginRow'))->invoke($importer, $racing, $parsed);
+$held = (int) $db->query("SELECT IS_FREE_LOCK('" . $db->real_escape_string((string) $lock) . "')")->fetch_row()[0] === 0;
+$t->check($lock !== null && $held, 'LibraryThing: the row is written with the lock of that set', json_encode($lock));
+$racing->rollback();
+\App\Support\SetVolumeRow::unlock($racing, $lock);
+$t->check((new ReflectionMethod($importer, 'beginRow'))->invoke($importer, $racing, ['titolo' => 'x', 'isbn13' => $x->isbn13(99)]) === null, 'a row of no set takes none');
+$racing->rollback();
+$racing->close();
+
 $code = $x->isbn13(76);
 $a = $x->book('Own', ['isbn_set' => $code, 'isbn13' => $x->isbn13(77)]);
 $state = [];

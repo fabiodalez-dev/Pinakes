@@ -1987,30 +1987,7 @@ class LibriController
 
         // Gestione rimozione copertina
         if (isset($data['remove_cover']) && $data['remove_cover'] === '1') {
-            // Cancella il file della copertina esistente se presente
-            if (!empty($currentBook['copertina_url'])) {
-                $oldCoverPath = $currentBook['copertina_url'];
-                // Solo se è un file locale (non URL esterno)
-                if (strpos($oldCoverPath, '/uploads/copertine/') === 0) {
-                    // SECURITY FIX #2 (CRITICAL): Prevent path traversal attacks
-                    $requestedPath = __DIR__ . '/../../public' . $oldCoverPath;
-                    $safePath = realpath($requestedPath);
-                    $baseDir = realpath($this->getCoversUploadPath());
-
-                    // Ensure resolved path is within allowed directory
-                    if ($safePath && $baseDir && str_starts_with($safePath, $baseDir . DIRECTORY_SEPARATOR) && is_file($safePath)) {
-                        // nosemgrep: php.lang.security.unlink-use.unlink-use -- path confined by the realpath() containment check above (SECURITY FIX #2), not user input
-                        unlink($safePath);
-                        $this->logCoverDebug('cover.deleted', ['path' => $oldCoverPath]);
-                    } else {
-                        $this->logCoverDebug('cover.delete.security_block', [
-                            'requested' => $oldCoverPath,
-                            'resolved' => $safePath,
-                            'baseDir' => $baseDir
-                        ]);
-                    }
-                }
-            }
+            // The file is deleted after the save: one that is refused keeps its cover.
             // Imposta a NULL per rimuovere dal database
             $fields['copertina_url'] = null;
         } elseif ($fields['copertina_url'] === '' || $fields['copertina_url'] === null) {
@@ -2370,10 +2347,12 @@ class LibriController
             // Replacing a cover writes a new uniquely-named file and repoints the
             // DB, leaving the previous local file orphaned (#166 review). Compare
             // the cover captured before this update against the final one and
-            // delete the old local file when it actually changed. The remove_cover
-            // branch already unlinks its file, so skip it here.
-            if (!$removeCoverRequested) {
-                $finalCover = $this->currentCoverUrl($db, $id);
+            // delete the old local file when it actually changed. A removed cover
+            // has no replacement to wait for.
+            $finalCover = $this->currentCoverUrl($db, $id);
+            if ($removeCoverRequested && $finalCover === '') {
+                $this->deleteLocalCoverFile((string) ($currentBook['copertina_url'] ?? ''));
+            } else {
                 $this->deleteLocalCoverFile((string) ($currentBook['copertina_url'] ?? ''), $finalCover);
                 // Also clean up the intermediate file downloadExternalCover()
                 // saved during this submit when a file upload / scraped URL

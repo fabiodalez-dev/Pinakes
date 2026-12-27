@@ -147,6 +147,10 @@ final class MarcBookImporter
                 throw new \RuntimeException(__('Gli identificativi del record (ISBN, EAN) appartengono a libri diversi del catalogo: record non importato.'));
             }
             $existingId = $this->findExisting($parsed);
+            if ($setCode === null && \App\Support\SetVolumeRow::code($this->db, $parsed) !== null) {
+                // The set was recorded meanwhile: once more, with its lock.
+                return $this->import($data, $counters, $warnings, $checkpoint);
+            }
 
             if ($existingId !== null && $this->mode === self::MODE_SKIP) {
                 $counters['skipped']++;

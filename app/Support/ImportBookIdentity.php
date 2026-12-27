@@ -216,6 +216,8 @@ trait ImportBookIdentity
             $id = trim((string) ($data[$column] ?? ''));
             $book = ctype_digit($id) ? $load((int) $id) : null;
             if ($book !== null && (self::sameTitle((string) $book['titolo'], $title) || ($ours && $title === ''))
+                // The id of another program can be equal by chance to one of ours.
+                && ($ours || SetVolumeRow::sameNumber($data, $book))
                 && SetVolumeRow::mayJoin($db, $data, $book, $setCode, $ours)) {
                 return (int) $book['id'];
             }
