@@ -731,7 +731,7 @@ class CsvImportController
         $sharedIsbn = false;
         $updateFields['isbn_set'] = (bool) ($updateFields['isbn_set'] ?? $updateFields['isbn']);
         $written = $resolveExisting ? ($importData['written_volumes'] ?? []) : [];
-        [$setCode, $setLock] = $this->beginRow($db, $parsedData, $written);
+        [$setCode, $setLocks] = $this->beginRow($db, $parsedData, $written);
         try {
             if ($setCode !== null && !$setKnown) {
                 throw new \App\Support\SetRecordedMeanwhile('The book was chosen before its multi-volume set was recorded.');
@@ -933,7 +933,7 @@ class CsvImportController
             $db->rollback();
             throw $e;
         } finally {
-            \App\Support\SetVolumeRow::unlock($db, $setLock);
+            \App\Support\SetVolumeRow::unlock($db, $setLocks);
         }
         \App\Support\ContentCache::deferBooksChanged();
 

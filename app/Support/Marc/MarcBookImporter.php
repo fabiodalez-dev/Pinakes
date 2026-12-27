@@ -136,9 +136,9 @@ final class MarcBookImporter
         }
         $parsed = $this->pipeline->normalizeImportRow(MarcBookData::toImportRow($data));
         $title = (string) ($parsed['titolo'] ?? '');
-        $setCode = \App\Support\SetVolumeRow::code($this->db, $parsed);
-        $setLock = $setCode !== null ? \App\Support\SetVolumeRow::lock($this->db, $setCode) : null;
+        $setLocks = \App\Support\SetVolumeRow::lock($this->db, $parsed);
         try {
+            $setCode = \App\Support\SetVolumeRow::code($this->db, $parsed);
             // Identifiers that belong to two different books (the ISBN of one,
             // the EAN or other ISBN form of another) name no single book: fill
             // would write one work's data into the other, overwrite would trip
@@ -149,6 +149,10 @@ final class MarcBookImporter
             $existingId = $this->findExisting($parsed);
 
             if ($existingId !== null && $this->mode === self::MODE_SKIP) {
+                // The locks keep out the other imports, not a book saved by hand.
+                if ($setCode === null && \App\Support\SetVolumeRow::code($this->db, $parsed) !== null) {
+                    throw new \App\Support\SetRecordedMeanwhile('The book was chosen before its multi-volume set was recorded.');
+                }
                 $counters['skipped']++;
                 return ['action' => 'skipped', 'id' => $existingId, 'title' => $title];
             }
@@ -178,11 +182,11 @@ final class MarcBookImporter
                 $setCode !== null
             );
         } catch (\App\Support\SetRecordedMeanwhile) {
-            // Nothing was written: once more, now with the lock of the set.
+            // Nothing was written: once more, now that the set is known.
             return $this->import($data, $counters, $warnings, $checkpoint);
         } finally {
             // Not kept while a cover is downloaded.
-            \App\Support\SetVolumeRow::unlock($this->db, $setLock);
+            \App\Support\SetVolumeRow::unlock($this->db, $setLocks);
         }
         return $this->complete($data, ['result' => $result + ['title' => $title], 'existing' => $existing], $counters, $warnings);
     }

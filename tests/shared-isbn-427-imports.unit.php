@@ -228,7 +228,7 @@ $r = $lt(['Book Id' => (string) $joins, 'Title' => $x->title('Foreign four'), 'I
 $t->check($r['id'] === $joins && $x->codes($joins)['isbn_set'] === $code, 'with its number it is', json_encode($r));
 
 $t->section('a set recorded by somebody else while a row is being read');
-/** Another request writes a volume just before the transaction of the row starts. */
+/** Another request writes a volume just before the transaction of the row starts, or a query fails or is overtaken. */
 class RacingConnection extends \mysqli
 {
     public ?\Closure $before = null;
@@ -239,6 +239,14 @@ class RacingConnection extends \mysqli
         $before?->__invoke();
         return parent::begin_transaction($flags, $name);
     }
+    public ?\Closure $onPrepare = null;
+    public function prepare(string $query): \mysqli_stmt|false
+    {
+        if ($this->onPrepare !== null) {
+            ($this->onPrepare)($query);
+        }
+        return parent::prepare($query);
+    }
 }
 $racing = ($t->connect)(RacingConnection::class);
 $racing->set_charset('utf8mb4');
@@ -246,13 +254,57 @@ $code = $x->isbn13(98);
 $racing->before = static fn () => $x->book('Race one', ['isbn_set' => $code]);
 $importer = new \App\Controllers\LibraryThingImportController();
 $parsed = (new ReflectionMethod($importer, 'parseLibraryThingRow'))->invoke($importer, ['Title' => $x->title('Race two'), 'ISBNs' => $code]);
-[, $lock] = (new ReflectionMethod($importer, 'beginRow'))->invoke($importer, $racing, $parsed, []);
-$held = (int) $db->query("SELECT IS_FREE_LOCK('" . $db->real_escape_string((string) $lock) . "')")->fetch_row()[0] === 0;
-$t->check($lock !== null && $held, 'LibraryThing: the row is written with the lock of that set', json_encode($lock));
+/** Whether another connection holds the lock of that code. */
+$locked = static fn (string $code): bool => $db->query("SELECT IS_USED_LOCK('pinakes-set:" . md5($db->query('SELECT DATABASE()')->fetch_row()[0] . "\0" . $code) . "')")->fetch_row()[0] !== null;
+[$found, $locks] = (new ReflectionMethod($importer, 'beginRow'))->invoke($importer, $racing, $parsed, []);
+$t->check($found === $code && $locked($code), 'LibraryThing: the row is written with the lock of that set', json_encode([$found, $locks]));
 $racing->rollback();
-\App\Support\SetVolumeRow::unlock($racing, $lock);
-$t->check((new ReflectionMethod($importer, 'beginRow'))->invoke($importer, $racing, ['titolo' => 'x', 'isbn13' => $x->isbn13(99)], []) === [null, null], 'a row of no set takes none');
+\App\Support\SetVolumeRow::unlock($racing, $locks);
+$t->check(!$locked($code), 'free again afterwards');
+[$found, $locks] = (new ReflectionMethod($importer, 'beginRow'))->invoke($importer, $racing, ['titolo' => 'x', 'isbn13' => $x->isbn13(99), 'ean' => $x->isbn13(64)], []);
+$t->check($found === null && $locked($x->isbn13(99)) && $locked($x->isbn13(64)), 'a row of no set holds the locks of all its codes: none of them can become a set while it is written', json_encode([$found, $locks]));
 $racing->rollback();
+\App\Support\SetVolumeRow::unlock($racing, $locks);
+$t->check(!$locked($x->isbn13(99)) && !$locked($x->isbn13(64)), 'and frees them all');
+[$found, $locks] = (new ReflectionMethod($importer, 'beginRow'))->invoke($importer, $racing, ['titolo' => 'x'], []);
+$t->check([$found, $locks] === [null, []], 'a row without codes takes none');
+$racing->rollback();
+$during = [];
+$state = [];
+$csv->importParsedRow($racing, ['titolo' => $x->title('Plain CSV'), 'isbn13' => $x->isbn13(63)], [], $state, null, true, static function () use (&$during, $locked, $x): void {
+    $during[] = $locked($x->isbn13(63));
+});
+$counters = $warnings = [];
+(new \App\Support\Marc\MarcBookImporter($racing, \App\Support\Marc\MarcBookImporter::MODE_OVERWRITE, false))->import(['titolo' => $x->title('Plain MARC'), 'isbn13' => $x->isbn13(62)], $counters, $warnings, static function () use (&$during, $locked, $x): void {
+    $during[] = $locked($x->isbn13(62));
+});
+$t->check($during === [true, true] && !$locked($x->isbn13(63)) && !$locked($x->isbn13(62)), 'CSV and MARC: the same, free again afterwards', json_encode($during));
+
+$racing->onPrepare = static function (string $sql) use ($racing): void {
+    if (str_contains($sql, 'l.isbn_set IN') && \App\Support\DbAtomic::inTransaction($racing)) {
+        throw new \RuntimeException('Lost while the set was being read');
+    }
+};
+$message = '';
+try {
+    $csv->importParsedRow($racing, ['titolo' => $x->title('Lost'), 'isbn13' => $x->isbn13(61)], [], $state, null, false);
+} catch (\RuntimeException $e) {
+    $message = $e->getMessage();
+}
+$racing->onPrepare = null;
+$t->check($message === 'Lost while the set was being read' && !\App\Support\DbAtomic::inTransaction($racing) && !$locked($x->isbn13(61)), 'an error while the set is read leaves neither a transaction open nor a lock taken', json_encode([$message, \App\Support\DbAtomic::inTransaction($racing)]));
+$racing->rollback();
+
+$owner = $x->book('Race skip owner', ['isbn13' => $x->isbn13(59)]);
+$racing->onPrepare = static function (string $sql) use ($racing, $x): void {
+    if (str_starts_with($sql, 'SELECT id FROM libri WHERE deleted_at IS NULL AND (')) {
+        $racing->onPrepare = null;
+        $x->book('Race skip other', ['isbn_set' => $x->isbn13(59)]);
+    }
+};
+$counters = [];
+$r = (new \App\Support\Marc\MarcBookImporter($racing, \App\Support\Marc\MarcBookImporter::MODE_SKIP, false))->import(['titolo' => $x->title('Race skip record'), 'isbn13' => $x->isbn13(59)], $counters);
+$t->check($r['action'] === 'created' && $r['id'] !== $owner && $counters['skipped'] === 0 && $counters['imported'] === 1, 'MARC, skipping duplicates: a volume is not taken for one because of a set recorded meanwhile', json_encode([$r, $counters]));
 $owner = $x->book('Race owner', ['isbn13' => $x->isbn13(65)]);
 $racing->before = static fn () => $x->book('Race other', ['isbn_set' => $x->isbn13(65)]);
 $counters = [];
