@@ -280,6 +280,13 @@ $counters = $warnings = [];
 });
 $t->check($during === [true, true] && !$locked($x->isbn13(63)) && !$locked($x->isbn13(62)), 'CSV and MARC: the same, free again afterwards', json_encode($during));
 
+$x->book('Stored codes', ['isbn13' => $x->isbn13(29), 'ean' => $x->isbn13(38)]);
+$during = [];
+(new \App\Support\Marc\MarcBookImporter($racing, \App\Support\Marc\MarcBookImporter::MODE_OVERWRITE, false))->import(['titolo' => $x->title('Stored codes'), 'isbn13' => $x->isbn13(29)], $counters, $warnings, static function () use (&$during, $locked, $x): void {
+    $during = [$locked($x->isbn13(29)), $locked($x->isbn13(38))];
+});
+$t->check($during === [true, false], 'MARC: no lock is added halfway for a code only the book has, which would be out of order', json_encode($during));
+
 $racing->onPrepare = static function (string $sql) use ($racing): void {
     if (str_contains($sql, 'l.isbn_set IN') && \App\Support\DbAtomic::inTransaction($racing)) {
         throw new \RuntimeException('Lost while the set was being read');
@@ -287,7 +294,7 @@ $racing->onPrepare = static function (string $sql) use ($racing): void {
 };
 $message = '';
 try {
-    $csv->importParsedRow($racing, ['titolo' => $x->title('Lost'), 'isbn13' => $x->isbn13(61)], [], $state, null, false);
+    $csv->importParsedRow($racing, ['titolo' => $x->title('Lost'), 'isbn13' => $x->isbn13(61)], [], $state);
 } catch (\RuntimeException $e) {
     $message = $e->getMessage();
 }

@@ -701,7 +701,8 @@ class CsvImportController
      * @param array<string, bool> $updateFields one entry per UPDATE_FIELD_FAMILIES family,
      *        plus the optional `tipo_media` family (defaults to the `formato` one)
      * @param array<string, mixed> $importData
-     * @param int|null $existingBookId the book to update when $resolveExisting is false
+     * @param int|null $existingBookId the book to update when $resolveExisting is false: whoever
+     *        chose it holds the locks of the row (SetVolumeRow::lock())
      * @param bool $resolveExisting true: match by ID/ISBN-13/EAN/title+author as the CSV import does
      * @param (callable(array{id:int, action:string}, array<string, mixed>): void)|null $beforeCommit durable checkpoint, inside the row transaction
      * @param array<string, mixed>|null $chosenFor the row $existingBookId was chosen for, when it was of no
@@ -732,7 +733,7 @@ class CsvImportController
         $sharedIsbn = false;
         $updateFields['isbn_set'] = (bool) ($updateFields['isbn_set'] ?? $updateFields['isbn']);
         $written = $resolveExisting ? ($importData['written_volumes'] ?? []) : [];
-        [$setCode, $setLocks] = $this->beginRow($db, $parsedData, $written);
+        [$setCode, $setLocks] = $this->beginRow($db, $parsedData, $written, !$resolveExisting);
         try {
             if ($chosenFor !== null && \App\Support\SetVolumeRow::code($db, $chosenFor) !== null) {
                 throw new \App\Support\SetRecordedMeanwhile('The book was chosen before its multi-volume set was recorded.');

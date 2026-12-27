@@ -263,11 +263,12 @@ trait ImportBookIdentity
      *
      * @param array<string, mixed> $data
      * @param array<int, true> $written the books this import has created
+     * @param bool $locked the caller already holds them: more, taken now, would be out of order
      * @return array{0: string|null, 1: list<string>} the ISBN of the set and the locks, for SetVolumeRow::unlock()
      */
-    private function beginRow(\mysqli $db, array $data, array $written): array
+    private function beginRow(\mysqli $db, array $data, array $written, bool $locked = false): array
     {
-        $locks = SetVolumeRow::lock($db, $data);
+        $locks = $locked ? [] : SetVolumeRow::lock($db, $data);
         try {
             $db->begin_transaction();
             return [$this->setCodeOfRow($db, $data, $written), $locks];
