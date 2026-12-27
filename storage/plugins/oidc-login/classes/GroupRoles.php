@@ -33,7 +33,7 @@ final class GroupRoles
             }
         }
         $value = is_string($value) ? [$value] : $value;
-        return is_array($value) ? array_values(array_filter($value, static fn (mixed $g): bool => is_string($g) && $g !== '')) : [];
+        return is_array($value) && array_is_list($value) ? array_values(array_filter($value, static fn (mixed $g): bool => is_string($g) && $g !== '')) : [];
     }
 
     /**

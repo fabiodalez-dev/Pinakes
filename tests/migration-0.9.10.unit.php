@@ -195,7 +195,10 @@ $t->check(!$reader->save(['unit' => 'percent', 'progress' => '101'] + $entry), '
 $db->query("UPDATE libri SET numero_pagine = 170 WHERE id = {$oldId} AND deleted_at IS NULL");
 $record = $reader->entries()[0];
 $t->check((int) $record['progress'] === 33 && $reader::total('pages', $record) === 170, 'total added later');
-$t->check($reader->save(['state' => 'finished'] + $entry) && $reader->save(['action' => 'restart'] + $entry), 'rereading creates a new session');
+$t->check($reader->save(['state' => 'finished'] + $entry), 'finish the first reading');
+$db->query("UPDATE libri SET numero_pagine = 30 WHERE id = {$oldId} AND deleted_at IS NULL");
+$t->check(!$reader->save($entry), 'normal saves respect a corrected page count');
+$t->check($reader->save(['action' => 'restart'] + $entry) && $reader->entries()[0]['progress'] === null, 'restart discards the obsolete position');
 $t->check(!$reader->save(['action' => 'restart'] + $entry), 'stale repeat does not duplicate sessions');
 $t->section('run again');
 $before = $definition();

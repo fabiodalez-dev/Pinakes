@@ -82,7 +82,9 @@ final class ReaderJournal
         if (is_string($note)) {
             $note = str_replace(["\r\n", "\r"], "\n", $note);
         }
-        $raw = $input['progress'] ?? '';
+        // The old position may exceed a corrected page count. A restart discards it.
+        $restart = ($input['action'] ?? '') === 'restart';
+        $raw = $restart ? '' : ($input['progress'] ?? '');
         $value = $raw === '' ? null : filter_var($raw, FILTER_VALIDATE_INT);
         if ($this->reader < 1 || !$book || $book < 1 || !$session || $session < 1
             || !in_array($state, ['next', 'reading', 'finished', 'stopped'], true)
@@ -113,7 +115,7 @@ final class ReaderJournal
                 $this->db->rollback();
                 return false;
             }
-            if (($input['action'] ?? '') === 'restart') {
+            if ($restart) {
                 if (!$previous || !in_array($previous['state'], ['finished', 'stopped'], true)) {
                     $this->db->rollback();
                     return false;

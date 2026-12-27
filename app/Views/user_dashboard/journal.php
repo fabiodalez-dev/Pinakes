@@ -68,7 +68,7 @@ $seen = [];
         <?php endif ?>
         <button type="submit" class="ui-button btn-primary"><?= __('Salva') ?></button>
         <?php if (in_array($entry['state'], ['finished', 'stopped'], true)): ?>
-          <button type="submit" name="action" value="restart" class="ui-button btn-secondary"><?= __('Ricomincia') ?></button>
+          <button type="submit" name="action" value="restart" formnovalidate class="ui-button btn-secondary"><?= __('Ricomincia') ?></button>
         <?php endif; ?>
       </form>
       <?php if ($selectedBook === $bookId): ?>
