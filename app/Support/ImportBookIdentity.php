@@ -258,6 +258,36 @@ trait ImportBookIdentity
     }
 
     /**
+     * Start the transaction of a row, holding the lock of the set it belongs to.
+     * The lock is taken first, so that what another import has just committed is
+     * seen; the code is then read again in the transaction, whose first read fixes
+     * what the rest of it sees: a set recorded in between would be written unlocked.
+     *
+     * @param array<string, mixed> $data
+     * @param array<int, true> $written the books this import has created
+     * @return array{0: string|null, 1: string|null} the ISBN of the set and the lock, for SetVolumeRow::unlock()
+     */
+    private function beginRow(\mysqli $db, array $data, array $written): array
+    {
+        for ($attempt = 0; $attempt < 3; $attempt++) {
+            $code = $this->setCodeOfRow($db, $data, $written);
+            $lock = $code !== null ? SetVolumeRow::lock($db, $code) : null;
+            try {
+                $db->begin_transaction();
+                if ($this->setCodeOfRow($db, $data, $written) === $code) {
+                    return [$code, $lock];
+                }
+                $db->rollback();
+            } catch (\Throwable $e) {
+                SetVolumeRow::unlock($db, $lock);
+                throw $e;
+            }
+            SetVolumeRow::unlock($db, $lock);
+        }
+        throw new \RuntimeException('The multi-volume set of the row keeps changing.');
+    }
+
+    /**
      * Two rows of the same file with one ISBN, in the same series with two
      * numbers, are two volumes of a set and not the same book twice: the ISBN
      * they share, or null.

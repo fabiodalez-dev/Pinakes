@@ -225,7 +225,7 @@ class IsbnFormatter
      */
     public static function typedIsbn(string $input): ?string
     {
-        $isbn = preg_replace('/\A[\s\x{00A0}]*ISBN(?:-?1[03](?=[:\s\x{00A0}]|(?:[^\dX]*[\dX]){10}))?[\s\x{00A0}]*:?/iu', '', $input) ?? '';
+        $isbn = preg_replace('/\A[\s\x{00A0}]*ISBN(?:-?1[03](?=[:\s\x{00A0}]|(?:[^\dX]*[\dX]){10}(?:(?:\D*\d){3})?[^\dX]*$))?[\s\x{00A0}]*:?/iu', '', $input) ?? '';
         $isbn = strtoupper(preg_replace('/[\p{Pd}\p{Z}\s.\x{00AD}]/u', '', $isbn) ?? '');
         return self::bookVariants($isbn) !== [] ? $isbn : null;
     }

@@ -19,15 +19,20 @@ $t = $x->t;
 $db = $t->db;
 $_SESSION['user'] = ['id' => 0, 'tipo_utente' => 'admin'];
 
+// is_desiderata, which schema.sql does not have.
+require_once $t->root . '/storage/plugins/desiderata/DesiderataPlugin.php';
+$desiderata = new \DesiderataPlugin($db, new \App\Support\HookManager($db));
+$desiderata->ensureSchema();
+
 $t->section('the code');
 $t->check(SharedIsbn::normalize('ISBN1034567890') === SharedIsbn::normalize('1034567890'), 'the first digits of a compact ISBN belong to the code');
 $t->check(SharedIsbn::normalize('ISBN-13: 9780306406157') === '9780306406157', 'explicit ISBN length label');
 // The form checks the field before the server does: the label goes in the same way.
 preg_match("~input\[name=\"isbn_set\"\]'\)\.value\.replace\(/(.+?)/i, ''\)~", (string) file_get_contents($t->root . '/app/Views/libri/partials/book_form.php'), $label);
-foreach (['ISBN103456787X', 'ISBN1034567896', 'ISBN10: 0306406152', 'ISBN100306406152', 'ISBN139780306406157', 'ISBN-13978-0-306-40615-7', 'ISBN-13: 9780306406157', 'isbn:9780306406157', '9780306406157'] as $typed) {
+foreach (['ISBN103456787X', 'ISBN1034567896', 'ISBN10: 0306406152', 'ISBN100306406152', 'ISBN139780306406157', 'ISBN-13978-0-306-40615-7', 'ISBN1300000000000', 'ISBN 1300000000000', 'ISBN-13: 9780306406157', 'isbn:9780306406157', '9780306406157'] as $typed) {
     $sent = (string) preg_replace('/[\s-]/u', '', (string) preg_replace('/' . ($label[1] ?? '(?!)') . '/iu', '', $typed));
     $t->check(isset($label[1]) && preg_match('/^(\d{9}[\dX]|\d{13})$/', $sent) === 1 && SharedIsbn::canonical($sent) === SharedIsbn::canonical($typed)
-        && \App\Support\IsbnFormatter::typedIsbn($typed) === $sent, "the form, the server and the search read {$typed} the same way", json_encode([$sent, SharedIsbn::canonical($typed), \App\Support\IsbnFormatter::typedIsbn($typed)]));
+        && \App\Support\IsbnFormatter::typedIsbn($typed) === (str_ends_with($typed, '1300000000000') ? null : $sent), "the form, the server and the search read {$typed} the same way", json_encode([$sent, SharedIsbn::canonical($typed), \App\Support\IsbnFormatter::typedIsbn($typed)]));
 }
 $t->check(SharedIsbn::normalize(' 0-306-40615-2 ') === '9780306406157', 'an ISBN-10 becomes its ISBN-13');
 $t->check(SharedIsbn::normalize('ISBN 978-0-306-40615-7') === '9780306406157', 'label and dashes are dropped');
@@ -114,13 +119,10 @@ $t->check(count($public) === 3 && array_column($public, 'isbn_set', 'id')[$secon
 $public10 = (new ReflectionMethod(\App\Controllers\PublicApiController::class, 'findBooks'))->invoke(new \App\Controllers\PublicApiController(), $db, null, null, $x->isbn10(1), null);
 $t->check(array_column($public10, 'id') == array_column($public, 'id'), 'the public API gives the same volumes for the ISBN-10', json_encode([array_column($public10, 'id'), array_column($public, 'id')]));
 
-$wantedColumn = $db->query("SHOW COLUMNS FROM libri LIKE 'is_desiderata'")->num_rows > 0;
-if ($wantedColumn) {
-    $other = $x->book('Other form', ['ean' => $x->isbn13(9)]);
-    $x->book('Wanted', ['isbn_set' => $x->isbn13(9), 'is_desiderata' => 1]);
-    $shown = (new ReflectionMethod(\App\Controllers\PublicApiController::class, 'findBooks'))->invoke(new \App\Controllers\PublicApiController(), $db, null, null, $x->isbn10(9), null);
-    $t->check($shown === [], 'a wanted volume does not show through the public API by what it makes others match', json_encode(array_column($shown, 'id')));
-}
+$other = $x->book('Other form', ['ean' => $x->isbn13(9)]);
+$x->book('Wanted', ['isbn_set' => $x->isbn13(9), 'is_desiderata' => 1]);
+$shown = (new ReflectionMethod(\App\Controllers\PublicApiController::class, 'findBooks'))->invoke(new \App\Controllers\PublicApiController(), $db, null, null, $x->isbn10(9), null);
+$t->check($shown === [], 'a wanted volume does not show through the public API by what it makes others match', json_encode(array_column($shown, 'id')));
 
 $ownOnly = array_values(array_filter($public, static fn (array $b): bool => $b['id'] !== $second && $b['isbn13'] === $set));
 $t->check(count($ownOnly) === 1 && !array_key_exists('isbn_set', $ownOnly[0]), 'a book without one keeps exactly the keys it had');
@@ -254,11 +256,9 @@ $misprint = substr($x->isbn13(42), 0, 12) . (((int) substr($x->isbn13(42), -1) +
 $wrong = $x->book('Misprint', ['isbn_set' => $misprint]);
 $t->check($sruIds('=', $misprint) === [$wrong] && $browse($misprint) === [['value' => $misprint, 'frequency' => 1]], 'SRU: a set with a misprinted ISBN is found and browsed by it');
 $t->check(($browse($x->isbn10(42))[0]['value'] ?? '') !== $x->isbn10(42) && preg_match('/\b' . $x->isbn10(42) . '\b/', (string) ($x->row($wrong)['search_index'] ?? '')) !== 1, 'and gets no ISBN-10 made up from it', json_encode($browse($x->isbn10(42))));
-if ($db->query("SHOW COLUMNS FROM libri LIKE 'is_desiderata'")->num_rows > 0) {
-    $seen = $x->book('Seen', ['isbn13' => $x->isbn13(43)]);
-    $x->book('Hidden', ['isbn_set' => $x->isbn13(43), 'is_desiderata' => 1]);
-    $t->check($sruIds('=', $x->isbn13(43)) === [$seen] && $sruIds('=', $x->isbn10(43)) === [] && ($browse($x->isbn10(43))[0]['value'] ?? '') !== $x->isbn10(43), 'SRU: a wanted volume does not show through the terms of the others', json_encode([$sruIds('=', $x->isbn10(43)), $browse($x->isbn10(43))]));
-}
+$seen = $x->book('Seen', ['isbn13' => $x->isbn13(43)]);
+$x->book('Hidden', ['isbn_set' => $x->isbn13(43), 'is_desiderata' => 1]);
+$t->check($sruIds('=', $x->isbn13(43)) === [$seen] && $sruIds('=', $x->isbn10(43)) === [] && ($browse($x->isbn10(43))[0]['value'] ?? '') !== $x->isbn10(43), 'SRU: a wanted volume does not show through the terms of the others', json_encode([$sruIds('=', $x->isbn10(43)), $browse($x->isbn10(43))]));
 
 require_once $t->root . '/storage/plugins/book-club/src/Repo.php';
 $picked = (new \App\Plugins\BookClub\Repo($db))->searchCatalog($code);
@@ -275,9 +275,6 @@ $labels = array_column((new ReflectionMethod(\App\Plugins\BookClub\PublicControl
 $t->check($labels[1] !== $labels[2] && str_contains($labels[2], '2 — A (1990)') && $labels[3] === 'Alone — A (1990)', 'where two volumes would read the same it says which, the other labels are as they were', json_encode($labels, JSON_UNESCAPED_UNICODE));
 $t->check(array_column($picked, 'numero_serie') === ['1', '2'], 'the picker has the number for it');
 
-require_once $t->root . '/storage/plugins/desiderata/DesiderataPlugin.php';
-$desiderata = new \DesiderataPlugin($db, new \App\Support\HookManager($db));
-$desiderata->ensureSchema();
 $answer = $desiderata->catalogueSearch((new \Slim\Psr7\Factory\ServerRequestFactory())->createServerRequest('GET', '/x')->withQueryParams(['q' => $code]), new \Slim\Psr7\Response());
 $rows = json_decode((string) $answer->getBody(), true);
 $rows = $rows['data'] ?? $rows;

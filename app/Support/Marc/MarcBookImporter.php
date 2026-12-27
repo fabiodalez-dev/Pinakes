@@ -147,10 +147,6 @@ final class MarcBookImporter
                 throw new \RuntimeException(__('Gli identificativi del record (ISBN, EAN) appartengono a libri diversi del catalogo: record non importato.'));
             }
             $existingId = $this->findExisting($parsed);
-            if ($setCode === null && \App\Support\SetVolumeRow::code($this->db, $parsed) !== null) {
-                // The set was recorded meanwhile: once more, with its lock.
-                return $this->import($data, $counters, $warnings, $checkpoint);
-            }
 
             if ($existingId !== null && $this->mode === self::MODE_SKIP) {
                 $counters['skipped']++;
@@ -178,8 +174,12 @@ final class MarcBookImporter
                 false,
                 $checkpoint === null ? null : static function (array $result, array $counted) use ($checkpoint, $existing, $title): void {
                     $checkpoint(['result' => $result + ['title' => $title], 'existing' => $existing], $counted);
-                }
+                },
+                $setCode !== null
             );
+        } catch (\App\Support\SetRecordedMeanwhile) {
+            // Nothing was written: once more, now with the lock of the set.
+            return $this->import($data, $counters, $warnings, $checkpoint);
         } finally {
             // Not kept while a cover is downloaded.
             \App\Support\SetVolumeRow::unlock($this->db, $setLock);

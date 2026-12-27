@@ -228,10 +228,9 @@ $r = $lt(['Book Id' => (string) $joins, 'Title' => $x->title('Foreign four'), 'I
 $t->check($r['id'] === $joins && $x->codes($joins)['isbn_set'] === $code, 'with its number it is', json_encode($r));
 
 $t->section('a set recorded by somebody else while a row is being read');
-$env = Dotenv\Dotenv::parse((string) @file_get_contents($t->root . '/.env'));
-$setting = static fn (string $name): string => (string) (getenv("E2E_{$name}") ?: ($env[$name] ?? ''));
 /** Another request writes a volume just before the transaction of the row starts. */
-$racing = new class($setting('DB_HOST') ?: '127.0.0.1', $setting('DB_USER'), $setting('DB_PASS'), $setting('DB_NAME'), (int) ($setting('DB_PORT') ?: 3306), $setting('DB_SOCKET') ?: null) extends \mysqli {
+class RacingConnection extends \mysqli
+{
     public ?\Closure $before = null;
     public function begin_transaction(int $flags = 0, ?string $name = null): bool
     {
@@ -240,19 +239,30 @@ $racing = new class($setting('DB_HOST') ?: '127.0.0.1', $setting('DB_USER'), $se
         $before?->__invoke();
         return parent::begin_transaction($flags, $name);
     }
-};
+}
+$racing = ($t->connect)(RacingConnection::class);
 $racing->set_charset('utf8mb4');
 $code = $x->isbn13(98);
 $racing->before = static fn () => $x->book('Race one', ['isbn_set' => $code]);
 $importer = new \App\Controllers\LibraryThingImportController();
 $parsed = (new ReflectionMethod($importer, 'parseLibraryThingRow'))->invoke($importer, ['Title' => $x->title('Race two'), 'ISBNs' => $code]);
-$lock = (new ReflectionMethod($importer, 'beginRow'))->invoke($importer, $racing, $parsed);
+[, $lock] = (new ReflectionMethod($importer, 'beginRow'))->invoke($importer, $racing, $parsed, []);
 $held = (int) $db->query("SELECT IS_FREE_LOCK('" . $db->real_escape_string((string) $lock) . "')")->fetch_row()[0] === 0;
 $t->check($lock !== null && $held, 'LibraryThing: the row is written with the lock of that set', json_encode($lock));
 $racing->rollback();
 \App\Support\SetVolumeRow::unlock($racing, $lock);
-$t->check((new ReflectionMethod($importer, 'beginRow'))->invoke($importer, $racing, ['titolo' => 'x', 'isbn13' => $x->isbn13(99)]) === null, 'a row of no set takes none');
+$t->check((new ReflectionMethod($importer, 'beginRow'))->invoke($importer, $racing, ['titolo' => 'x', 'isbn13' => $x->isbn13(99)], []) === [null, null], 'a row of no set takes none');
 $racing->rollback();
+$owner = $x->book('Race owner', ['isbn13' => $x->isbn13(65)]);
+$racing->before = static fn () => $x->book('Race other', ['isbn_set' => $x->isbn13(65)]);
+$counters = [];
+$r = (new \App\Support\Marc\MarcBookImporter($racing, \App\Support\Marc\MarcBookImporter::MODE_OVERWRITE, false))->import(['titolo' => $x->title('Race record'), 'isbn13' => $x->isbn13(65)], $counters);
+$t->check($r['action'] === 'created' && $x->row($owner)['titolo'] === $x->title('Race owner') && $x->codes($r['id'])['isbn_set'] === $x->isbn13(65) && $counters['imported'] === 1 && $counters['updated'] === 0, 'MARC: the book chosen before the set was known is not written over', json_encode([$r, $x->row($owner)['titolo'], $counters]));
+$owner = $x->book('Race CSV owner', ['isbn13' => $x->isbn13(66)]);
+$racing->before = static fn () => $x->book('Race CSV other', ['isbn_set' => $x->isbn13(66)]);
+$state = [];
+$r = $csv->importParsedRow($racing, ['titolo' => $x->title('Race CSV row'), 'isbn13' => $x->isbn13(66)], [], $state);
+$t->check($r['action'] === 'created' && $x->row($owner)['titolo'] === $x->title('Race CSV owner'), 'CSV: the same', json_encode($r));
 $racing->close();
 
 $code = $x->isbn13(76);
