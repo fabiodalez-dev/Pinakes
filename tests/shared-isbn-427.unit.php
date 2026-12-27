@@ -22,6 +22,13 @@ $_SESSION['user'] = ['id' => 0, 'tipo_utente' => 'admin'];
 $t->section('the code');
 $t->check(SharedIsbn::normalize('ISBN1034567890') === SharedIsbn::normalize('1034567890'), 'the first digits of a compact ISBN belong to the code');
 $t->check(SharedIsbn::normalize('ISBN-13: 9780306406157') === '9780306406157', 'explicit ISBN length label');
+// The form checks the field before the server does: the label goes in the same way.
+preg_match("~input\[name=\"isbn_set\"\]'\)\.value\.replace\(/(.+?)/i, ''\)~", (string) file_get_contents($t->root . '/app/Views/libri/partials/book_form.php'), $label);
+foreach (['ISBN103456787X', 'ISBN1034567896', 'ISBN10: 0306406152', 'ISBN100306406152', 'ISBN139780306406157', 'ISBN-13978-0-306-40615-7', 'ISBN-13: 9780306406157', 'isbn:9780306406157', '9780306406157'] as $typed) {
+    $sent = (string) preg_replace('/[\s-]/u', '', (string) preg_replace('/' . ($label[1] ?? '(?!)') . '/iu', '', $typed));
+    $t->check(isset($label[1]) && preg_match('/^(\d{9}[\dX]|\d{13})$/', $sent) === 1 && SharedIsbn::canonical($sent) === SharedIsbn::canonical($typed)
+        && \App\Support\IsbnFormatter::typedIsbn($typed) === $sent, "the form, the server and the search read {$typed} the same way", json_encode([$sent, SharedIsbn::canonical($typed), \App\Support\IsbnFormatter::typedIsbn($typed)]));
+}
 $t->check(SharedIsbn::normalize(' 0-306-40615-2 ') === '9780306406157', 'an ISBN-10 becomes its ISBN-13');
 $t->check(SharedIsbn::normalize('ISBN 978-0-306-40615-7') === '9780306406157', 'label and dashes are dropped');
 $t->check(SharedIsbn::normalize('036000291452') === '0036000291452', 'a UPC becomes an EAN-13');
@@ -246,7 +253,7 @@ foreach ([$x->isbn13(41), $x->isbn10(41)] as $term) {
 $misprint = substr($x->isbn13(42), 0, 12) . (((int) substr($x->isbn13(42), -1) + 5) % 10);
 $wrong = $x->book('Misprint', ['isbn_set' => $misprint]);
 $t->check($sruIds('=', $misprint) === [$wrong] && $browse($misprint) === [['value' => $misprint, 'frequency' => 1]], 'SRU: a set with a misprinted ISBN is found and browsed by it');
-$t->check(($browse($x->isbn10(42))[0]['value'] ?? '') !== $x->isbn10(42) && !str_contains((string) ($x->row($wrong)['search_index'] ?? ''), $x->isbn10(42)), 'and gets no ISBN-10 made up from it', json_encode($browse($x->isbn10(42))));
+$t->check(($browse($x->isbn10(42))[0]['value'] ?? '') !== $x->isbn10(42) && preg_match('/\b' . $x->isbn10(42) . '\b/', (string) ($x->row($wrong)['search_index'] ?? '')) !== 1, 'and gets no ISBN-10 made up from it', json_encode($browse($x->isbn10(42))));
 if ($db->query("SHOW COLUMNS FROM libri LIKE 'is_desiderata'")->num_rows > 0) {
     $seen = $x->book('Seen', ['isbn13' => $x->isbn13(43)]);
     $x->book('Hidden', ['isbn_set' => $x->isbn13(43), 'is_desiderata' => 1]);

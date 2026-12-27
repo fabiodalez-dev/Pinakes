@@ -3386,7 +3386,7 @@ function initializeFormValidation() {
             return;
         }
 
-        const isbnSet = form.querySelector('input[name="isbn_set"]').value.replace(/^\s*ISBN(?:-?1[03])?\s*:?/i, '').replace(/[\p{Pd}\s.\u00AD]/gu, '').toUpperCase();
+        const isbnSet = form.querySelector('input[name="isbn_set"]').value.replace(/^\s*ISBN(?:-?1[03](?=[:\s]|(?:[^\dX]*[\dX]){10}))?\s*:?/i, '').replace(/[\p{Pd}\s.\u00AD]/gu, '').toUpperCase();
         if (isbnSet && !/^(\d{9}[\dX]|\d{8}|\d{12,14})$/.test(isbnSet)) {
             Swal.fire({
                 icon: 'error',

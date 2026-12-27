@@ -141,8 +141,9 @@ final class SharedIsbn
         if ($input === '') {
             return null;
         }
+        // 10 and 13 are of the label before a separator or a whole code, else of the code.
         // The label and the separators go whether or not the check digit is right.
-        $code = (string) preg_replace('/\A[\s\x{00A0}]*ISBN(?:-?1[03](?=[:\s\x{00A0}]))?[\s\x{00A0}]*:?/iu', '', $input);
+        $code = (string) preg_replace('/\A[\s\x{00A0}]*ISBN(?:-?1[03](?=[:\s\x{00A0}]|(?:[^\dX]*[\dX]){10}))?[\s\x{00A0}]*:?/iu', '', $input);
         $code = strtoupper((string) preg_replace('/[\p{Pd}\p{Z}\s.\x{00AD}]/u', '', $code));
         if (preg_match('/\A\d{9}[\dX]\z/', $code) === 1) {
             return IsbnFormatter::isbn10ToIsbn13($code) ?? $code;
