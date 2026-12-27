@@ -66,6 +66,14 @@ $t->check((int) (LoanStatistics::topBooks($db)[0]['prestiti_totali'] ?? 0) === 4
     && (int) LoanStatistics::overview($db)['utenti_con_prestiti'] === 1, 'loans that were handed over count, also when lost or damaged');
 
 $db->query('DELETE FROM prestiti');
+$secondBook = $book('Also lent');
+$db->query("INSERT INTO utenti (codice_tessera, nome, cognome, email, password, tipo_utente, stato, email_verificata) VALUES ('SB{$t->run}', 'Second', 'Reader', 'second-{$t->run}@example.invalid', 'x', 'standard', 'attivo', 1)");
+$secondReader = (int) $db->insert_id;
+$db->query("INSERT INTO prestiti (libro_id, utente_id, data_prestito, data_scadenza, stato, attivo) VALUES ({$secondBook}, {$secondReader}, CURDATE(), CURDATE(), 'restituito', 0)");
+$loan('restituito', DateHelper::today());
+$t->check(array_map('intval', array_column(LoanStatistics::topBooks($db), 'id')) === [$id, $secondBook], 'tied books in stable ID order');
+$t->check(array_map('intval', array_column(LoanStatistics::topReaders($db), 'id')) === [$reader, $secondReader], 'tied readers in stable ID order');
+$db->query('DELETE FROM prestiti');
 $loan('restituito', $first->modify('-11 months')->format('Y-m-d'));
 $loan('restituito', $first->modify('-11 months')->modify('-1 day')->format('Y-m-d'));
 $loan('restituito', $first->format('Y-m-d'));

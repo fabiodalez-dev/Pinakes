@@ -42,7 +42,7 @@ final class LoanStatistics
             JOIN prestiti p ON l.id = p.libro_id AND p.stato IN (" . self::circulated() . ")
             WHERE l.deleted_at IS NULL
             GROUP BY l.id
-            ORDER BY prestiti_totali DESC
+            ORDER BY prestiti_totali DESC, l.id ASC
             LIMIT 10
         ");
     }
@@ -68,7 +68,7 @@ final class LoanStatistics
             FROM utenti u
             JOIN prestiti p ON u.id = p.utente_id AND p.stato IN (" . self::circulated() . ")
             GROUP BY u.id
-            ORDER BY prestiti_totali DESC
+            ORDER BY prestiti_totali DESC, u.id ASC
             LIMIT 10
         ");
     }
