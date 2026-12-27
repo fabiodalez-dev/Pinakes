@@ -241,7 +241,7 @@ $selectedSeriesType = \App\Support\SeriesLabels::canonical($book['tipo_collana']
             </div>
             <div>
               <label for="isbn_set" class="form-label"><?= __("ISBN dell'opera completa") ?></label>
-              <input id="isbn_set" name="isbn_set" type="text" maxlength="40" class="form-input" value="<?php echo HtmlHelper::e($book['isbn_set'] ?? ''); ?>"<?= $setIsbnAvailable ? '' : ' disabled' ?> aria-describedby="isbn_set_help" />
+              <input id="isbn_set" name="isbn_set" type="text" maxlength="40" class="form-input" value="<?php echo htmlspecialchars((string) ($book['isbn_set'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>"<?= $setIsbnAvailable ? '' : ' disabled' ?> aria-describedby="isbn_set_help" />
               <p id="isbn_set_help" class="text-xs text-gray-500 mt-1"><?= __("Solo per opere in più volumi vendute con un unico ISBN: scrivilo qui in ogni volume. Lascia vuoto per tutti gli altri libri.") ?></p>
             </div>
           </div>
@@ -3395,7 +3395,7 @@ function initializeFormValidation() {
             return;
         }
 
-        const isbnSet = form.querySelector('input[name="isbn_set"]').value.replace(/^\s*ISBN(?:-?1[03])?\s*:?/i, '').replace(/[\p{Pd}\s.\u00AD]/gu, '').toUpperCase();
+        const isbnSet = form.querySelector('input[name="isbn_set"]').value.replace(/^\s*ISBN(?:-?1[03](?=[:\s]|(?:[^\dX]*[\dX]){10}(?:(?:\D*\d){3})?[^\dX]*$))?\s*:?/i, '').replace(/[\p{Pd}\s.\u00AD]/gu, '').toUpperCase();
         if (isbnSet && !/^(\d{9}[\dX]|\d{8}|\d{12,14})$/.test(isbnSet)) {
             Swal.fire({
                 icon: 'error',

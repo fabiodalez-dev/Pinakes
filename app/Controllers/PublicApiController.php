@@ -83,7 +83,7 @@ class PublicApiController
         // The answer is a list: a code that is the ISBN of a multi-volume set
         // returns its volumes, each with the code in isbn_set (#427).
         if (\App\Support\SharedIsbn::available($db)) {
-            $volumes = \App\Support\SharedIsbn::volumeIds($db, [$ean, $isbn13, $isbn10]);
+            $volumes = \App\Support\SharedIsbn::volumeIds($db, [$ean, $isbn13, $isbn10], true);
             if ($volumes !== []) {
                 $conditions[] = 'l.id IN (' . implode(',', $volumes) . ')';
             }

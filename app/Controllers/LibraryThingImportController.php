@@ -537,7 +537,7 @@ class LibraryThingImportController
             $chunkRecords = (new Statement())->offset(1 + $chunkStart)->limit($chunkSize)->process($reader);
             foreach ($chunkRecords as $rawData) {
                 $parsedData = [];
-                $setLock = null;
+                $setLocks = [];
                 try {
                     // Validate column count
                     if (count($rawData) !== count($headers)) {
@@ -553,11 +553,7 @@ class LibraryThingImportController
                         throw new \Exception(__('Titolo mancante'));
                     }
 
-                    // Before the transaction: what another import has just committed
-                    // must be seen.
-                    $setCode = $this->setCodeOfRow($db, $parsedData, $this->writtenBookIds);
-                    $setLock = $setCode !== null ? \App\Support\SetVolumeRow::lock($db, $setCode) : null;
-                    $db->begin_transaction();
+                    [, $setLocks] = $this->beginRow($db, $parsedData, $this->writtenBookIds);
 
                     // What this row creates is counted only once its
                     // transaction commits: a row refused after the publisher /
@@ -658,8 +654,8 @@ class LibraryThingImportController
                     }
 
                     $db->commit();
-                    \App\Support\SetVolumeRow::unlock($db, $setLock);
-                    $setLock = null;
+                    \App\Support\SetVolumeRow::unlock($db, $setLocks);
+                    $setLocks = [];
                     \App\Support\ContentCache::deferBooksChanged();
 
                     $importData['publishers_created'] += $rowPublishersCreated;
@@ -728,7 +724,7 @@ class LibraryThingImportController
 
                 } catch (\Throwable $e) {
                     $db->rollback();
-                    \App\Support\SetVolumeRow::unlock($db, $setLock);
+                    \App\Support\SetVolumeRow::unlock($db, $setLocks);
                     $title = $parsedData['titolo'] ?? ($rawData[1] ?? '');
                     $importData['errors'][] = [
                         'line' => $lineNumber,

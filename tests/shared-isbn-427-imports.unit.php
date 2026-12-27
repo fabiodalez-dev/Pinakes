@@ -212,6 +212,118 @@ $t->check($refused(static fn () => $row(['titolo' => $x->title('Which'), 'isbn13
 $t->check($refused(static fn () => $lt(['Title' => $x->title('Which'), 'ISBNs' => $code])), 'LibraryThing: the same');
 $r = $lt(['Book Id' => (string) $plain, 'Title' => $x->title('Which'), 'ISBNs' => $code, 'Series' => $x->title('W') . ' ; 2']);
 $t->check($r['id'] === $numbered, 'LibraryThing: the number comes before a Book Id that may be of another program', json_encode($r));
+$code = $x->isbn13(95);
+$x->book('Foreign one', ['isbn13' => $code]);
+$own = $x->book('Foreign two', ['isbn_set' => $code, 'isbn13' => $x->isbn13(96), 'numero_serie' => '2']);
+$foreign = ['Book Id' => (string) $own, 'Title' => $x->title('Foreign two'), 'Series' => $x->title('F') . ' ; 2'];
+$r = $lt($foreign + ['ISBNs' => $code]);
+$t->check($r['id'] === $own && $x->codes($own)['isbn13'] === $x->isbn13(96), 'LibraryThing: a Book Id and the number, with no other ISBN, are the volume', json_encode($r));
+$r = $lt($foreign + ['ISBNs' => $code . ', ' . $x->isbn10(97)]);
+$t->check($r['action'] === 'created' && $x->codes($own)['isbn13'] === $x->isbn13(96) && $x->codes($own)['isbn10'] === null, 'but not when the row has another ISBN: the one of the volume is not replaced', json_encode([$r, $x->codes($own)]));
+$homonym = $x->book('Foreign three');
+$r = $lt(['Book Id' => (string) $homonym, 'Title' => $x->title('Foreign three'), 'ISBNs' => $code, 'Series' => $x->title('F') . ' ; 3']);
+$t->check($r['action'] === 'created' && $x->codes($homonym)['isbn_set'] === null, 'LibraryThing: a book outside the set is not taken in by a Book Id without its number', json_encode($r));
+$joins = $x->book('Foreign four', ['numero_serie' => '4']);
+$r = $lt(['Book Id' => (string) $joins, 'Title' => $x->title('Foreign four'), 'ISBNs' => $code, 'Series' => $x->title('F') . ' ; 4']);
+$t->check($r['id'] === $joins && $x->codes($joins)['isbn_set'] === $code, 'with its number it is', json_encode($r));
+
+$t->section('a set recorded by somebody else while a row is being read');
+/** Another request writes a volume just before the transaction of the row starts, or a query fails or is overtaken. */
+class RacingConnection extends \mysqli
+{
+    public ?\Closure $before = null;
+    public function begin_transaction(int $flags = 0, ?string $name = null): bool
+    {
+        $before = $this->before;
+        $this->before = null;
+        $before?->__invoke();
+        return parent::begin_transaction($flags, $name);
+    }
+    public ?\Closure $onPrepare = null;
+    public function prepare(string $query): \mysqli_stmt|false
+    {
+        if ($this->onPrepare !== null) {
+            ($this->onPrepare)($query);
+        }
+        return parent::prepare($query);
+    }
+}
+$racing = ($t->connect)(RacingConnection::class);
+$racing->set_charset('utf8mb4');
+$code = $x->isbn13(98);
+$racing->before = static fn () => $x->book('Race one', ['isbn_set' => $code]);
+$importer = new \App\Controllers\LibraryThingImportController();
+$parsed = (new ReflectionMethod($importer, 'parseLibraryThingRow'))->invoke($importer, ['Title' => $x->title('Race two'), 'ISBNs' => $code]);
+/** Whether another connection holds the lock of that code. */
+$locked = static fn (string $code): bool => $db->query("SELECT IS_USED_LOCK('pinakes-set:" . md5($db->query('SELECT DATABASE()')->fetch_row()[0] . "\0" . $code) . "')")->fetch_row()[0] !== null;
+[$found, $locks] = (new ReflectionMethod($importer, 'beginRow'))->invoke($importer, $racing, $parsed, []);
+$t->check($found === $code && $locked($code), 'LibraryThing: the row is written with the lock of that set', json_encode([$found, $locks]));
+$racing->rollback();
+\App\Support\SetVolumeRow::unlock($racing, $locks);
+$t->check(!$locked($code), 'free again afterwards');
+[$found, $locks] = (new ReflectionMethod($importer, 'beginRow'))->invoke($importer, $racing, ['titolo' => 'x', 'isbn13' => $x->isbn13(99), 'ean' => $x->isbn13(64)], []);
+$t->check($found === null && $locked($x->isbn13(99)) && $locked($x->isbn13(64)), 'a row of no set holds the locks of all its codes: none of them can become a set while it is written', json_encode([$found, $locks]));
+$racing->rollback();
+\App\Support\SetVolumeRow::unlock($racing, $locks);
+$t->check(!$locked($x->isbn13(99)) && !$locked($x->isbn13(64)), 'and frees them all');
+[$found, $locks] = (new ReflectionMethod($importer, 'beginRow'))->invoke($importer, $racing, ['titolo' => 'x'], []);
+$t->check([$found, $locks] === [null, []], 'a row without codes takes none');
+$racing->rollback();
+$during = [];
+$state = [];
+$csv->importParsedRow($racing, ['titolo' => $x->title('Plain CSV'), 'isbn13' => $x->isbn13(63)], [], $state, null, true, static function () use (&$during, $locked, $x): void {
+    $during[] = $locked($x->isbn13(63));
+});
+$counters = $warnings = [];
+(new \App\Support\Marc\MarcBookImporter($racing, \App\Support\Marc\MarcBookImporter::MODE_OVERWRITE, false))->import(['titolo' => $x->title('Plain MARC'), 'isbn13' => $x->isbn13(62)], $counters, $warnings, static function () use (&$during, $locked, $x): void {
+    $during[] = $locked($x->isbn13(62));
+});
+$t->check($during === [true, true] && !$locked($x->isbn13(63)) && !$locked($x->isbn13(62)), 'CSV and MARC: the same, free again afterwards', json_encode($during));
+
+$x->book('Stored codes', ['isbn13' => $x->isbn13(29), 'ean' => $x->isbn13(38)]);
+$during = [];
+(new \App\Support\Marc\MarcBookImporter($racing, \App\Support\Marc\MarcBookImporter::MODE_OVERWRITE, false))->import(['titolo' => $x->title('Stored codes'), 'isbn13' => $x->isbn13(29)], $counters, $warnings, static function () use (&$during, $locked, $x): void {
+    $during = [$locked($x->isbn13(29)), $locked($x->isbn13(38))];
+});
+$t->check($during === [true, false], 'MARC: no lock is added halfway for a code only the book has, which would be out of order', json_encode($during));
+
+$racing->onPrepare = static function (string $sql) use ($racing): void {
+    if (str_contains($sql, 'l.isbn_set IN') && \App\Support\DbAtomic::inTransaction($racing)) {
+        throw new \RuntimeException('Lost while the set was being read');
+    }
+};
+$message = '';
+try {
+    $csv->importParsedRow($racing, ['titolo' => $x->title('Lost'), 'isbn13' => $x->isbn13(61)], [], $state);
+} catch (\RuntimeException $e) {
+    $message = $e->getMessage();
+}
+$racing->onPrepare = null;
+$t->check($message === 'Lost while the set was being read' && !\App\Support\DbAtomic::inTransaction($racing) && !$locked($x->isbn13(61)), 'an error while the set is read leaves neither a transaction open nor a lock taken', json_encode([$message, \App\Support\DbAtomic::inTransaction($racing)]));
+$racing->rollback();
+
+$owner = $x->book('Race skip owner', ['isbn13' => $x->isbn13(59)]);
+$racing->onPrepare = static function (string $sql) use ($racing, $x): void {
+    if (str_starts_with($sql, 'SELECT id FROM libri WHERE deleted_at IS NULL AND (')) {
+        $racing->onPrepare = null;
+        $x->book('Race skip other', ['isbn_set' => $x->isbn13(59)]);
+    }
+};
+$counters = [];
+$r = (new \App\Support\Marc\MarcBookImporter($racing, \App\Support\Marc\MarcBookImporter::MODE_SKIP, false))->import(['titolo' => $x->title('Race skip record'), 'isbn13' => $x->isbn13(59)], $counters);
+$t->check($r['action'] === 'created' && $r['id'] !== $owner && $counters['skipped'] === 0 && $counters['imported'] === 1, 'MARC, skipping duplicates: a volume is not taken for one because of a set recorded meanwhile', json_encode([$r, $counters]));
+$owner = $x->book('Race owner', ['isbn13' => $x->isbn13(65)]);
+$racing->before = static fn () => $x->book('Race other', ['isbn_set' => $x->isbn13(65)]);
+$counters = [];
+$r = (new \App\Support\Marc\MarcBookImporter($racing, \App\Support\Marc\MarcBookImporter::MODE_OVERWRITE, false))->import(['titolo' => $x->title('Race record'), 'isbn13' => $x->isbn13(65)], $counters);
+$t->check($r['action'] === 'created' && $x->row($owner)['titolo'] === $x->title('Race owner') && $x->codes($r['id'])['isbn_set'] === $x->isbn13(65) && $counters['imported'] === 1 && $counters['updated'] === 0, 'MARC: the book chosen before the set was known is not written over', json_encode([$r, $x->row($owner)['titolo'], $counters]));
+$owner = $x->book('Race CSV owner', ['isbn13' => $x->isbn13(66)]);
+$racing->before = static fn () => $x->book('Race CSV other', ['isbn_set' => $x->isbn13(66)]);
+$state = [];
+$r = $csv->importParsedRow($racing, ['titolo' => $x->title('Race CSV row'), 'isbn13' => $x->isbn13(66)], [], $state);
+$t->check($r['action'] === 'created' && $x->row($owner)['titolo'] === $x->title('Race CSV owner'), 'CSV: the same', json_encode($r));
+$racing->close();
+
 $code = $x->isbn13(76);
 $a = $x->book('Own', ['isbn_set' => $code, 'isbn13' => $x->isbn13(77)]);
 $state = [];
@@ -279,6 +391,22 @@ $b = $x->book('Way other set', ['ean' => $barcode('45'), 'isbn_set' => $x->isbn1
 $marcFill->import(['titolo' => $x->title('Way other set'), 'isbn13' => $code, 'ean' => $barcode('45')], $counters);
 $t->check($x->codes($b)['isbn_set'] === $x->isbn13(89), 'MARC fill: a volume of another set stays in it');
 
+foreach (['fill' => [$marcFill, 18, 19, 20, 21], 'overwrite' => [$marcOver, 22, 23, 24, 25]] as $mode => [$marcImporter, $s1, $s2, $own, $own2]) {
+    // The record names no set; the book it finds does, and what the record lacks is taken from the book.
+    $x->book("Stored {$mode} other", ['isbn_set' => $x->isbn13($s1)]);
+    $x->book("Stored {$mode} another", ['isbn_set' => $x->isbn13($s2)]);
+    foreach ([
+        'without an ISBN, for the volume that has the code of the set as its own' => [$written("Stored {$mode} 1", ['isbn13' => $x->isbn13($s1)]), ['autori' => [$author]]],
+        'with the ISBN of a book whose EAN is the code of the set' => [$x->book("Stored {$mode} 2", ['isbn13' => $x->isbn13($own), 'ean' => $x->isbn13($s2)]), ['isbn13' => $x->isbn13($own)]],
+        'with the own ISBN of a volume of the set' => [$x->book("Stored {$mode} 3", ['isbn13' => $x->isbn13($own2), 'isbn_set' => $x->isbn13($s1)]), ['isbn13' => $x->isbn13($own2)]],
+    ] as $case => [$b, $record]) {
+        $before = $x->codes($b);
+        $counters = [];
+        $r = $marcImporter->import(['titolo' => (string) $x->row($b)['titolo'], 'numero_pagine' => '321'] + $record, $counters);
+        $t->check($r['id'] === $b && $r['action'] === 'updated' && $x->codes($b) === $before && (int) $x->row($b)['numero_pagine'] === 321, "MARC {$mode}: a record {$case} updates it, once", json_encode([$r, $before, $x->codes($b)]));
+    }
+}
+
 $b = $x->book('Way logged', ['ean' => $barcode('46')]);
 $lt(['Title' => $x->title('Way logged'), 'ISBNs' => $code, 'Barcode' => $barcode('46')]);
 $log = (string) json_encode($db->query("SELECT * FROM log_modifiche WHERE tabella = 'libri' AND record_id = {$b}")->fetch_all(MYSQLI_ASSOC));
@@ -313,6 +441,32 @@ $shared = ['isbn13' => $x->isbn13(91), 'ean' => $barcode('47'), 'collana' => $x-
 $one = $csv->importParsedRow($db, $shared + ['titolo' => $x->title('Shared 1'), 'numero_serie' => '1'], [], $state);
 $refused(static fn () => $csv->importParsedRow($db, $shared + ['titolo' => $x->title('Shared 2'), 'numero_serie' => '2'], [], $state));
 $t->check($x->row($one['id'])['titolo'] === $x->title('Shared 1'), 'two volumes that also share a barcode: the first is not written over');
+foreach (['CSV' => 26, 'LibraryThing' => 27, 'MARC' => 28] as $format => $n) {
+    // Another process imports a row with the ISBN of a book while this one, not
+    // committed yet, records that ISBN as the one of a set.
+    $code = $x->isbn13($n);
+    $owner = $x->book("Two {$format} owner", ['isbn13' => $code]);
+    $before = $x->row($owner);
+    $process = null;
+    $pipes = [];
+    $waited = false;
+    $state = [];
+    $volume = $csv->importParsedRow($db, ['titolo' => $x->title("Two {$format} volume"), 'isbn_set' => $code], [], $state, null, true, static function () use (&$process, &$pipes, &$waited, $other, $x, $t, $format, $code): void {
+        $process = proc_open([PHP_BINARY, $t->root . '/tests/helpers/shared-isbn-427-import.php', $format, $x->title("Two {$format} row"), $code], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        $connection = (int) fgets($pipes[1]);
+        // Until it waits for the lock, or has gone on without it.
+        do {
+            usleep(20000);
+            $waited = $other->query("SELECT 1 FROM information_schema.PROCESSLIST WHERE ID = {$connection} AND STATE = 'User lock'")->num_rows > 0;
+        } while (!$waited && proc_get_status($process)['running']);
+    });
+    $output = trim((string) stream_get_contents($pipes[1]));
+    $errors = trim((string) stream_get_contents($pipes[2]));
+    proc_close($process);
+    $theirs = json_decode($output, true);
+    $t->check($waited && ($theirs['action'] ?? '') === 'created' && !in_array((int) $theirs['id'], [$owner, $volume['id']], true)
+        && $x->codes((int) $theirs['id'])['isbn_set'] === $code && $x->row($owner) === $before, "{$format}: a second import waits for the first, adds its own volume and leaves the book with that ISBN as it was", json_encode([$waited, $output, $errors, $x->row($owner)['titolo']]));
+}
 $other->close();
 
 $t->section('MARC records');

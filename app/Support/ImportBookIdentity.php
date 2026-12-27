@@ -216,6 +216,8 @@ trait ImportBookIdentity
             $id = trim((string) ($data[$column] ?? ''));
             $book = ctype_digit($id) ? $load((int) $id) : null;
             if ($book !== null && (self::sameTitle((string) $book['titolo'], $title) || ($ours && $title === ''))
+                // The id of another program can be equal by chance to one of ours.
+                && ($ours || SetVolumeRow::sameNumber($data, $book))
                 && SetVolumeRow::mayJoin($db, $data, $book, $setCode, $ours)) {
                 return (int) $book['id'];
             }
@@ -238,8 +240,7 @@ trait ImportBookIdentity
 
     /**
      * The ISBN of the set the row belongs to: SetVolumeRow::code(), or the one it
-     * shares with a volume this import has already created. To be asked before the
-     * transaction starts, so that the lock of the set is held from then on.
+     * shares with a volume this import has already created.
      *
      * @param array<string, mixed> $data
      * @param array<int, true> $written the books this import has created
@@ -253,6 +254,34 @@ trait ImportBookIdentity
         }
         $bookId = $this->findExistingBook($db, $data);
         return $bookId !== null ? $this->codeOfAnotherVolume($db, $data, $bookId, $written) : null;
+    }
+
+    /**
+     * Start the transaction of a row, holding the locks of its codes: taken first,
+     * so that what another import has just committed is seen, and kept until the row
+     * is written, so that none of them becomes the ISBN of a set in the meantime.
+     *
+     * @param array<string, mixed> $data
+     * @param array<int, true> $written the books this import has created
+     * @param bool $locked the caller already holds them: more, taken now, would be out of order
+     * @return array{0: string|null, 1: list<string>} the ISBN of the set and the locks, for SetVolumeRow::unlock()
+     */
+    private function beginRow(\mysqli $db, array $data, array $written, bool $locked = false): array
+    {
+        $locks = $locked ? [] : SetVolumeRow::lock($db, $data);
+        try {
+            $db->begin_transaction();
+            return [$this->setCodeOfRow($db, $data, $written), $locks];
+        } catch (\Throwable $e) {
+            try {
+                $db->rollback();
+            } catch (\Throwable $rollbackError) {
+                // The first error is the one to report.
+                SecureLogger::warning('ImportBookIdentity: rollback failed', ['error' => $rollbackError->getMessage()]);
+            }
+            SetVolumeRow::unlock($db, $locks);
+            throw $e;
+        }
     }
 
     /**

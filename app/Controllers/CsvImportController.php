@@ -701,9 +701,13 @@ class CsvImportController
      * @param array<string, bool> $updateFields one entry per UPDATE_FIELD_FAMILIES family,
      *        plus the optional `tipo_media` family (defaults to the `formato` one)
      * @param array<string, mixed> $importData
-     * @param int|null $existingBookId the book to update when $resolveExisting is false
+     * @param int|null $existingBookId the book to update when $resolveExisting is false: whoever
+     *        chose it holds the locks of the row (SetVolumeRow::lock())
      * @param bool $resolveExisting true: match by ID/ISBN-13/EAN/title+author as the CSV import does
      * @param (callable(array{id:int, action:string}, array<string, mixed>): void)|null $beforeCommit durable checkpoint, inside the row transaction
+     * @param array<string, mixed>|null $chosenFor the row $existingBookId was chosen for, when it was of no
+     *        multi-volume set: $parsedData can have codes of the book itself, which say nothing about the row
+     * @throws \App\Support\SetRecordedMeanwhile when it was, and the row now belongs to one
      * @return array{id: int, action: string, supplier_missing: bool, shared_isbn: bool} supplier_missing:
      *         the batch supplier ($importData['fornitore_id']) was deleted before
      *         this created book could be linked to it; shared_isbn: the ISBN of the
@@ -716,7 +720,8 @@ class CsvImportController
         array &$importData,
         ?int $existingBookId = null,
         bool $resolveExisting = true,
-        ?callable $beforeCommit = null
+        ?callable $beforeCommit = null,
+        ?array $chosenFor = null
     ): array {
         foreach (self::UPDATE_FIELD_FAMILIES as $family) {
             $updateFields[$family] = (bool) ($updateFields[$family] ?? true);
@@ -727,12 +732,12 @@ class CsvImportController
         $supplierMissing = false;
         $sharedIsbn = false;
         $updateFields['isbn_set'] = (bool) ($updateFields['isbn_set'] ?? $updateFields['isbn']);
-        // Before the transaction: what another import has just committed must be seen.
         $written = $resolveExisting ? ($importData['written_volumes'] ?? []) : [];
-        $setCode = $this->setCodeOfRow($db, $parsedData, $written);
-        $setLock = $setCode !== null ? \App\Support\SetVolumeRow::lock($db, $setCode) : null;
+        [$setCode, $setLocks] = $this->beginRow($db, $parsedData, $written, !$resolveExisting);
         try {
-            $db->begin_transaction();
+            if ($chosenFor !== null && \App\Support\SetVolumeRow::code($db, $chosenFor) !== null) {
+                throw new \App\Support\SetRecordedMeanwhile('The book was chosen before its multi-volume set was recorded.');
+            }
             // Resolve the target before creating any related entity. On an
             // existing book an unchecked publisher/genre family must be a
             // true no-op: creating an unlinked editor/genre from the CSV is
@@ -930,7 +935,7 @@ class CsvImportController
             $db->rollback();
             throw $e;
         } finally {
-            \App\Support\SetVolumeRow::unlock($db, $setLock);
+            \App\Support\SetVolumeRow::unlock($db, $setLocks);
         }
         \App\Support\ContentCache::deferBooksChanged();
 

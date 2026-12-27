@@ -38,7 +38,8 @@ final class SetVolumeRow
      *
      * @param array<string, mixed> $row
      * @param bool $foreignId the id of the row is another program's (LibraryThing):
-     *        it confirms a volume only together with the series number
+     *        it confirms a volume only together with the series number, and never
+     *        one with an identifier of its own that is not the row's
      * @throws \RuntimeException when more than one volume could be the one
      */
     public static function volume(\mysqli $db, array $row, string $code, bool $foreignId = false): ?int
@@ -60,7 +61,9 @@ final class SetVolumeRow
             // The id of the record, confirmed by its place in the set or by its title,
             // unless the number in the row is the one of another volume.
             if ((int) $volume['id'] === (int) ($row['id'] ?? 0)
-                && ($sameNumber || (!$foreignId && $sameTitle && ($number === '' || !in_array($number, $numbers, true))))) {
+                && ($foreignId
+                    ? $sameNumber && !self::otherIdentifiers($row, $volume, $code)
+                    : $sameNumber || ($sameTitle && ($number === '' || !in_array($number, $numbers, true))))) {
                 return (int) $volume['id'];
             }
             if ($sameTitle && !self::otherIdentifiers($row, $volume, $code)) {
@@ -140,39 +143,62 @@ final class SetVolumeRow
 
     /**
      * Taken by the importers around the search for the volume and its insertion:
-     * no unique key keeps two imports from adding the same volume at once. To be
-     * taken before the transaction starts, whose first read fixes what it sees.
+     * no unique key keeps two imports from adding the same volume at once. One for
+     * each code of the row, set or not yet: another import can only record one of
+     * them as the ISBN of a set while it holds the same lock. To be taken before
+     * the first read, and before the transaction, whose first read fixes what it sees.
      *
-     * @throws \RuntimeException when another import holds it for too long
+     * @param array<string, mixed> $row
+     * @return list<string> the locks, for unlock()
+     * @throws \RuntimeException when another import holds one for too long
      */
-    public static function lock(\mysqli $db, string $code): string
+    public static function lock(\mysqli $db, array $row): array
     {
-        $name = 'pinakes-set:' . md5((string) $db->query('SELECT DATABASE()')->fetch_row()[0] . "\0" . $code);
-        $stmt = $db->prepare('SELECT GET_LOCK(?, 10)');
-        $stmt->bind_param('s', $name);
-        $stmt->execute();
-        $locked = (int) ($stmt->get_result()->fetch_row()[0] ?? 0) === 1;
-        $stmt->close();
-        if (!$locked) {
-            throw new \RuntimeException('Timed out while waiting for the lock of a multi-volume set.');
+        $codes = array_filter(array_map(
+            static fn (string $column): ?string => SharedIsbn::canonical((string) ($row[$column] ?? '')),
+            ['isbn_set', 'isbn13', 'isbn10', 'ean']
+        ));
+        if ($codes === [] || !SharedIsbn::available($db)) {
+            return [];
         }
-        return $name;
+        $codes = array_unique($codes);
+        // Always in the same order, so that two rows never wait for each other.
+        sort($codes, SORT_STRING);
+        $database = (string) $db->query('SELECT DATABASE()')->fetch_row()[0];
+        $taken = [];
+        try {
+            foreach ($codes as $code) {
+                $name = 'pinakes-set:' . md5($database . "\0" . $code);
+                $stmt = $db->prepare('SELECT GET_LOCK(?, 10)');
+                $stmt->bind_param('s', $name);
+                $stmt->execute();
+                $locked = (int) ($stmt->get_result()->fetch_row()[0] ?? 0) === 1;
+                $stmt->close();
+                if (!$locked) {
+                    throw new \RuntimeException('Timed out while waiting for the lock of a multi-volume set.');
+                }
+                $taken[] = $name;
+            }
+        } catch (\Throwable $e) {
+            self::unlock($db, $taken);
+            throw $e;
+        }
+        return $taken;
     }
 
-    /** @param string|null $name what lock() returned, null when it was not taken */
-    public static function unlock(\mysqli $db, ?string $name): void
+    /** @param list<string> $names what lock() returned */
+    public static function unlock(\mysqli $db, array $names): void
     {
-        if ($name === null) {
-            return;
-        }
-        try {
-            $stmt = $db->prepare('SELECT RELEASE_LOCK(?)');
-            $stmt->bind_param('s', $name);
-            $stmt->execute();
-            $stmt->close();
-        } catch (\Throwable $e) {
-            // The connection is gone, and the lock with it.
-            SecureLogger::warning('SetVolumeRow: lock not released', ['error' => $e->getMessage()]);
+        foreach (array_reverse($names) as $name) {
+            try {
+                $stmt = $db->prepare('SELECT RELEASE_LOCK(?)');
+                $stmt->bind_param('s', $name);
+                $stmt->execute();
+                $stmt->close();
+            } catch (\Throwable $e) {
+                // The connection is gone, and the lock with it.
+                SecureLogger::warning('SetVolumeRow: lock not released', ['error' => $e->getMessage()]);
+            }
         }
     }
 
