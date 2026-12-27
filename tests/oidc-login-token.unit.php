@@ -270,6 +270,7 @@ $check(GroupRoles::fromClaims($got, 'realm_access.roles') === ['family'], 'nor d
 
 echo "H. Groups\n";
 $check(GroupRoles::fromClaims(['groups' => ['a', 1, '', 'b']], 'groups') === ['a', 'b'], 'list of names');
+$check(GroupRoles::fromClaims(['groups' => ['displayName' => 'librarians']], 'groups') === [], 'object properties cannot grant group roles');
 $check(GroupRoles::fromClaims(['groups' => 'a'], 'groups') === ['a'], 'a single name');
 $check(GroupRoles::fromClaims(['realm_access' => ['roles' => ['x']]], 'realm_access.roles') === ['x'], 'nested claim');
 $check(GroupRoles::fromClaims([], 'groups') === null && GroupRoles::fromClaims(['groups' => []], 'groups') === [], 'absent is not the same as empty');
