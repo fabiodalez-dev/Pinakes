@@ -704,7 +704,8 @@ class CsvImportController
      * @param int|null $existingBookId the book to update when $resolveExisting is false
      * @param bool $resolveExisting true: match by ID/ISBN-13/EAN/title+author as the CSV import does
      * @param (callable(array{id:int, action:string}, array<string, mixed>): void)|null $beforeCommit durable checkpoint, inside the row transaction
-     * @param bool $setKnown false: $existingBookId was chosen for a row of no multi-volume set
+     * @param array<string, mixed>|null $chosenFor the row $existingBookId was chosen for, when it was of no
+     *        multi-volume set: $parsedData can have codes of the book itself, which say nothing about the row
      * @throws \App\Support\SetRecordedMeanwhile when it was, and the row now belongs to one
      * @return array{id: int, action: string, supplier_missing: bool, shared_isbn: bool} supplier_missing:
      *         the batch supplier ($importData['fornitore_id']) was deleted before
@@ -719,7 +720,7 @@ class CsvImportController
         ?int $existingBookId = null,
         bool $resolveExisting = true,
         ?callable $beforeCommit = null,
-        bool $setKnown = true
+        ?array $chosenFor = null
     ): array {
         foreach (self::UPDATE_FIELD_FAMILIES as $family) {
             $updateFields[$family] = (bool) ($updateFields[$family] ?? true);
@@ -733,7 +734,7 @@ class CsvImportController
         $written = $resolveExisting ? ($importData['written_volumes'] ?? []) : [];
         [$setCode, $setLocks] = $this->beginRow($db, $parsedData, $written);
         try {
-            if ($setCode !== null && !$setKnown) {
+            if ($chosenFor !== null && \App\Support\SetVolumeRow::code($db, $chosenFor) !== null) {
                 throw new \App\Support\SetRecordedMeanwhile('The book was chosen before its multi-volume set was recorded.');
             }
             // Resolve the target before creating any related entity. On an

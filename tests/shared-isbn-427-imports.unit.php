@@ -384,6 +384,22 @@ $b = $x->book('Way other set', ['ean' => $barcode('45'), 'isbn_set' => $x->isbn1
 $marcFill->import(['titolo' => $x->title('Way other set'), 'isbn13' => $code, 'ean' => $barcode('45')], $counters);
 $t->check($x->codes($b)['isbn_set'] === $x->isbn13(89), 'MARC fill: a volume of another set stays in it');
 
+foreach (['fill' => [$marcFill, 18, 19, 20, 21], 'overwrite' => [$marcOver, 22, 23, 24, 25]] as $mode => [$marcImporter, $s1, $s2, $own, $own2]) {
+    // The record names no set; the book it finds does, and what the record lacks is taken from the book.
+    $x->book("Stored {$mode} other", ['isbn_set' => $x->isbn13($s1)]);
+    $x->book("Stored {$mode} another", ['isbn_set' => $x->isbn13($s2)]);
+    foreach ([
+        'without an ISBN, for the volume that has the code of the set as its own' => [$written("Stored {$mode} 1", ['isbn13' => $x->isbn13($s1)]), ['autori' => [$author]]],
+        'with the ISBN of a book whose EAN is the code of the set' => [$x->book("Stored {$mode} 2", ['isbn13' => $x->isbn13($own), 'ean' => $x->isbn13($s2)]), ['isbn13' => $x->isbn13($own)]],
+        'with the own ISBN of a volume of the set' => [$x->book("Stored {$mode} 3", ['isbn13' => $x->isbn13($own2), 'isbn_set' => $x->isbn13($s1)]), ['isbn13' => $x->isbn13($own2)]],
+    ] as $case => [$b, $record]) {
+        $before = $x->codes($b);
+        $counters = [];
+        $r = $marcImporter->import(['titolo' => (string) $x->row($b)['titolo'], 'numero_pagine' => '321'] + $record, $counters);
+        $t->check($r['id'] === $b && $r['action'] === 'updated' && $x->codes($b) === $before && (int) $x->row($b)['numero_pagine'] === 321, "MARC {$mode}: a record {$case} updates it, once", json_encode([$r, $before, $x->codes($b)]));
+    }
+}
+
 $b = $x->book('Way logged', ['ean' => $barcode('46')]);
 $lt(['Title' => $x->title('Way logged'), 'ISBNs' => $code, 'Barcode' => $barcode('46')]);
 $log = (string) json_encode($db->query("SELECT * FROM log_modifiche WHERE tabella = 'libri' AND record_id = {$b}")->fetch_all(MYSQLI_ASSOC));

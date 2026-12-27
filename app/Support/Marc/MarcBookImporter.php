@@ -160,6 +160,7 @@ final class MarcBookImporter
                 throw new \RuntimeException(__('Titolo mancante'));
             }
 
+            $record = $parsed;
             $existing = $existingId !== null ? $this->loadBook($existingId) : null;
             if ($existingId !== null && $existing === null) {
                 throw new \RuntimeException('Unable to read the existing book');
@@ -179,7 +180,7 @@ final class MarcBookImporter
                 $checkpoint === null ? null : static function (array $result, array $counted) use ($checkpoint, $existing, $title): void {
                     $checkpoint(['result' => $result + ['title' => $title], 'existing' => $existing], $counted);
                 },
-                $setCode !== null
+                $setCode === null ? $record : null
             );
         } catch (\App\Support\SetRecordedMeanwhile) {
             // Nothing was written: once more, now that the set is known.
