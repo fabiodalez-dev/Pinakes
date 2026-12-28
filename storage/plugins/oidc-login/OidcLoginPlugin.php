@@ -788,7 +788,9 @@ class OidcLoginPlugin
     private static function toProfile(Response $response, bool $ok, string $code): Response
     {
         $_SESSION[self::SESSION_NOTICE] = ['ok' => $ok, 'code' => $code];
-        return self::noStore($response->withHeader('Location', RouteTranslator::route('profile') . '#oidc-login')->withStatus(302));
+        return self::noStore(AfterResponse::finalize(
+            $response->withHeader('Location', RouteTranslator::route('profile') . '#oidc-login')->withStatus(302)
+        ));
     }
 
     /**
