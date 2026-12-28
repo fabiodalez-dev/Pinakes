@@ -684,21 +684,33 @@ class CollaneController
 
             // Link all books in the collana as volumes, except those that are
             // volumes of another work already: they would take a number here
-            // and then be refused (volumi.volume_id is unique).
+            // and then be refused (volumi.volume_id is unique). A work made of
+            // books of this series is in the series too: it is no volume here.
             $rows = array_values(array_filter(
                 $seriesRepo->getBooksForSeries($collana),
                 static fn(array $row): bool => (int) ($row['id'] ?? 0) !== $parentId
             ));
             if ($rows !== []) {
                 $ids = implode(',', array_map(static fn(array $row): int => (int) $row['id'], $rows));
-                $linked = $db->query("SELECT volume_id FROM volumi WHERE volume_id IN ({$ids})");
+                $linked = $db->query("SELECT v.opera_id, v.volume_id FROM volumi v JOIN libri o ON o.id = v.opera_id AND o.deleted_at IS NULL WHERE v.volume_id IN ({$ids})");
                 if (!$linked instanceof \mysqli_result) {
                     throw new \RuntimeException('Unable to read the volumes of other works');
                 }
-                $taken = array_fill_keys(array_map('intval', array_column($linked->fetch_all(MYSQLI_ASSOC), 'volume_id')), true);
-                $rows = array_values(array_filter($rows, static fn(array $row): bool => !isset($taken[(int) $row['id']])));
+                $skipped = [];
+                foreach ($linked->fetch_all(MYSQLI_ASSOC) as $link) {
+                    $skipped[(int) $link['volume_id']] = true;
+                    $skipped[(int) $link['opera_id']] = true;
+                }
+                $rows = array_values(array_filter($rows, static fn(array $row): bool => !isset($skipped[(int) $row['id']])));
             }
             if ($rows !== []) {
+                // Deleting a work keeps its links: they no longer hold the books.
+                $ids = implode(',', array_map(static fn(array $row): int => (int) $row['id'], $rows));
+                // CI-SOFT-DELETE-EXEMPT: it looks for the deleted works, to drop their links
+                $freed = $db->query("DELETE v FROM volumi v JOIN libri o ON o.id = v.opera_id AND o.deleted_at IS NOT NULL WHERE v.volume_id IN ({$ids})");
+                if (!$freed) {
+                    throw new \RuntimeException('Unable to free the volumes of deleted works');
+                }
                 $numbers = self::volumeNumbers($rows);
                 $stmtInsert = $db->prepare("INSERT IGNORE INTO volumi (opera_id, volume_id, numero_volume) VALUES (?, ?, ?)");
                 if (!$stmtInsert) {
