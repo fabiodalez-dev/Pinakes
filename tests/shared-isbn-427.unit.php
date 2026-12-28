@@ -25,6 +25,9 @@ $desiderata = new \DesiderataPlugin($db, new \App\Support\HookManager($db));
 $desiderata->ensureSchema();
 
 $t->section('the code');
+foreach ([SharedIsbn::class, App\Support\SetVolumeRow::class] as $utility) {
+    $t->check((new ReflectionClass($utility))->getConstructor()?->isPrivate() === true, "$utility cannot be instantiated");
+}
 $t->check(SharedIsbn::normalize('ISBN1034567890') === SharedIsbn::normalize('1034567890'), 'the first digits of a compact ISBN belong to the code');
 $t->check(SharedIsbn::normalize('ISBN-13: 9780306406157') === '9780306406157', 'explicit ISBN length label');
 // The form checks the field before the server does: the label goes in the same way.
