@@ -294,15 +294,13 @@ class CollocationRepository
 
         // Crea stringa collocazione se possibile
         $letter = $this->getScaffaleLetter($bestScaffale) ?? '';
-        $level = null;
-        if ($mensolaId) {
-            $st = $this->db->prepare("SELECT numero_livello FROM mensole WHERE id=? LIMIT 1");
-            $st->bind_param('i', $mensolaId); $st->execute(); $st->bind_result($level); $st->fetch();
-        }
+        // Read through the helper: its statement is released before the next
+        // query. One left open here made the query below fail (#598).
+        $level = $mensolaId ? $this->getMensolaLevel($mensolaId) : null;
         $posOrder = null;
         if ($posId) {
             $st2 = $this->db->prepare("SELECT ordine FROM posizioni WHERE id=? LIMIT 1");
-            $st2->bind_param('i', $posId); $st2->execute(); $st2->bind_result($posOrder); $st2->fetch();
+            $st2->bind_param('i', $posId); $st2->execute(); $st2->bind_result($posOrder); $st2->fetch(); $st2->close();
         }
         if ($letter) {
             $parts = [$letter];

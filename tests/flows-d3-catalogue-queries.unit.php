@@ -157,6 +157,23 @@ $t->check($row['deleted_at'] !== null && $row['posizione_id'] === null, 'single 
 $row = $bookRow($bulk);
 $t->check($row['deleted_at'] !== null && $row['posizione_id'] === null, 'bulk delete clears posizione_id', var_export($row['posizione_id'], true));
 
+// ── #598 suggestion on a shelf with a free position ──────────────────────────
+// The shelf level was read with a statement left open, so the next query on the
+// connection was refused as soon as the shelf had a free row in `posizioni`.
+$t->section('#598 placement suggestion when the shelf has a free position');
+$r = $call(static fn () => $controller->suggest(
+    $factory->createServerRequest('GET', '/api/collocazione/suggerisci')->withQueryParams(['genere_id' => $prosaChild]),
+    new SlimResponse(),
+    $db
+));
+$t->check($r['threw'] === null && $r['status'] === 200, 'the endpoint answers instead of throwing', (string) $r['threw']);
+$t->check(
+    ($r['json']['scaffale_id'] ?? null) === $shelfB && ($r['json']['mensola_id'] ?? null) === $mensola && ($r['json']['posizione_id'] ?? null) === $posizione,
+    'it suggests the free position of the shelf',
+    json_encode($r['json'])
+);
+$t->check(($r['json']['collocazione'] ?? null) === "Z{$code}B-1-01", 'and names bookcase, level and position', json_encode($r['json']));
+
 // ── M1 unguarded UPDATE libri ────────────────────────────────────────────────
 $t->section('M1 cover / LibraryThing writers leave an archived book alone');
 $libri = new LibriController();
