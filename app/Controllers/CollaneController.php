@@ -706,7 +706,9 @@ class CollaneController
             if ($rows !== []) {
                 // Deleting a work keeps its links: they no longer hold the books.
                 $ids = implode(',', array_map(static fn(array $row): int => (int) $row['id'], $rows));
-                if (!$db->query("DELETE v FROM volumi v JOIN libri o ON o.id = v.opera_id AND o.deleted_at IS NOT NULL WHERE v.volume_id IN ({$ids})")) {
+                // CI-SOFT-DELETE-EXEMPT: it looks for the deleted works, to drop their links
+                $freed = $db->query("DELETE v FROM volumi v JOIN libri o ON o.id = v.opera_id AND o.deleted_at IS NOT NULL WHERE v.volume_id IN ({$ids})");
+                if (!$freed) {
                     throw new \RuntimeException('Unable to free the volumes of deleted works');
                 }
                 $numbers = self::volumeNumbers($rows);
