@@ -298,5 +298,14 @@ foreach ($cases as [$label, [$current, $granted, $own], $groups, $allowAdmin, $r
     $check(array_values(GroupRoles::decide($current, $granted, $own, $groups, $map, $allowAdmin, $revert)) === $expected, $label);
 }
 
+$pending = FlowStore::open([], NOW);
+FlowStore::clear();
+$refused(fn () => FlowStore::take($pending['state'], NOW), $S, 'unknown', 'clearing sign-in invalidates outstanding tabs');
+$check(IdTokenVerifier::supportedAlgorithms() === ['RS256', 'RS384', 'RS512', 'ES256', 'ES384'], 'provider negotiation lists the supported algorithms');
+$logout = $provider([])->endSessionUrl('https://library.invalid/login', 'hint');
+parse_str((string) parse_url((string) $logout, PHP_URL_QUERY), $logoutQuery);
+$check(str_starts_with((string) $logout, ISSUER . '/bye?') && ($logoutQuery['id_token_hint'] ?? '') === 'hint'
+    && $logoutQuery['post_logout_redirect_uri'] === 'https://library.invalid/login', 'sign-out returns to the library');
+$check(!str_contains((string) $provider([])->endSessionUrl('https://library.invalid/login', str_repeat('x', 4097)), 'id_token_hint'), 'long token omitted from sign-out URL');
 echo "\nPassed: {$passed}  Failed: {$failed}\n";
 exit($failed === 0 ? 0 : 1);
