@@ -2669,8 +2669,10 @@ function initializeSuggestCollocazione() {
   btn.addEventListener('click', async () => {
     const gid = parseInt(document.getElementById('genere_select')?.value || '0', 10) || 0;
     const sid = parseInt(document.getElementById('sottogenere_select')?.value || '0', 10) || 0;
+    const bookId = parseInt(INITIAL_BOOK.id || '0', 10) || 0;
+    const bookParam = bookId ? `&book_id=${bookId}` : '';
     try {
-      const res = await fetch(`${window.BASE_PATH}/api/collocazione/suggerisci?genere_id=${gid}&sottogenere_id=${sid}`);
+      const res = await fetch(`${window.BASE_PATH}/api/collocazione/suggerisci?genere_id=${gid}&sottogenere_id=${sid}${bookParam}`);
       if (!res.ok) throw new Error('Network error');
       const data = await res.json();
       if (data && data.scaffale_id) {
