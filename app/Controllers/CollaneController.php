@@ -718,6 +718,9 @@ class CollaneController
                 }
                 $stmtInsert->close();
             }
+            if ($linkedCount === 0) {
+                throw new \DomainException(sprintf(__('I libri della collana "%s" sono già volumi di un\'altra opera'), $collana));
+            }
 
             if (!(new \App\Support\DataIntegrity($db))->recalculateBookAvailability($parentId, insideTransaction: true)) {
                 throw new \RuntimeException('Unable to derive parent-work availability');
