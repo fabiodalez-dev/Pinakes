@@ -1,5 +1,11 @@
 // @ts-check
 const { defineConfig } = require('@playwright/test');
+const { execFileSync } = require('node:child_process');
+const path = require('node:path');
+
+if (process.platform === 'linux' && !process.env.CI) {
+  execFileSync('bash', [path.join(__dirname, 'quiet-test.sh'), String(process.pid)]);
+}
 
 module.exports = defineConfig({
   testDir: '.',
