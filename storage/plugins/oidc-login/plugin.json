@@ -1,0 +1,21 @@
+{
+  "name": "oidc-login",
+  "display_name": "OpenID Connect — Accesso esterno",
+  "description": "Accesso con un provider OpenID Connect (Authentik, Keycloak e simili) accanto alla password, con corrispondenza tra i gruppi del provider e i tipi utente di Pinakes. Disattivato per default.",
+  "version": "1.0.0",
+  "author": "Fabiodalez",
+  "author_url": "",
+  "plugin_url": "",
+  "requires_php": "8.2",
+  "requires_app": "0.9.9",
+  "path": "oidc-login",
+  "main_file": "wrapper.php",
+  "metadata": {
+    "category": "integration",
+    "tags": ["oidc", "openid-connect", "sso", "login", "authentik", "keycloak"],
+    "optional": true,
+    "status": "stable",
+    "php_extensions": ["curl", "json", "openssl"]
+  },
+  "changelog": "v1.0.0: prima versione."
+}

@@ -22,6 +22,7 @@ final class BundledPlugins
         'musicbrainz',
         'ncip-server',
         'oai-pmh-server',
+        'oidc-login',
         'open-library',
         'openurl-resolver',
         'resource-sync',

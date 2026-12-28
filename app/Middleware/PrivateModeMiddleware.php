@@ -86,7 +86,12 @@ class PrivateModeMiddleware implements MiddlewareInterface
     ];
 
     /** Infrastructure endpoints that are one exact path, nothing below it. */
-    private const ALLOWED_EXACT_PATHS = ['/health', '/robots.txt', '/installer', '/login', '/login.php'];
+    private const ALLOWED_EXACT_PATHS = [
+        '/health', '/robots.txt', '/installer', '/login', '/login.php',
+        // The two steps of the oidc-login plugin: part of signing in, 404
+        // while the plugin is off.
+        '/auth/oidc/start', '/auth/oidc/callback',
+    ];
 
     /**
      * Endpoints that take exactly ONE more segment: the language switch and

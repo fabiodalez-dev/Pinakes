@@ -113,7 +113,12 @@ $forgotPasswordRoute = route_path('forgot_password');
                 <?php elseif ($_GET['error'] === 'private_mode'): ?>
                   <?= __('Questo sito è riservato agli utenti registrati. Accedi per continuare.') ?>
                 <?php else: ?>
-                  <?= __('Si è verificato un errore durante l\'accesso. Riprova') ?>
+                  <?php
+                  // Plugin hook: the text for an error code of a sign-in plugin (plain text, escaped here)
+                  $loginErrorCode = is_string($_GET['error']) ? $_GET['error'] : '';
+                  $loginErrorText = \App\Support\Hooks::apply('login.error.message', __('Si è verificato un errore durante l\'accesso. Riprova'), [$loginErrorCode]);
+                  ?>
+                  <?= htmlspecialchars((string) $loginErrorText, ENT_QUOTES, 'UTF-8') ?>
                 <?php endif; ?>
               </div>
             </div>
@@ -193,6 +198,11 @@ $forgotPasswordRoute = route_path('forgot_password');
           </button>
         </div>
       </form>
+
+      <?php
+      // Plugin hook: after the login form (e.g., sign in through an identity provider)
+      \App\Support\Hooks::do('login.form.after', [$return_url ?? null]);
+      ?>
 
       <div>
         <p class="auth-switch">
