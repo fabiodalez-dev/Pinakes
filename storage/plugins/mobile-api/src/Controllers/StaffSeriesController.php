@@ -495,11 +495,17 @@ final class StaffSeriesController
                 return ResponseEnvelope::error($response, 'conflict', __('Nessun libro nella collana'), 409, ['reason' => 'empty_series']);
             }
             $db = $this->db;
-            $outcome = Delegation::run(static fn (): ResponseInterface => (new CollaneController())->createParentWork(
-                Delegation::request('POST', '/admin/series/create-opera', ['collana' => $name, 'parent_title' => $title]),
-                new SlimResponse(),
-                $db
-            ));
+            // Reported by the creation itself: once it is saved nothing is read
+            // again, so a later failure or edit cannot change the answer.
+            $renumbered = [];
+            $outcome = Delegation::run(static function () use ($db, $name, $title, &$renumbered): ResponseInterface {
+                return (new CollaneController())->createParentWork(
+                    Delegation::request('POST', '/admin/series/create-opera', ['collana' => $name, 'parent_title' => $title]),
+                    new SlimResponse(),
+                    $db,
+                    $renumbered
+                );
+            });
             $bookId = $outcome->locationId('#/admin/books/(\d+)$#');
             if ($bookId === null) {
                 $error = $outcome->flash('error_message');
@@ -509,7 +515,7 @@ final class StaffSeriesController
                 throw new \RuntimeException('createParentWork answered ' . $outcome->status . ' ' . $outcome->location);
             }
 
-            return ResponseEnvelope::success($response, ['book_id' => $bookId, 'title' => $title], [], 201);
+            return ResponseEnvelope::success($response, ['book_id' => $bookId, 'title' => $title, 'renumbered' => $renumbered], [], 201);
         } catch (\Throwable $e) {
             return $this->fail($response, 'series parent work', $e);
         }

@@ -3474,6 +3474,8 @@
   "Open Graph (Facebook, LinkedIn)": "Open Graph (Facebook, LinkedIn)",
   "Opera": "Work",
   "Opera \"%s\" creata con %d volumi": "Work \"%s\" created with %d volumes",
+  "Non ci sono più numeri di volume liberi: la collana ha troppi libri per una sola opera.": "There are no free volume numbers left: the series has too many books for a single work.",
+  "Numeri di volume da controllare: %s": "Volume numbers to check: %s",
   "Opera non trovata": "Work not found",
   "Operation completed": "Operation completed",
   "Operation failed": "Operation failed",
