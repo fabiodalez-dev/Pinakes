@@ -286,5 +286,16 @@ echo "I. The secret\n";
 $controller = (string) file_get_contents(dirname(__DIR__) . '/app/Controllers/PluginController.php');
 $check(preg_match("/'oidc-login'\\) \\{\\s+unset\\(\\\$settings\\['client_secret'\\]\\);/", $controller) === 1, 'never handed to the plugin list page');
 
+echo "J. The answer does not wait for the mail server\n";
+// On mod_php and CGI the browser leaves only a length-delimited answer while
+// the notice is sent; both ways back must be one.
+App\Support\AfterResponse::useSapiForTests('apache2handler');
+$back = static fn (string $way, mixed ...$args): \Psr\Http\Message\ResponseInterface => (new ReflectionMethod(OidcLoginPlugin::class, $way))->invoke(null, new \Slim\Psr7\Response(), ...$args);
+foreach (['toLogin' => ['oidc_state'], 'toProfile' => [true, 'linked']] as $way => $args) {
+    $answer = $back($way, ...$args);
+    $check($answer->getStatusCode() === 302 && $answer->getHeaderLine('Content-Length') === '0' && $answer->getHeaderLine('Connection') === 'close', "{$way}() ends by its length under mod_php");
+}
+App\Support\AfterResponse::useSapiForTests(null);
+
 echo "\nPassed: {$passed}  Failed: {$failed}\n";
 exit($failed === 0 ? 0 : 1);
