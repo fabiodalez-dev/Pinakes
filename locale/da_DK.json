@@ -3178,6 +3178,7 @@
   "Nessun libro da arricchire": "Ingen bøger at berige",
   "Nessun libro nel database": "Ingen bøger i databasen",
   "Nessun libro nella collana": "Ingen bøger i serien",
+  "I libri della collana \"%s\" sono già volumi di un'altra opera": "Bøgerne i serien \"%s\" er allerede bind af et andet værk",
   "Nessun libro recente": "Ingen nye bøger",
   "Nessun libro recente disponibile": "Ingen nye bøger tilgængelige",
   "Nessun libro registrato": "Ingen registrerede bøger",

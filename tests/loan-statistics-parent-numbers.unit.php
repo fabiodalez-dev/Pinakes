@@ -84,10 +84,22 @@ for ($i = 11; $i >= 0; $i--) {
     $months[$first->modify("-{$i} months")->format('Y-m')] = in_array($i, [0, 11], true) ? 1 : 0;
 }
 $t->check($totals() === $months, 'twelve calendar months, the first one whole and the empty ones with zero', json_encode($totals()));
+// The day the figures were asked for decides both the months listed and the loans counted.
+$past = $first->modify('-36 months');
+$loan('restituito', $past->modify('-11 months')->format('Y-m-d'));
+$loan('restituito', $past->modify('-1 day')->format('Y-m-d'));
+$loan('restituito', $past->modify('+1 month')->format('Y-m-d'));
+$then = array_map('intval', array_column(LoanStatistics::loansByMonth($db, $past->format('Y-m-d')), 'totale_prestiti', 'mese'));
+$t->check(count($then) === 12 && array_sum($then) === 2 && ($then[$past->modify('-11 months')->format('Y-m')] ?? 0) === 1 && ($then[$past->modify('-1 month')->format('Y-m')] ?? 0) === 1, 'the months listed and the loans counted share one period', json_encode($then));
 $media = array_sum(array_column(StatisticsSections::loansByMediaType($db), 'totale'));
 $t->check($media === 2, 'the loans per material cover the same months, at both ends', (string) $media);
+$overrides = new ReflectionProperty(\App\Support\Features::class, 'overrides');
+$overrides->setValue(null, ['circulation_rules' => true]);
+if ((int) $t->scalar('SELECT COUNT(*) FROM tipologie_lettore WHERE attiva = 1 AND predefinita = 1') === 0) {
+    $db->query("INSERT INTO tipologie_lettore (codice, nome, predefinita, ordinamento) VALUES ('st{$t->run}', 'Standard', 1, 0)");
+}
 $patrons = StatisticsSections::loansByPatronType($db);
-$t->check($patrons === null || array_sum(array_column($patrons['rows'], 'value')) === 2, 'and so do those per patron type', json_encode($patrons));
+$t->check($patrons !== null && array_sum(array_column($patrons['rows'], 'value')) === 2, 'and so do those per patron type', json_encode($patrons));
 
 (new ReflectionProperty(\App\Support\Features::class, 'overrides'))->setValue(null, ['fines' => true]);
 $db->query('DELETE FROM movimenti_lettore');
@@ -127,6 +139,15 @@ $db->query("INSERT INTO volumi (opera_id, volume_id, numero_volume) VALUES ({$ot
 (new \App\Controllers\CollaneController())->createParentWork($request->withParsedBody(['collana' => $series, 'parent_title' => "{$prefix} Shared Parent"]), (new ResponseFactory())->createResponse(), $db);
 $t->check((int) $t->scalar("SELECT numero_volume FROM volumi WHERE volume_id = {$left}") === 1, 'a book of another work takes no number', (string) $t->scalar("SELECT numero_volume FROM volumi WHERE volume_id = {$left}"));
 $t->check((int) $t->scalar("SELECT opera_id FROM volumi WHERE volume_id = {$taken}") === $other, 'and stays where it was');
+
+// Every book is a volume of another work: there is nothing to make a work of.
+$series = "{$prefix} All Taken";
+$gone = $book('All taken', $series, '1');
+$db->query("INSERT INTO volumi (opera_id, volume_id, numero_volume) VALUES ({$other}, {$gone}, 2)");
+unset($_SESSION['success_message'], $_SESSION['error_message']);
+$answer = (new \App\Controllers\CollaneController())->createParentWork($request->withParsedBody(['collana' => $series, 'parent_title' => "{$prefix} Empty Parent"]), (new ResponseFactory())->createResponse(), $db);
+$t->check((int) $t->scalar("SELECT COUNT(*) FROM libri WHERE titolo = '{$prefix} Empty Parent'") === 0, 'no work without volumes is created');
+$t->check(!isset($_SESSION['success_message']) && str_contains((string) ($_SESSION['error_message'] ?? ''), $series) && str_ends_with($answer->getHeaderLine('Location'), '/admin/series'), 'and the message says why', json_encode([$_SESSION['success_message'] ?? null, $_SESSION['error_message'] ?? null]));
 
 $full = array_map(static fn (int $n): array => ['numero_serie' => (string) $n], range(1, 65535));
 $t->check(\App\Controllers\CollaneController::volumeNumbers($full)[65534] === 65535, 'the last number a volume can have is used');

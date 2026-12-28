@@ -19,6 +19,7 @@ use App\Support\HtmlHelper;
 
 $failed = 0;
 $passed = 0;
+$inputs = [];
 $check = static function (bool $cond, string $label) use (&$failed, &$passed): void {
     if ($cond) { $passed++; echo "  OK   $label\n"; }
     else { $failed++; echo "  FAIL $label\n"; }
@@ -87,6 +88,26 @@ $check(
     $lacks($o, '<form') && $lacks($o, '<input') && $lacks($o, 'style=') && $lacks($o, '<script') && $has($o, 't'),
     '15. form/input/style stripped + nested-markup bypass neutralized'
 );
+
+// 16. GHSA-qx53-78cf-2vg2: the parser underneath (masterminds/html5) can hide markup in raw text and CDATA.
+// It must not come back as live markup in what is echoed.
+$hidden = '<img src=x onerror=alert(1)><b data-marker="1">M</b>';
+$leaks = [];
+foreach (['style', 'script', 'iframe', 'noembed', 'noframes', 'title', 'textarea', 'xmp', 'noscript'] as $tag) {
+    foreach ([' ', "\n", "\f", '/', '/x', ' a="1"'] as $end) {
+        $inputs["{$tag} " . json_encode($end)] = "<p>a</p><{$tag}></{$tag}{$end}>{$hidden}</{$tag}><p>z</p>";
+    }
+}
+$inputs['open CDATA'] = "<div><![CDATA[x-->{$hidden}</div>";
+$inputs['open CDATA, --!>'] = "<div><![CDATA[x--!>{$hidden}</div>";
+$inputs['empty CDATA in svg'] = "<svg><![CDATA[]]>{$hidden}</svg>{$hidden}";
+foreach ($inputs as $name => $input) {
+    $o = HtmlHelper::sanitizeHtml($input);
+    if (!$lacks($o, 'data-marker="') || !$lacks($o, 'onerror=a') || !$lacks($o, '<!') || preg_match('~<(?:style|script|iframe|noembed|noframes|title|textarea|xmp|noscript|svg)~i', $o) === 1) {
+        $leaks[] = "{$name}: {$o}";
+    }
+}
+$check($leaks === [], '16. markup hidden from the parser stays out: ' . (count($inputs) - count($leaks)) . '/' . count($inputs) . ' ' . implode(' | ', array_slice($leaks, 0, 3)));
 
 echo "\n  $passed passed, $failed failed\n";
 exit($failed > 0 ? 1 : 0);
