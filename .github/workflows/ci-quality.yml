@@ -139,6 +139,9 @@ jobs:
       - name: Release source policy regression tests
         run: bash tests/release-source-policy.test.sh
 
+      - name: Check local test CPU guard
+        run: bash tests/quiet-test.test.sh
+
       - name: Validate every active GitHub Actions workflow
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 .github/workflows/*.yml
 
