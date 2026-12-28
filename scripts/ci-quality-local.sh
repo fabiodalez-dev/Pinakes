@@ -20,6 +20,9 @@
 set -uo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || exit 2
 
+# PHPStan and the suites below stay within the local CPU budget.
+bash tests/quiet-test.sh "$$" || exit $?
+
 CIQ_TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/pinakes-ci-quality.XXXXXX")" || exit 2
 readonly CIQ_TMP_DIR
 cleanup_ciq_tmp() { rm -rf -- "$CIQ_TMP_DIR"; }
@@ -55,7 +58,7 @@ warn() { printf "  ${Y}⚠${N} %s\n" "$1"; }
 
 # 1 ── PHPStan (level 5) ──────────────────────────────────────────────────────
 step "PHPStan (level 5, full tree)"
-if "$PHPSTAN" analyse --no-progress --memory-limit=512M >"$CIQ_TMP_DIR/phpstan.log" 2>&1; then
+if "$PHPSTAN" analyse --debug --no-progress --memory-limit=512M >"$CIQ_TMP_DIR/phpstan.log" 2>&1; then
   ok "no errors"
 else
   bad "PHPStan errors:"; tail -20 "$CIQ_TMP_DIR/phpstan.log" | sed 's/^/    /'

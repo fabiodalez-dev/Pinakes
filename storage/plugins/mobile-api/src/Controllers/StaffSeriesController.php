@@ -495,11 +495,17 @@ final class StaffSeriesController
                 return ResponseEnvelope::error($response, 'conflict', __('Nessun libro nella collana'), 409, ['reason' => 'empty_series']);
             }
             $db = $this->db;
-            $outcome = Delegation::run(static fn (): ResponseInterface => (new CollaneController())->createParentWork(
-                Delegation::request('POST', '/admin/series/create-opera', ['collana' => $name, 'parent_title' => $title]),
-                new SlimResponse(),
-                $db
-            ));
+            // Reported by the creation itself: once it is saved nothing is read
+            // again, so a later failure or edit cannot change the answer.
+            $renumbered = [];
+            $outcome = Delegation::run(static function () use ($db, $name, $title, &$renumbered): ResponseInterface {
+                return (new CollaneController())->createParentWork(
+                    Delegation::request('POST', '/admin/series/create-opera', ['collana' => $name, 'parent_title' => $title]),
+                    new SlimResponse(),
+                    $db,
+                    $renumbered
+                );
+            });
             $bookId = $outcome->locationId('#/admin/books/(\d+)$#');
             if ($bookId === null) {
                 $error = $outcome->flash('error_message');
@@ -509,29 +515,10 @@ final class StaffSeriesController
                 throw new \RuntimeException('createParentWork answered ' . $outcome->status . ' ' . $outcome->location);
             }
 
-            return ResponseEnvelope::success($response, ['book_id' => $bookId, 'title' => $title, 'renumbered' => $this->renumbered($bookId, $name)], [], 201);
+            return ResponseEnvelope::success($response, ['book_id' => $bookId, 'title' => $title, 'renumbered' => $renumbered], [], 201);
         } catch (\Throwable $e) {
             return $this->fail($response, 'series parent work', $e);
         }
-    }
-
-    /**
-     * The volumes of a new parent work whose number in the series is not a
-     * whole number: the web page names them in its message.
-     *
-     * @return list<array{book_id: int, series_number: string, volume_number: int}>
-     */
-    private function renumbered(int $parentId, string $series): array
-    {
-        $volumes = array_column($this->rows('SELECT volume_id, numero_volume FROM volumi WHERE opera_id = ?', 'i', [$parentId]), 'numero_volume', 'volume_id');
-        $out = [];
-        foreach ($this->repo->getBooksForSeries($series) as $book) {
-            $number = $book['numero_serie'] ?? null;
-            if (isset($volumes[$book['id']]) && CollaneController::isRenumbered($number)) {
-                $out[] = ['book_id' => (int) $book['id'], 'series_number' => trim((string) $number), 'volume_number' => (int) $volumes[$book['id']]];
-            }
-        }
-        return $out;
     }
 
     // ─── Read model ─────────────────────────────────────────────────────────

@@ -18,9 +18,16 @@ test.skip(!h.configured, 'E2E credentials not configured');
 const STAMP = Date.now().toString(36);
 const CARD = `E2ES${STAMP}`.slice(0, 20);
 const DVD_TITLE = `E2E Statistiche DVD ${STAMP}`;
+/** Today (YYYY-MM-DD) in the application timezone, like DateHelper::today(): the MySQL session can be on another day. */
+const today = () => {
+  const timeZone = h.dbQuery("SELECT setting_value FROM system_settings WHERE category='app' AND setting_key='timezone' LIMIT 1") || 'Europe/Rome';
+  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+};
 // Calendar months, this one included, like LoanStatistics::withinYear().
-const THIS_MONTH = "DATE_FORMAT(CURDATE(), '%Y-%m-01')";
-const lastTwelveMonths = (column) => `${column} >= DATE_SUB(${THIS_MONTH}, INTERVAL 11 MONTH) AND ${column} < DATE_ADD(${THIS_MONTH}, INTERVAL 1 MONTH)`;
+const lastTwelveMonths = (column, day = today()) => {
+  const thisMonth = `'${day.slice(0, 7)}-01'`;
+  return `${column} >= DATE_SUB(${thisMonth}, INTERVAL 11 MONTH) AND ${column} < DATE_ADD(${thisMonth}, INTERVAL 1 MONTH)`;
+};
 
 test.describe.serial('Statistics 0.9.0 sections', () => {
   let context;
@@ -123,7 +130,8 @@ test.describe.serial('Statistics 0.9.0 sections', () => {
     // A late fine of 3.50 and a payment of 1.00 for the test reader (ledger setup only).
     h.dbQuery(`INSERT INTO movimenti_lettore (utente_id, tipo, importo, descrizione) VALUES (${userId}, 'multa_ritardo', 3.50, 'E2E statistiche'), (${userId}, 'pagamento', -1.00, 'E2E statistiche')`);
     try {
-      const period = `${lastTwelveMonths('created_at')} AND created_at < DATE_ADD(CURDATE(), INTERVAL 1 DAY)`;
+      const day = today();
+      const period = `${lastTwelveMonths('created_at', day)} AND created_at < DATE_ADD('${day}', INTERVAL 1 DAY)`;
       const charged = cents(`SELECT COALESCE(SUM(importo), 0) FROM movimenti_lettore WHERE tipo IN ('multa_ritardo','addebito_perdita','addebito_danno','addebito_manuale') AND ${period}`);
       const collected = cents(`SELECT COALESCE(-SUM(importo), 0) FROM movimenti_lettore WHERE tipo = 'pagamento' AND ${period}`);
       const owed = cents('SELECT COALESCE(SUM(s), 0) FROM (SELECT SUM(importo) AS s FROM movimenti_lettore GROUP BY utente_id HAVING SUM(importo) > 0) d');
