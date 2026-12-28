@@ -185,4 +185,77 @@ $t->check(preg_match("/\[(\d+), (\d+), 'staff_cover_sync'\]/", $plugin, $limit) 
 $view = (string) file_get_contents($t->root . '/app/Views/admin/bulk-enrich.php');
 $t->check(preg_match('/response\.status === 429.*?Retry-After.*?continue;.*?response\.json\(\)/s', $view) === 1, 'a pass over the catalogue waits at the limit instead of stopping');
 
+$t->section('10. desk access and diagnostics');
+$request = $requests->createServerRequest('GET', '/admin/desk')->withQueryParams(['queue' => 'system']);
+$controller = new App\Controllers\DashboardController();
+$_SESSION['user'] = ['id' => $reader, 'tipo_utente' => 'standard'];
+$t->check($controller->desk($request, new SlimResponse(), $db)->getStatusCode() === 403, 'a reader cannot open the desk');
+$_SESSION['user']['tipo_utente'] = 'staff';
+$t->check($controller->desk($request, new SlimResponse(), $db)->getStatusCode() === 404, 'staff cannot open administrator diagnostics');
+$checks = $desk->diagnostics();
+$t->check(str_contains(implode(' ', array_column($checks, 1)), PHP_VERSION) && in_array('/admin/plugins', array_column($checks, 2), true), 'diagnostics report runtime version and link to plugins');
+
+$t->section('11. private reader item and curated search');
+$_SESSION['user'] = ['id' => $reader, 'tipo_utente' => 'standard'];
+$add = $requests->createServerRequest('POST', '/api/user/reader-items')->withParsedBody(['kind' => 'list', 'label' => $name, 'book' => $book]);
+$return = $dashboard->saveReaderItem($add, new SlimResponse(), $db);
+$t->check($return->getStatusCode() === 303 && str_ends_with($return->getHeaderLine('Location'), '#reader-items')
+    && $return->getHeaderLine('Cache-Control') === 'private, no-store' && !$_SESSION['reader_item_error']
+    && count((new App\Services\ReaderItems($db, $reader))->entries()) === 1, 'reader item persists before private redirect');
+$t->check((new ReaderJournal($db, 0))->clubPositions($book) === [], 'anonymous visitors receive no reading positions');
+$paths = new App\Controllers\CuratedPathsController();
+$title = $x->row($book)['titolo'];
+$matches = $paths->manage($request->withQueryParams(['q' => $title]), new SlimResponse(), $db);
+$t->check(in_array("book:$book", array_column(json_decode((string) $matches->getBody(), true), 'ref'), true)
+    && $matches->getHeaderLine('Cache-Control') === 'private, no-store', 'path editor returns a typed reference for a matching title');
+$t->check($paths->manage($add->withParsedBody([]), new SlimResponse(), $db)->getStatusCode() === 422, 'invalid path is refused');
+$_SESSION = [];
+
+$t->section('12. resume an interrupted enrichment without calling a remote catalogue');
+$detail = ['book_id' => $book, 'status' => 'enriched', 'fields_updated' => ['pages']];
+$db->prepare("INSERT INTO enrichment_progress (utente_id, target, libro_id, result) VALUES (?, 'pages', ?, ?)")
+    ->execute([$reader, $book, json_encode($detail)]);
+$enricher = new App\Services\BulkEnrichmentService($db, null, static function (): never {
+    throw new RuntimeException('Unexpected provider request');
+}, 'pages');
+$progress = $enricher::checkpoints($db, $reader);
+$replay = $enricher->enrichBatch(1, null, 0, $reader);
+$t->check((int) ($progress['pages'] ?? 0) === 1 && $enricher::checkpoints($db, 0) === [], 'only the operator sees the checkpoint');
+$t->check($replay['details'] === [$detail] && $replay['more'] && $replay['enriched'] === 1, 'replay preserves the CSV row and totals');
+
+$t->section('13. publisher logo and catalogue input');
+$editors = new App\Controllers\EditorsController();
+$typed = (new ReflectionMethod($editors, 'typedFields'))->invoke($editors, ['nome' => $name]);
+$submit = new ReflectionMethod($editors, 'publisherSubmission');
+foreach ([false, true] as $remove) {
+    $data = ['public_description' => 'text'] + ($remove ? ['remove_logo' => '1'] : []);
+    [, $error, $logo] = $submit->invoke($editors, $request, $data, $typed);
+    $t->check($error === null && $logo === ($remove ? '' : null), $remove ? 'explicit removal clears logo' : 'missing upload preserves logo');
+}
+$t->check(App\Support\DbcCatalogue::lookup('9780306406157', "invalid\nkey", 1) === null, 'invalid DBC token refused before HTTP');
+$t->check(array_keys(App\Services\CatalogDirectory::labels()) === ['authors', 'publishers', 'series'], 'public directory sections');
+
+$t->section('14. series decisions and request prefilling');
+$index = App\Services\SeriesIndex::class;
+$t->check($index::lookup(str_repeat('x', 101), []) === null, 'oversized series name rejected before remote lookup');
+$gapTitle = $name . ' Missing';
+$groups = ['OL1L' => [['work' => '/works/OL3W', 'book' => null, 'position' => '3', 'title' => $gapTitle]]];
+$edit = ['provider' => 'OL1L', 'work' => '/works/OL3W', 'decision' => 'missing'];
+$reviews = $index::review($db, $to, $groups, $edit);
+$gap = (int) ($reviews['OL1L']['/works/OL3W']['id'] ?? 0);
+$t->check($gap > 0, 'a missing work is recorded against the selected series');
+$db->query('CREATE TEMPORARY TABLE plugins (name VARCHAR(50), is_active INT)');
+try {
+    $db->query("INSERT INTO plugins VALUES ('desiderata', 0)");
+    $t->check(!$index::canRequest($db) && !$index::proposal($db, $gap), 'disabled requests cannot prefill a book');
+    $db->query('UPDATE plugins SET is_active = 1');
+    $proposal = $index::proposal($db, $gap);
+    $t->check($index::canRequest($db) && ($proposal['titolo'] ?? '') === $gapTitle
+        && $proposal['numero_serie'] === '3' && $proposal['is_desiderata'] === 1, 'only a missing work prefills a request');
+    $index::review($db, $to, $groups, ['decision' => 'clear'] + $edit);
+    $t->check(!$index::proposal($db, $gap), 'clearing a decision invalidates a previous suggestion');
+} finally {
+    $db->query('DROP TEMPORARY TABLE plugins');
+}
+
 $t->finish();
