@@ -196,6 +196,34 @@ $t->check(($s['json']['collocazione'] ?? null) === "Z{$code}B-1-06" && $s['json'
 $s = $suggest(['genere_id' => $prosaChild, 'book_id' => $placed]);
 $n = $next(['scaffale_id' => $shelfB, 'mensola_id' => $mensola, 'book_id' => $placed]);
 $t->check(($n['json']['next_position'] ?? null) === 5 && ($s['json']['collocazione'] ?? null) === "Z{$code}B-1-05", 'a book already on that shelf keeps its number in both', json_encode([$s['json'], $n['json']]));
+// The same number on two books of one shelf: neither endpoint may offer it again.
+$mkBook('AlsoAtFive', ['scaffale_id' => $shelfB, 'mensola_id' => $mensola, 'posizione_progressiva' => 5]);
+$s = $suggest(['genere_id' => $prosaChild, 'book_id' => $placed]);
+$n = $next(['scaffale_id' => $shelfB, 'mensola_id' => $mensola, 'book_id' => $placed]);
+$t->check(($n['json']['next_position'] ?? null) === 6 && ($s['json']['collocazione'] ?? null) === "Z{$code}B-1-06", 'a number another book also has is replaced by the next free one in both', json_encode([$s['json'], $n['json']]));
+// Another operator takes the number right after it was computed.
+$racing = new class ($db) extends CollocationRepository {
+    /** @var (callable(int): void)|null */
+    public $afterFirstCount = null;
+
+    public function computeNextProgressiva(int $scaffaleId, int $mensolaId, ?int $excludeBookId = null): int
+    {
+        $position = parent::computeNextProgressiva($scaffaleId, $mensolaId, $excludeBookId);
+        $hook = $this->afterFirstCount;
+        $this->afterFirstCount = null;
+        if ($hook !== null) {
+            $hook($position);
+        }
+        return $position;
+    }
+};
+$taken = 0;
+$racing->afterFirstCount = static function (int $position) use ($mkBook, $shelfB, $mensola, &$taken): void {
+    $taken = $position;
+    $mkBook('TakenMeanwhile', ['scaffale_id' => $shelfB, 'mensola_id' => $mensola, 'posizione_progressiva' => $position]);
+};
+$position = $racing->progressivaForBook($shelfB, $mensola);
+$t->check($taken === 6 && $position === 7, 'a number taken while it was being computed is not offered', "taken {$taken}, offered {$position}");
 $s = $suggest(['genere_id' => $teatroChild]);
 $t->check(($s['json']['scaffale_id'] ?? null) === $shelfT && ($s['json']['collocazione'] ?? null) === "Z{$code}T", 'a bookcase without shelves is still suggested by its code', $s['threw'] ?? json_encode($s['json']));
 
