@@ -27,6 +27,8 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 
+bash tests/quiet-test.sh "$$" || exit $?
+
 PHP="${PHP_BIN:-php}"
 TESTS=(
   tests/source-expectations.unit.php

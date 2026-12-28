@@ -4,6 +4,8 @@
 set -uo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || exit 2
 
+bash tests/quiet-test.sh "$$" || exit $?
+
 PHP_BIN="${PHP_BIN:-php}"
 STRICT="${CI_STRICT_TESTS:-0}"
 # Purge dispatch is an intentional production side effect. Never let a unit
