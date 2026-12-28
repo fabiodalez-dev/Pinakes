@@ -49,6 +49,34 @@ $db->query("INSERT INTO plugins (name, display_name, version, is_active, path, m
 $pluginId = (int) $db->insert_id;
 $plugin = new OidcLoginPlugin($db, new HookManager($db));
 $plugin->setPluginId($pluginId);
+$plugin->onInstall();
+$verifyIssuer = new ReflectionMethod($plugin, 'checkAnswerIssuer');
+$discovery = ['issuer' => A, 'authorization_response_iss_parameter_supported' => true];
+foreach ([A => 'accepted', B => OidcException::STATE, '' => OidcException::STATE] as $answer => $expected) {
+    $query = $answer === '' ? [] : ['iss' => $answer];
+    $check($reason(static fn () => $verifyIssuer->invoke($plugin, $query, $discovery)) === $expected, "issuer promised by discovery, received '$answer'");
+}
+$check($plugin->hasSettingsPage() && is_file($plugin->getSettingsViewPath()), 'settings view is available after installation');
+$check(!$plugin->testConnection()['ok'], 'a connection cannot be tested without provider settings');
+$app = Slim\Factory\AppFactory::create();
+$plugin->registerRoutes($app);
+$routes = [];
+foreach ($app->getRouteCollector()->getRoutes() as $route) {
+    $routes[$route->getPattern()] = $route->getMethods();
+}
+foreach (['start' => 'GET', 'callback' => 'GET', 'link' => 'POST', 'unlink' => 'POST'] as $action => $verb) {
+    $check(($routes["/auth/oidc/$action"] ?? []) === [$verb], "OIDC $action accepts only $verb");
+}
+$check($plugin->loginErrorMessage('fallback', 'oidc_' . OidcException::STATE) !== 'fallback'
+    && $plugin->loginErrorMessage('fallback', 'external') === 'fallback', 'only OIDC failures change the login message');
+$_SESSION['oidc_id_token'] = ['token' => 'previous'];
+$plugin->forgetProviderSession();
+$check(!isset($_SESSION['oidc_id_token']), 'new password sign-in clears old provider session');
+$check(str_ends_with($plugin::redirectUri(), '/auth/oidc/callback') && str_ends_with($plugin::postLogoutUri(), '/login'), 'callback and sign-out point back to this site');
+ob_start();
+$plugin->renderLoginButton(null);
+$check(ob_get_clean() === '', 'no sign-in button without provider settings');
+
 $plugin->onActivate();
 
 $revision = static fn (): string => (string) $db->query("SELECT setting_value FROM plugin_settings WHERE plugin_id = {$pluginId} AND setting_key = 'revision'")->fetch_row()[0];
@@ -361,6 +389,22 @@ $where = $edit([], ['telefono' => '5550102', 'tipo_utente' => 'premium']);
 $check(str_contains($where, 'error=db_error') && $type($carla[0]) === 'standard' && $phone() === '5550101', 'a new type is not, as the plugin has to know of it', $where);
 $where = $edit([$pluginId], ['tipo_utente' => 'premium']);
 $check(!str_contains($where, 'error=') && $type($carla[0]) === 'premium', 'and it is once the plugin is loaded', $where);
+
+[$subject, $body] = App\Plugins\OidcLogin\LinkNotice::compose();
+$check($subject !== '' && str_contains($body, htmlspecialchars($subject, ENT_QUOTES, 'UTF-8')), 'link notice includes the translated subject');
+App\Support\AfterResponse::useFinisherForTests(static fn () => true);
+try {
+    App\Plugins\OidcLogin\LinkNotice::defer($db, 'notice@example.invalid');
+    $check(App\Support\AfterResponse::pending() === 1, 'link notification waits for response completion');
+    (new ReflectionMethod($plugin, 'notifyNewAccount'))->invoke($plugin, ['id' => $carla[0]]);
+    $check(App\Support\AfterResponse::pending() === 2, 'new account notice also waits for response completion');
+} finally {
+    App\Support\AfterResponse::useFinisherForTests(null);
+}
+$plugin->onUninstall();
+foreach ($plugin->expectedTables() as $table) {
+    $check($db->query("SHOW TABLES LIKE '$table'")->num_rows === 1, "uninstall preserves $table");
+}
 
 echo "\nPassed: {$passed}  Failed: {$failed}\n";
 exit($failed === 0 ? 0 : 1);
