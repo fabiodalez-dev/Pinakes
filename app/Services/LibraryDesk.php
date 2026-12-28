@@ -7,6 +7,7 @@ use App\Models\SettingsRepository;
 use App\Support\BackupManager;
 use App\Support\BookVisibility;
 use App\Support\DateHelper;
+use App\Support\IsbnFormatter;
 use App\Support\SharedIsbn;
 use mysqli;
 
@@ -50,15 +51,19 @@ final class LibraryDesk
             if ($code === '' || mb_strlen($code) > 80) {
                 return [];
             }
-            $set = SharedIsbn::available($this->db) ? ' OR l.isbn_set = ?' : '';
+            // An ISBN as people type it: hyphens, or the other of its two forms.
+            $isbn = IsbnFormatter::typedIsbn($code);
+            $forms = array_values(array_unique(array_merge([$code], $isbn === null ? [] : array_values(IsbnFormatter::getAllVariants($isbn)))));
+            $marks = implode(',', array_fill(0, count($forms), '?'));
+            $set = SharedIsbn::available($this->db) ? " OR l.isbn_set IN ($marks)" : '';
             $stmt = $this->db->prepare("SELECT id, CONCAT_WS(' ', nome, cognome) AS title, stato AS detail, 'users/details' AS target, 0 AS copy_id
                 FROM utenti WHERE codice_tessera = ?
                 UNION ALL
                 SELECT l.id, l.titolo, CONCAT_WS(' · ', c.numero_inventario, s.nome, c.stato, l.collocazione), 'books', c.id
                 FROM libri l LEFT JOIN copie c ON c.libro_id = l.id LEFT JOIN sedi s ON s.id = c.sede_id
-                WHERE l.deleted_at IS NULL AND $visibility AND (l.isbn10 = ? OR l.isbn13 = ? OR l.ean = ? OR c.numero_inventario = ? OR l.numero_inventario = ? $set)
+                WHERE l.deleted_at IS NULL AND $visibility AND (c.numero_inventario = ? OR l.numero_inventario = ? OR l.isbn10 IN ($marks) OR l.isbn13 IN ($marks) OR l.ean IN ($marks) $set)
                 ORDER BY target DESC, id, copy_id $window");
-            $stmt->execute(array_fill(0, $set === '' ? 6 : 7, $code));
+            $stmt->execute(array_merge([$code, $code, $code], $forms, $forms, $forms, $set === '' ? [] : $forms));
             return $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
         }
         if ($queue === 'authors') {
@@ -183,7 +188,7 @@ final class LibraryDesk
         $repo = new SettingsRepository($this->db);
         $backups = (new BackupManager($this->db, $root))->listBackups();
         $last = (int) $repo->get('maintenance', 'last_run', '0');
-        $space = disk_free_space($root);
+        $space = function_exists('disk_free_space') ? @disk_free_space($root) : false;
         $version = (string) (json_decode((string) file_get_contents($root . '/version.json'), true)['version'] ?? '');
         $incompatible = [];
         foreach ($this->db->query("SELECT name, requires_php, requires_app FROM plugins WHERE is_active = 1") as $plugin) {

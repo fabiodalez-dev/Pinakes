@@ -4,6 +4,7 @@ use App\Services\ReaderJournal;
 
 $journal = $journal ?? [];
 $journalError = $journalError ?? false;
+$journalUnsaved = $journalUnsaved ?? [];
 $selectedBook = $selectedBook ?? 0;
 if ($journal === [] && !$journalError) {
     return;
@@ -15,7 +16,7 @@ $seen = [];
 <section class="container" id="reader-journal">
   <div class="section-card">
     <h2><?= __('Diario di lettura') ?></h2>
-    <?php if ($journalError): ?><p role="alert"><?= __('Salvataggio non riuscito. Controlla la posizione e riprova.') ?></p><?php endif; ?>
+    <?php if ($journalError): ?><p role="alert"><?= !empty($journalUnsaved['conflict']) ? __('Il diario è cambiato in un’altra finestra: ora vedi l’ultima versione salvata.') : __('Salvataggio non riuscito. Controlla la posizione e riprova.') ?></p><?php endif; ?>
     <?php foreach ($journal as $entry):
         $bookId = (int) $entry['libro_id'];
         $history = isset($seen[$bookId]);
@@ -42,6 +43,7 @@ $seen = [];
       <form method="post" action="<?= htmlspecialchars(url('/api/user/reading'), ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="csrf_token" value="<?= HtmlHelper::e(\App\Support\Csrf::ensureToken()) ?>">
         <input type="hidden" name="book" value="<?= $bookId ?>">
+        <input type="hidden" name="revision" value="<?= HtmlHelper::e(ReaderJournal::revision($entry)) ?>">
         <input type="hidden" name="session" value="<?= (int) ($entry['session_no'] ?? 1) ?>">
         <label><?= __('Stato') ?>
           <select name="state"><?php foreach ($states as $key => $label): ?>
@@ -59,6 +61,11 @@ $seen = [];
         <label class="journal-note"><?= __('Note private') ?>
           <textarea name="note" rows="2" maxlength="4000"><?= HtmlHelper::e((string) ($entry['note'] ?? '')) ?></textarea>
         </label>
+        <?php if (($journalUnsaved['book'] ?? 0) === $bookId && $journalUnsaved['note'] !== '' && $journalUnsaved['note'] !== (string) ($entry['note'] ?? '')): ?>
+          <label class="journal-note"><?= __('Testo non salvato: copialo se ti serve.') ?>
+            <textarea rows="2" readonly><?= HtmlHelper::e($journalUnsaved['note']) ?></textarea>
+          </label>
+        <?php endif; ?>
         <?php if ($selectedBook === $bookId): ?>
           <?php foreach (($clubPositions ?? []) as $clubPosition): ?>
             <button type="button" class="ui-button btn-secondary" data-club-percent="<?= (int) $clubPosition['percent'] ?>">

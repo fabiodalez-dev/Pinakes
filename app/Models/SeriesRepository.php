@@ -978,6 +978,16 @@ class SeriesRepository
             }
         }
 
+        // The decisions on missing volumes go with their series (ON DELETE
+        // CASCADE): move them first. IGNORE: a decision the target already
+        // has on the same work wins.
+        if ($sourceId !== null && $targetId !== null && \App\Support\SchemaInfo::hasTable($this->db, 'series_reviews')) {
+            $stmtReviews = $this->db->prepare('UPDATE IGNORE series_reviews SET collana_id = ? WHERE collana_id = ?');
+            $stmtReviews->bind_param('ii', $targetId, $sourceId);
+            $stmtReviews->execute();
+            $stmtReviews->close();
+        }
+
         if ($this->hasCollaneTable() && $sourceId !== null) {
             // By id: a name comparison is collation-insensitive.
             $stmtDelete = $this->db->prepare('DELETE FROM collane WHERE id = ?');
@@ -991,6 +1001,80 @@ class SeriesRepository
         \App\Support\ContentCache::deferBooksChanged(); // #387 book-detail DTO
 
         return $affected;
+    }
+
+    /**
+     * The other visible volumes of every series a book belongs to, grouped by
+     * series name and sorted by volume number.
+     *
+     * Unites libri.collana with the explicit links. The names compare without
+     * case and accents in the database, so every row takes the spelling of the
+     * collane table: otherwise one series would be listed once per spelling.
+     * A link without a number (bulk assignment) takes the one on the book, when
+     * that number refers to the same series.
+     *
+     * @return array<string, list<array<string, mixed>>>
+     */
+    public function volumesBySeries(int $bookId, string $collana): array
+    {
+        $names = array_column($this->getBookMemberships($bookId), 'nome');
+        if ($collana !== '') {
+            array_unshift($names, $collana);
+        }
+        $names = array_values(array_unique($names));
+        if ($names === []) {
+            return [];
+        }
+        $marks = implode(',', array_fill(0, count($names), '?'));
+        if ($this->hasCollaneTable()) {
+            $source = "SELECT b.id AS libro_id, COALESCE(k.nome, b.collana) AS nome, b.numero_serie, 0 AS priority
+                       FROM libri b LEFT JOIN collane k ON k.nome = b.collana
+                       WHERE b.deleted_at IS NULL AND b.collana IN ($marks)";
+        } else {
+            $source = "SELECT b.id AS libro_id, b.collana AS nome, b.numero_serie, 0 AS priority
+                       FROM libri b WHERE b.deleted_at IS NULL AND b.collana IN ($marks)";
+        }
+        $args = $names;
+        if ($this->supportsMemberships()) {
+            $source .= " UNION ALL SELECT lc.libro_id, c.nome,
+                                COALESCE(NULLIF(lc.numero_serie, ''), IF(b.collana = c.nome, b.numero_serie, NULL)), 1
+                         FROM libri_collane lc JOIN collane c ON c.id = lc.collana_id
+                         JOIN libri b ON b.id = lc.libro_id AND b.deleted_at IS NULL
+                         WHERE c.nome IN ($marks)";
+            $args = array_merge($args, $names);
+        }
+        $stmt = $this->db->prepare("
+            SELECT l.id, l.titolo, m.numero_serie, m.nome AS series_name, l.copertina_url,
+                   (SELECT " . \App\Support\AuthorName::displaySql('a') . " FROM libri_autori la JOIN autori a ON la.autore_id = a.id
+                    WHERE la.libro_id = l.id AND la.ruolo = 'principale' LIMIT 1) AS autore_principale,
+                   (SELECT a.nome FROM libri_autori la JOIN autori a ON la.autore_id = a.id
+                    WHERE la.libro_id = l.id AND la.ruolo = 'principale' LIMIT 1) AS autore_principale_nome
+            FROM libri l JOIN ($source) m ON m.libro_id = l.id
+            WHERE l.id != ? AND l.deleted_at IS NULL AND " . \App\Support\BookVisibility::catalogue($this->db, 'l') . "
+            ORDER BY m.priority DESC, l.titolo, l.id
+        ");
+        if ($stmt === false) {
+            \App\Support\SecureLogger::warning('SeriesRepository: series query prepare failed', ['db_error' => $this->db->error]);
+            return [];
+        }
+        $args[] = $bookId;
+        $stmt->execute($args);
+        $result = $stmt->get_result();
+        $groups = [];
+        while ($row = $result->fetch_assoc()) {
+            $groups[(string) $row['series_name']][(int) $row['id']] ??= $row;
+        }
+        $stmt->close();
+        foreach ($groups as &$volumes) {
+            usort($volumes, static function (array $a, array $b): int {
+                $left = trim((string) $a['numero_serie']);
+                $right = trim((string) $b['numero_serie']);
+                return ($left === '') <=> ($right === '') ?: strnatcasecmp($left, $right) ?: strcasecmp($a['titolo'], $b['titolo']);
+            });
+        }
+        unset($volumes);
+
+        return $groups;
     }
 
     /** @return array<int, string> */

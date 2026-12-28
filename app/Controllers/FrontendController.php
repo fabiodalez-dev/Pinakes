@@ -344,6 +344,10 @@ class FrontendController
             $initial = is_string($params['initial'] ?? null) && preg_match('/^\p{L}$/uD', $params['initial']) ? $params['initial'] : '';
             $page = min(100000, max(1, (int) ($params['page'] ?? 1)));
             $items = \App\Services\CatalogDirectory::page($db, $directory, $query, $initial, $page);
+            // Same rule as the archives: an empty page past the last one is not a page.
+            if ($page > 1 && $items === []) {
+                return $this->render404($response);
+            }
             $container = $this->container;
             ob_start();
             include __DIR__ . '/../Views/frontend/directory.php';
@@ -1282,60 +1286,14 @@ class FrontendController
         // Other volumes in the same series (collana)
         $seriesBooks = [];
         $collana = trim((string) ($book['collana'] ?? ''));
-        $seriesGroups = [];
         $repo = new \App\Models\SeriesRepository($db);
-        $names = array_column($repo->getBookMemberships($book_id), 'nome');
-        if ($collana !== '') {
-            array_unshift($names, $collana);
-        }
-        $names = array_values(array_unique($names));
-        if ($names !== []) {
-            // Unite legacy membership with the explicit links. Each group uses
-            // its own volume number, even when the title belongs to two cycles.
-            $marks = implode(',', array_fill(0, count($names), '?'));
-            $source = "SELECT id AS libro_id, collana AS nome, numero_serie, 0 AS priority
-                       FROM libri WHERE deleted_at IS NULL AND collana IN ($marks)";
-            $args = $names;
-            if ($repo->supportsMemberships()) {
-                $source .= " UNION ALL SELECT lc.libro_id, c.nome, lc.numero_serie, 1
-                            FROM libri_collane lc JOIN collane c ON c.id = lc.collana_id
-                            WHERE c.nome IN ($marks)";
-                $args = array_merge($args, $names);
-            }
-            $stmtSeries = $db->prepare("
-                SELECT l.id, l.titolo, m.numero_serie, m.nome AS series_name, l.copertina_url,
-                       (SELECT " . \App\Support\AuthorName::displaySql('a') . " FROM libri_autori la JOIN autori a ON la.autore_id = a.id
-                        WHERE la.libro_id = l.id AND la.ruolo = 'principale' LIMIT 1) AS autore_principale,
-                       (SELECT a.nome FROM libri_autori la JOIN autori a ON la.autore_id = a.id
-                        WHERE la.libro_id = l.id AND la.ruolo = 'principale' LIMIT 1) AS autore_principale_nome
-                FROM libri l JOIN ($source) m ON m.libro_id = l.id
-                WHERE l.id != ? AND l.deleted_at IS NULL AND " . \App\Support\BookVisibility::catalogue($db, 'l') . "
-                ORDER BY m.priority DESC, l.titolo, l.id
-            ");
-            if ($stmtSeries) {
-                $args[] = $book_id;
-                $stmtSeries->execute($args);
-                $resSeries = $stmtSeries->get_result();
-                while ($row = $resSeries->fetch_assoc()) {
-                    $seriesGroups[$row['series_name']][$row['id']] ??= $row;
-                }
-                $stmtSeries->close();
-                foreach ($seriesGroups as &$volumes) {
-                    usort($volumes, static function (array $a, array $b): int {
-                        $left = trim((string) $a['numero_serie']);
-                        $right = trim((string) $b['numero_serie']);
-                        return ($left === '') <=> ($right === '') ?: strnatcasecmp($left, $right) ?: strcasecmp($a['titolo'], $b['titolo']);
-                    });
-                    foreach ($volumes as $volume) {
-                        $seriesBooks[$volume['id']] = $volume;
-                    }
-                }
-                unset($volumes);
-                $seriesBooks = array_values($seriesBooks);
-            } else {
-                \App\Support\SecureLogger::warning('FrontendController: series query prepare failed', ['db_error' => $db->error]);
+        $seriesGroups = $repo->volumesBySeries($book_id, $collana);
+        foreach ($seriesGroups as $volumes) {
+            foreach ($volumes as $volume) {
+                $seriesBooks[$volume['id']] = $volume;
             }
         }
+        $seriesBooks = array_values($seriesBooks);
 
         // Other volumes sold under the same ISBN (#427), without those the
         // series section already lists
@@ -2647,7 +2605,7 @@ private function computeFilterOptions(mysqli $db, array $filters = []): array
         return $this->renderAuthorArchive($request, $response, $db, $author, $authorIds);
     }
 
-    public function publisherArchive(Request $request, Response $response, mysqli $db, string $publisherName): Response
+    public function publisherArchive(Request $request, Response $response, mysqli $db, string $publisherName, ?int $requestedId = null): Response
     {
         $params = $request->getQueryParams();
         $limit = 12;
@@ -2679,7 +2637,6 @@ private function computeFilterOptions(mysqli $db, array $filters = []): array
         if ($publisherIds === []) {
             return $this->render404($response);
         }
-        $publisherId = $publisherIds[0];
 
         // issue #143: match the publisher whether it is the primary
         // (libri.editore_id) or a secondary one in the multi-publisher junction;
@@ -2751,7 +2708,17 @@ private function computeFilterOptions(mysqli $db, array $filters = []): array
         // shared with the author and genre archives (localized, name-based
         // canonical, CollectionPage + BreadcrumbList schema).
         $archive_type = 'editore';
-        $archive_info = array_merge($publisher, \App\Support\PublisherProfile::read($db, $publisherId));
+        // The page gathers namesakes: show the profile of the one asked for,
+        // else the first of them that has one.
+        $profile = [];
+        $candidates = $requestedId === null ? $publisherIds : array_unique(array_merge([$requestedId], $publisherIds));
+        foreach ($candidates as $candidateId) {
+            $profile = \App\Support\PublisherProfile::read($db, $candidateId);
+            if (($profile['public_description'] ?? '') !== '' || ($profile['logo_png'] ?? '') !== '') {
+                break;
+            }
+        }
+        $archive_info = array_merge($publisher, $profile);
         $container = $this->container;
         include __DIR__ . '/../Views/frontend/archive.php';
         $content = ob_get_clean();
@@ -2781,7 +2748,7 @@ private function computeFilterOptions(mysqli $db, array $filters = []): array
         }
 
         // publisherArchive() urldecode()s its argument, so hand it an encoded name.
-        return $this->publisherArchive($request, $response, $db, rawurlencode((string) $row['nome']));
+        return $this->publisherArchive($request, $response, $db, rawurlencode((string) $row['nome']), $publisherId);
     }
 
     public function bookDetailSEO(Request $request, Response $response, mysqli $db, int $id, string $slug = ''): Response

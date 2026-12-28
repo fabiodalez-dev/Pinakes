@@ -110,7 +110,8 @@ class UserDashboardController
         $readerError = !empty($_SESSION['reader_item_error']);
         unset($_SESSION['reader_item_error']);
         $journalError = !empty($_SESSION['journal_error']);
-        unset($_SESSION['journal_error']);
+        $journalUnsaved = (array) ($_SESSION['journal_unsaved'] ?? []);
+        unset($_SESSION['journal_error'], $_SESSION['journal_unsaved']);
 
         // Render view
         ob_start();
@@ -139,9 +140,16 @@ class UserDashboardController
     {
         $params = (array) $request->getParsedBody();
         $reader = (int) ($_SESSION['user']['id'] ?? 0);
-        $saved = (new \App\Services\ReaderJournal($db, $reader))->save($params);
-        $_SESSION['journal_error'] = !$saved;
+        $diary = new \App\Services\ReaderJournal($db, $reader);
+        $saved = $diary->save($params);
         $id = (int) filter_var($params['book'] ?? 0, FILTER_VALIDATE_INT);
+        $_SESSION['journal_error'] = !$saved;
+        // The page is loaded again from the database: hand back what was typed.
+        $note = is_string($params['note'] ?? null) ? trim($params['note']) : '';
+        unset($_SESSION['journal_unsaved']);
+        if (!$saved) {
+            $_SESSION['journal_unsaved'] = ['book' => $id, 'conflict' => $diary->conflict, 'note' => mb_substr($note, 0, 20000)];
+        }
         $url = url(route_path('user_dashboard')) . '?reading=' . $id . '#reader-journal';
         return $response->withHeader('Cache-Control', 'private, no-store')->withHeader('Location', $url)->withStatus(303);
     }

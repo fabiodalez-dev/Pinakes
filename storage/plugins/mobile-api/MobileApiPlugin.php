@@ -1123,7 +1123,7 @@ class MobileApiPlugin
             $mount('covers', static fn () => new \App\Plugins\MobileApi\Controllers\StaffCoversController($db), [
                 ['GET', '/staff/covers/missing', static fn ($c, $q, $r, $a) => $c->missing($q, $r)],
                 ['POST', '/staff/books/{id:[0-9]+}/cover/fetch', static fn ($c, $q, $r, $a) => $c->fetch($q, $r, (int) $a['id']), [30, 60, 'staff_cover_fetch']],
-                ['POST', '/staff/covers/sync', static fn ($c, $q, $r, $a) => $c->sync($q, $r), [1, 120, 'staff_cover_sync']],
+                ['POST', '/staff/covers/sync', static fn ($c, $q, $r, $a) => $c->sync($q, $r), [10, 60, 'staff_cover_sync']],
                 ['GET', '/staff/enrich', static fn ($c, $q, $r, $a) => $c->enrichOverview($q, $r)],
                 ['POST', '/staff/enrich/batch', static fn ($c, $q, $r, $a) => $c->enrichBatch($q, $r), [1, 120, 'staff_enrich_batch']],
                 ['PUT', '/staff/enrich/cron', static fn ($c, $q, $r, $a) => $c->cron($q, $r)],

@@ -98,8 +98,9 @@ foreach ($longRequests as $label => $call) {
 $_SESSION = [];
 
 $other = hardeningSandboxConnect($sandbox['name']);
+$lock = App\Services\BulkEnrichmentService::lockName($other);
 try {
-    $acquired = $other->query("SELECT GET_LOCK(CONCAT('enrich:', MD5(DATABASE())), 0)")->fetch_row()[0];
+    $acquired = $other->query("SELECT GET_LOCK('{$lock}', 0)")->fetch_row()[0];
     $check((int) $acquired === 1, 'a concurrent worker acquired the batch lock');
     $request = $factory->createServerRequest('POST', '/x');
     $busy = $longRequests['bulk enrichment batch']($request);
@@ -109,7 +110,7 @@ try {
 } finally {
     // A client disconnect can return before the server processes QUIT.
     // Wait for the same explicit release that the production worker uses.
-    $released = $other->query("SELECT RELEASE_LOCK(CONCAT('enrich:', MD5(DATABASE())))")->fetch_row()[0];
+    $released = $other->query("SELECT RELEASE_LOCK('{$lock}')")->fetch_row()[0];
     $other->close();
 }
 $check((int) $released === 1, 'the worker released the batch lock before retry');

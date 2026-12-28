@@ -92,12 +92,14 @@ final class StaffCoversController
     {
         try {
             $db = $this->db;
-            $after = filter_var($request->getQueryParams()['after'] ?? 0, FILTER_VALIDATE_INT);
+            // Absent, the core resumes from its own stored position.
+            $sent = $request->getQueryParams()['after'] ?? null;
+            $after = $sent === null ? null : filter_var($sent, FILTER_VALIDATE_INT);
             if ($after === false || $after < 0) {
                 return ResponseEnvelope::error($response, 'validation_error', __('Valore non valido.'), 422, ['field' => 'after']);
             }
             $outcome = Delegation::run(static fn (): ResponseInterface => (new LibriController())->syncCovers(
-                Delegation::request('POST', '/admin/books/sync-covers', [], ['after' => $after]),
+                Delegation::request('POST', '/admin/books/sync-covers', [], $after === null ? [] : ['after' => $after]),
                 new SlimResponse(),
                 $db
             ));

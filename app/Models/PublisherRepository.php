@@ -404,6 +404,8 @@ class PublisherRepository
             // emitHook) and never rolls the merge back.
             $this->emitHook('publisher.merging', [$primaryId, $duplicateIds]);
 
+            $hasProfiles = \App\Support\SchemaInfo::hasTable($this->db, 'publisher_profiles');
+
             foreach ($duplicateIds as $duplicateId) {
                 // Update books to point to primary publisher
                 $stmt = $this->db->prepare("UPDATE libri SET editore_id = ? WHERE editore_id = ?");
@@ -432,6 +434,22 @@ class PublisherRepository
                     if (!$stmt->execute()) {
                         throw new \Exception("Failed to execute repoint libri_editori: " . $stmt->error);
                     }
+                    $stmt->close();
+                }
+
+                // The public profile goes with its publisher (ON DELETE
+                // CASCADE): hand it over first. What the primary already has
+                // stays, only an empty description or logo is filled.
+                if ($hasProfiles) {
+                    $stmt = $this->db->prepare(
+                        "INSERT INTO publisher_profiles (editore_id, public_description, logo_png)
+                         SELECT ?, d.public_description, d.logo_png FROM publisher_profiles d WHERE d.editore_id = ?
+                         ON DUPLICATE KEY UPDATE
+                            public_description = COALESCE(NULLIF(publisher_profiles.public_description, ''), VALUES(public_description)),
+                            logo_png = COALESCE(NULLIF(publisher_profiles.logo_png, ''), VALUES(logo_png))"
+                    );
+                    $stmt->bind_param('ii', $primaryId, $duplicateId);
+                    $stmt->execute();
                     $stmt->close();
                 }
 

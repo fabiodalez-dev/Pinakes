@@ -275,6 +275,12 @@ document.getElementById('btn-enrich-now').addEventListener('click', async functi
             const response = await fetch(BULK_ENRICH_URLS.start, {
                 method: 'POST', headers: {'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest'}, body
             });
+            if (response.status === 429 && allBooks.checked) {
+                // A fast pass can reach the request limit: wait and go on.
+                const until = Date.now() + 1000 * Math.min(120, Number(response.headers.get('Retry-After')) || 60);
+                while (!paused && Date.now() < until) await new Promise(done => setTimeout(done, 500));
+                continue;
+            }
             const data = await response.json();
             if (response.status === 409 && data.error) {
                 window.SwalApp.info(undefined, data.error);

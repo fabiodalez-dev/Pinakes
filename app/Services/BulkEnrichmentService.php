@@ -863,11 +863,18 @@ class BulkEnrichmentService
         return $batch;
     }
 
+    /** Server-wide lock of the enrichment batches of this database (at most 64 characters). */
+    public static function lockName(mysqli $db): string
+    {
+        return 'enrich:' . md5((string) $db->query('SELECT DATABASE()')->fetch_row()[0]);
+    }
+
     public function enrichBatch(int $limit = 20, ?callable $onProgress = null, ?int $after = null, int $operator = 0): array
     {
         // Cron and manual passes share providers and cursors. A second
         // process must not start another batch on the same records.
-        $key = "CONCAT('enrich:', MD5(DATABASE()))";
+        // Hashed here, not in SQL: MySQL 9 no longer ships MD5().
+        $key = "'" . self::lockName($this->db) . "'";
         $locked = $this->db->query("SELECT GET_LOCK($key, 0)")->fetch_row()[0];
         if ($locked === null) {
             throw new \RuntimeException('Could not acquire enrichment lock');

@@ -1904,7 +1904,7 @@ return function (App $app): void {
         $db = $app->getContainer()->get('db');
         return $controller->syncCovers($request->withAttribute('session.release_lock', true), $response, $db);
     })
-        ->add(new \App\Middleware\RateLimitMiddleware(1, 120)) // 1 req / 120s
+        ->add(new \App\Middleware\RateLimitMiddleware(10, 60)) // short batches, sent one after the other
         ->add(new CsrfMiddleware())
         ->add(new AdminAuthMiddleware());
 
@@ -1915,15 +1915,16 @@ return function (App $app): void {
         return $controller->index($request, $response, $db);
     })->add(new AdminAuthMiddleware());
 
-    // Bulk enrich start: up to 20 external scrapes per request. Rate-limit
-    // prevents double-clicks + retries from overlapping batches and burning
+    // Bulk enrich start: up to 20 external scrapes per request. A database lock
+    // keeps batches from overlapping; the limit leaves room for a pass over the
+    // whole catalogue, one batch after the other, without burning the
     // upstream quota (Discogs / Google Books / Open Library have per-minute
     // limits). Same shape as sync-covers above.
     $app->post('/admin/books/bulk-enrich/start', function ($request, $response) use ($app) {
         $db = $app->getContainer()->get('db');
         $controller = new \App\Controllers\BulkEnrichController();
         return $controller->start($request->withAttribute('session.release_lock', true), $response, $db);
-    })->add(new \App\Middleware\RateLimitMiddleware(1, 120)) // 1 req / 2 min
+    })->add(new \App\Middleware\RateLimitMiddleware(10, 60)) // short batches, sent one after the other
       ->add(new CsrfMiddleware())
       ->add(new AdminAuthMiddleware());
 

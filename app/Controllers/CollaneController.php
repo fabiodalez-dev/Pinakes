@@ -111,6 +111,13 @@ class CollaneController
         $books = $seriesRepo->getBooksForSeries($collana);
 
         $indexRequested = $request->getMethod() === 'POST' && ($metaRow || $books);
+        if ($indexRequested && session_status() === PHP_SESSION_ACTIVE) {
+            // The lookup waits for a remote catalogue: release the session lock
+            // so the operator's other tabs do not wait with it. The token of
+            // the forms on the page has to exist before that.
+            \App\Support\Csrf::ensureToken();
+            session_write_close();
+        }
         $onlineIndex = $indexRequested ? \App\Services\SeriesIndex::lookup($collana, $books) : null;
         $reviews = $onlineIndex ? \App\Services\SeriesIndex::review($db, (int) ($metaRow['id'] ?? 0), $onlineIndex, (array) $request->getParsedBody()) : [];
         $canRequest = $reviews && \App\Services\SeriesIndex::canRequest($db);

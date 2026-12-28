@@ -241,7 +241,7 @@ function probeWriteBytes(string $rootPath, int $bytes, ?string $directory = null
         return 'unavailable';
     }
 
-    $free = @disk_free_space($dir);
+    $free = function_exists('disk_free_space') ? @disk_free_space($dir) : false;
     if (is_float($free) && $free < $bytes) {
         return 'nospace';
     }

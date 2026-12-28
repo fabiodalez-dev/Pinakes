@@ -10,8 +10,21 @@ use mysqli;
 /** Never include these rows in shared book DTOs. */
 final class ReaderJournal
 {
+    /** The last save was refused because the entry had changed meanwhile. */
+    public bool $conflict = false;
+
     public function __construct(private mysqli $db, private int $reader)
     {
+    }
+
+    /** What a form was filled with. An entry not saved yet has a revision too. */
+    public static function revision(?array $row): string
+    {
+        if (!isset($row['session_no'])) {
+            return 'new';
+        }
+        return md5(json_encode([(int) $row['session_no'], (string) $row['state'], (string) $row['unit'],
+            $row['progress'] === null ? null : (int) $row['progress'], (string) $row['note']], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
     }
 
     /** Suggestions are private. Copying one requires a separate save in the journal. */
@@ -74,6 +87,7 @@ final class ReaderJournal
 
     public function save(array $input): bool
     {
+        $this->conflict = false;
         $book = filter_var($input['book'] ?? null, FILTER_VALIDATE_INT);
         $session = filter_var($input['session'] ?? null, FILTER_VALIDATE_INT);
         $unit = $input['unit'] ?? '';
@@ -106,14 +120,25 @@ final class ReaderJournal
                 $this->db->rollback();
                 return false;
             }
-            $stmt = $this->db->prepare('SELECT session_no, state FROM reader_journal
+            $stmt = $this->db->prepare('SELECT session_no, state, unit, progress, note FROM reader_journal
                 WHERE utente_id = ? AND libro_id = ? ORDER BY session_no DESC LIMIT 1 FOR UPDATE');
             $stmt->execute([$this->reader, $book]);
             $previous = $stmt->get_result()->fetch_assoc();
             $latest = (int) ($previous['session_no'] ?? 1);
             if ($session !== $latest) {
                 $this->db->rollback();
+                $this->conflict = true;
                 return false;
+            }
+            // A page left open must not overwrite what another one saved. The
+            // same form sent twice asks for what is already there: accept it.
+            if (isset($input['revision']) && $input['revision'] !== self::revision($previous)) {
+                $same = !$restart && $previous && self::revision($previous) === self::revision([
+                    'session_no' => $session, 'state' => $state, 'unit' => $unit, 'progress' => $value, 'note' => trim($note),
+                ]);
+                $this->db->rollback();
+                $this->conflict = !$same;
+                return $same;
             }
             if ($restart) {
                 if (!$previous || !in_array($previous['state'], ['finished', 'stopped'], true)) {

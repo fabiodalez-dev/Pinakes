@@ -4123,7 +4123,16 @@ class LibriController
             session_write_close();
         }
 
-        $after = filter_var($request->getQueryParams()['after'] ?? 0, FILTER_VALIDATE_INT);
+        // Without `after` each call goes on from where the previous one stopped,
+        // as the enrichment batches do: a client that only repeats the call
+        // still walks the whole catalogue. One that sends its own cursor leaves
+        // the stored one alone.
+        $params = $request->getQueryParams();
+        $resume = !isset($params['after']);
+        $settings = new \App\Models\SettingsRepository($db);
+        $after = $resume
+            ? max(0, (int) $settings->get('cover_sync', 'cursor', '0'))
+            : filter_var($params['after'], FILTER_VALIDATE_INT);
         if ($after === false || $after < 0) {
             $response->getBody()->write('{"success":false}');
             return $response->withHeader('Content-Type', 'application/json')->withStatus(422);
@@ -4136,6 +4145,12 @@ class LibriController
               AND id > ? AND deleted_at IS NULL ORDER BY id LIMIT 501");
         $stmt->execute([$after]);
         $rows = $stmt->get_result();
+        if ($resume && $after > 0 && $rows->num_rows === 0) {
+            // Nothing after the stored position: start again from the first book.
+            $after = 0;
+            $stmt->execute([$after]);
+            $rows = $stmt->get_result();
+        }
         $download ??= static function (string $isbn): string {
             $image = \App\Support\ScrapingService::scrapeBookCover($isbn, 3)['image'] ?? '';
             return $image === '' ? '' : (new CoverController())->downloadFromUrl($image)['file_url'];
@@ -4177,6 +4192,15 @@ class LibriController
             } catch (\Throwable $e) {
                 $errors++;
                 \App\Support\SecureLogger::error('Cover sync failed', ['book_id' => $after, 'exception' => get_class($e)]);
+            }
+        }
+
+        if ($resume) {
+            try {
+                $settings->set('cover_sync', 'cursor', (string) ($next ?? 0));
+            } catch (\Throwable $e) {
+                // Losing the position only means the next call starts earlier.
+                \App\Support\SecureLogger::warning('Could not store the cover sync cursor', ['error' => $e->getMessage()]);
             }
         }
 
