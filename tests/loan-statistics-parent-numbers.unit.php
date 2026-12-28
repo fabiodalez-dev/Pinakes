@@ -149,6 +149,37 @@ $answer = (new \App\Controllers\CollaneController())->createParentWork($request-
 $t->check((int) $t->scalar("SELECT COUNT(*) FROM libri WHERE titolo = '{$prefix} Empty Parent'") === 0, 'no work without volumes is created');
 $t->check(!isset($_SESSION['success_message']) && str_contains((string) ($_SESSION['error_message'] ?? ''), $series) && str_ends_with($answer->getHeaderLine('Location'), '/admin/series'), 'and the message says why', json_encode([$_SESSION['success_message'] ?? null, $_SESSION['error_message'] ?? null]));
 
+$create = static function (string $series, string $title) use ($request, $db, $t, $prefix): array {
+    unset($_SESSION['success_message'], $_SESSION['error_message']);
+    (new \App\Controllers\CollaneController())->createParentWork($request->withParsedBody(['collana' => $series, 'parent_title' => "{$prefix} {$title}"]), (new ResponseFactory())->createResponse(), $db);
+    $work = (int) $t->scalar("SELECT id FROM libri WHERE titolo = '{$prefix} {$title}' AND deleted_at IS NULL");
+    return [$work, array_map('intval', array_column($db->query("SELECT volume_id FROM volumi WHERE opera_id = {$work} ORDER BY volume_id")->fetch_all(MYSQLI_ASSOC), 'volume_id'))];
+};
+// The same series again: the first work is one of its books by now, but not a volume.
+$series = "{$prefix} Twice";
+$pair = [$book('Twice 1', $series, '1'), $book('Twice 2', $series, '2')];
+[$firstWork, $firstVolumes] = $create($series, 'Twice Work');
+$t->check($firstWork > 0 && $firstVolumes === $pair, 'the first work takes the books', json_encode([$firstWork, $firstVolumes]));
+[$again, $againVolumes] = $create($series, 'Twice Work Again');
+$t->check($again === 0 && isset($_SESSION['error_message']), 'a second one does not take the first as its volume', json_encode([$again, $againVolumes]));
+$later = $book('Twice 3', $series, '3');
+$t->check($create($series, 'Twice Work Later')[1] === [$later], 'and takes only a book added since', json_encode($_SESSION['error_message'] ?? null));
+
+// Deleting a work leaves its rows in volumi: its books are free all the same.
+$series = "{$prefix} Deleted";
+$pair = [$book('Deleted 1', $series, '1'), $book('Deleted 2', $series, '2')];
+[$deletedWork] = $create($series, 'Deleted Work');
+(new \App\Models\BookRepository($db))->delete($deletedWork);
+[$newWork, $newVolumes] = $create($series, 'Deleted Work Again');
+$t->check($newWork > 0 && $newVolumes === $pair, 'the books of a deleted work go to the new one', json_encode([$newWork, $newVolumes, $_SESSION['error_message'] ?? null]));
+
+// A series of works, each with volumes outside of it, can still become one work.
+$series = "{$prefix} Works";
+$nested = $book('Nested work', $series, '1');
+$inner = $book('Inner volume');
+$db->query("INSERT INTO volumi (opera_id, volume_id, numero_volume) VALUES ({$nested}, {$inner}, 1)");
+$t->check($create($series, 'Work of Works')[1] === [$nested], 'a work whose volumes are not in the series is taken as before', json_encode($_SESSION['error_message'] ?? null));
+
 $full = array_map(static fn (int $n): array => ['numero_serie' => (string) $n], range(1, 65535));
 $t->check(\App\Controllers\CollaneController::volumeNumbers($full)[65534] === 65535, 'the last number a volume can have is used');
 $stopped = false;
