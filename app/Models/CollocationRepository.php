@@ -144,6 +144,31 @@ class CollocationRepository
         return !empty($row);
     }
 
+    /**
+     * Number a book gets on a shelf: the one it already has there, otherwise
+     * the next free one. Shared by the position field of the book form and by
+     * the suggested location, so both name the same number (#600).
+     */
+    public function progressivaForBook(int $scaffaleId, int $mensolaId, ?int $bookId = null): int
+    {
+        if ($bookId !== null && $bookId > 0) {
+            $stmt = $this->db->prepare('SELECT posizione_progressiva FROM libri WHERE id = ? AND scaffale_id = ? AND mensola_id = ? AND deleted_at IS NULL LIMIT 1');
+            if ($stmt) {
+                $stmt->bind_param('iii', $bookId, $scaffaleId, $mensolaId);
+                $stmt->execute();
+                $res = $stmt->get_result();
+                $row = $res ? $res->fetch_assoc() : null;
+                $stmt->close();
+                $position = (int) ($row['posizione_progressiva'] ?? 0);
+                if ($position > 0 && !$this->isProgressivaOccupied($scaffaleId, $mensolaId, $position, $bookId)) {
+                    return $position;
+                }
+            }
+        }
+
+        return $this->computeNextProgressiva($scaffaleId, $mensolaId, $bookId);
+    }
+
     public function createScaffale(array $data): int
     {
         $codice = strtoupper(trim((string)($data['codice'] ?? '')));
@@ -209,7 +234,7 @@ class CollocationRepository
         return $r && $r['radice_id'] ? ['id'=>(int)$r['radice_id'], 'nome'=>$r['radice_nome']] : null;
     }
 
-    public function suggestByGenre(int $genereId, int $sottogenereId = 0): array
+    public function suggestByGenre(int $genereId, int $sottogenereId = 0, ?int $bookId = null): array
     {
         $result = [
             'scaffale_id' => null, 'mensola_id' => null, 'posizione_id' => null,
@@ -293,21 +318,15 @@ class CollocationRepository
         $result['posizione_id'] = $posId;
 
         // Crea stringa collocazione se possibile
-        $letter = $this->getScaffaleLetter($bestScaffale) ?? '';
-        // Read through the helper: its statement is released before the next
-        // query. One left open here made the query below fail (#598).
-        $level = $mensolaId ? $this->getMensolaLevel($mensolaId) : null;
-        $posOrder = null;
-        if ($posId) {
-            $st2 = $this->db->prepare("SELECT ordine FROM posizioni WHERE id=? LIMIT 1");
-            $st2->bind_param('i', $posId); $st2->execute(); $st2->bind_result($posOrder); $st2->fetch(); $st2->close();
-        }
-        if ($letter) {
-            $parts = [$letter];
-            if ($level) $parts[] = (string)$level;
-            if ($posOrder) $parts[] = str_pad((string)$posOrder, 2, '0', STR_PAD_LEFT);
-            $result['collocazione'] = implode('-', $parts);
-        }
+        // Same number and same format as the position field of the book form
+        // (#600), not the order of the free `posizioni` row.
+        $collocazione = $mensolaId
+            ? $this->buildCollocazioneString($bestScaffale, $mensolaId, $this->progressivaForBook($bestScaffale, $mensolaId, $bookId))
+            : '';
+        // No shelf yet, or a shelf without a level: the bookcase code alone.
+        $result['collocazione'] = $collocazione !== ''
+            ? $collocazione
+            : ($this->getScaffaleLetter($bestScaffale) ?? '');
         $result['reason'] = $reason;
         return $result;
     }
