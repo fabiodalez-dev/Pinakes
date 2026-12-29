@@ -24,6 +24,7 @@ $check = static function (bool $condition, string $label) use (&$failed, &$passe
 $root = dirname(__DIR__);
 $pluginDirs = glob($root . '/storage/plugins/*', GLOB_ONLYDIR) ?: [];
 sort($pluginDirs);
+$coreVersion = json_decode((string) file_get_contents($root . '/version.json'), true)['version'];
 
 echo "Plugin package contract:\n";
 foreach ($pluginDirs as $pluginDir) {
@@ -45,6 +46,13 @@ foreach ($pluginDirs as $pluginDir) {
         );
     }
     $check(($manifest['name'] ?? null) === $slug, "{$slug}: manifest name matches its directory");
+
+    // ZIP installs can target an older core without SharedIsbn, DBC, the journal or OIDC hooks.
+    if (in_array($slug, ['api-book-scraper', 'book-club', 'desiderata', 'digital-library', 'mobile-api', 'oidc-login', 'z39-server'], true)) {
+        $minimum = (string) ($manifest['requires_app'] ?? '');
+        $check(version_compare($minimum, '0.9.10', '>=') && version_compare($minimum, $coreVersion, '<='),
+            "{$slug}: ZIP requires the new core features and accepts this release");
+    }
 
     $mainFile = (string) ($manifest['main_file'] ?? '');
     $safeMainFile = $mainFile !== ''

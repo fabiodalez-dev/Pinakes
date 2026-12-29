@@ -7,7 +7,7 @@
   "author_url": "",
   "plugin_url": "",
   "requires_php": "8.2",
-  "requires_app": "0.9.9",
+  "requires_app": "0.9.10",
   "path": "oidc-login",
   "main_file": "wrapper.php",
   "metadata": {
