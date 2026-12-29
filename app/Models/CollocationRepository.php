@@ -166,7 +166,13 @@ class CollocationRepository
             }
         }
 
-        return $this->computeNextProgressiva($scaffaleId, $mensolaId, $bookId);
+        $position = $this->computeNextProgressiva($scaffaleId, $mensolaId, $bookId);
+        // Another operator may have saved that number since it was counted.
+        if ($this->isProgressivaOccupied($scaffaleId, $mensolaId, $position, $bookId)) {
+            $position = $this->computeNextProgressiva($scaffaleId, $mensolaId, $bookId);
+        }
+
+        return $position;
     }
 
     public function createScaffale(array $data): int

@@ -470,21 +470,7 @@ final class StaffEntitiesController
             }
 
             $repo = new \App\Models\CollocationRepository($this->db);
-            $exclude = $bookId > 0 ? $bookId : null;
-            $position = 0;
-            if ($exclude !== null) {
-                $current = $this->fetchAll(
-                    'SELECT scaffale_id, mensola_id, posizione_progressiva FROM libri WHERE id = ? AND deleted_at IS NULL LIMIT 1',
-                    'i',
-                    [$exclude]
-                );
-                if ($current !== [] && (int) $current[0]['scaffale_id'] === $shelfId && (int) $current[0]['mensola_id'] === $levelId) {
-                    $position = (int) ($current[0]['posizione_progressiva'] ?? 0);
-                }
-            }
-            if ($position <= 0 || $repo->isProgressivaOccupied($shelfId, $levelId, $position, $exclude)) {
-                $position = $repo->computeNextProgressiva($shelfId, $levelId, $exclude);
-            }
+            $position = $repo->progressivaForBook($shelfId, $levelId, $bookId > 0 ? $bookId : null);
 
             return ResponseEnvelope::success($response, [
                 'position'     => $position,

@@ -86,10 +86,12 @@ final class LoanStatistics
      * SQL condition: $column falls in the twelve calendar months from
      * yearStart(). Closed at both ends, so that every section counts the same
      * loans: a pickup confirmed early can have its date in the next month.
+     * A caller that also lists the months passes its own $start, so that a
+     * month ending in between cannot give it two different periods.
      */
-    public static function withinYear(string $column): string
+    public static function withinYear(string $column, ?string $start = null): string
     {
-        $start = self::yearStart();
+        $start ??= self::yearStart();
         $end = (new \DateTimeImmutable($start))->modify('+12 months')->format('Y-m-d');
         return "{$column} >= '{$start}' AND {$column} < '{$end}'";
     }
@@ -100,15 +102,15 @@ final class LoanStatistics
      *
      * @return list<array<string, mixed>>
      */
-    public static function loansByMonth(mysqli $db): array
+    public static function loansByMonth(mysqli $db, ?string $today = null): array
     {
-        $start = self::yearStart();
+        $start = self::yearStart($today);
         $counts = array_column(self::rows($db, "
             SELECT
                 DATE_FORMAT(data_prestito, '%Y-%m') as mese,
                 COUNT(*) as totale_prestiti
             FROM prestiti
-            WHERE " . self::withinYear('data_prestito') . " AND stato IN (" . self::circulated() . ")
+            WHERE " . self::withinYear('data_prestito', $start) . " AND stato IN (" . self::circulated() . ")
             GROUP BY DATE_FORMAT(data_prestito, '%Y-%m')
         "), 'totale_prestiti', 'mese');
         $rows = [];

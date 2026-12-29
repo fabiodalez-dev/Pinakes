@@ -3178,6 +3178,7 @@
   "Nessun libro da arricchire": "Aucun livre à enrichir",
   "Nessun libro nel database": "Aucun livre dans la base de données",
   "Nessun libro nella collana": "Aucun livre dans la série",
+  "I libri della collana \"%s\" sono già volumi di un'altra opera": "Les livres de la série « %s » sont déjà des volumes d'un autre ouvrage",
   "Nessun libro recente": "Aucun livre récent",
   "Nessun libro recente disponibile": "Aucun livre récent disponible",
   "Nessun libro registrato": "Aucun livre enregistré",

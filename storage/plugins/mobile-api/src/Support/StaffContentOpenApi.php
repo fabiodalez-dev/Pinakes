@@ -130,7 +130,7 @@ final class StaffContentOpenApi
                             'book_id' => ['type' => 'integer'], 'series_number' => ['type' => 'string'], 'volume_number' => ['type' => 'integer'],
                         ])],
                     ])),
-                ] + O::notFound() + O::invalid() + O::conflict('`conflict`: meta.reason = empty_series, or no reason when the series has no volume number left (message = the text).'), $seriesId + [
+                ] + O::notFound() + O::invalid() + O::conflict('`conflict`: meta.reason = empty_series, or no reason when every book of the series is already a volume of another work, or when the series has no volume number left (message = the text).'), $seriesId + [
                     'requestBody' => O::inlineBody(['title' => ['type' => 'string', 'maxLength' => 255]], ['title']),
                 ])],
             ],
