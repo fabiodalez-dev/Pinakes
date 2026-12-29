@@ -242,6 +242,7 @@ final class CatalogController
             // sort; `autore` above stays the display name mapListItem returns, so the
             // two are never conflated. Distinct subquery aliases (la2) avoid clashes.
             $authorSurnameSql = \App\Support\AuthorName::preferredSql('a');
+            $isbnSet = \App\Support\SharedIsbn::select($this->db);
             $wantedSelect = $this->operatorView && \App\Support\BookVisibility::hasDesiderata($this->db)
                 ? ', l.is_desiderata'
                 : '';
@@ -258,7 +259,7 @@ final class CatalogController
                 SELECT
                     l.id, l.titolo, l.sottotitolo, l.anno_pubblicazione, l.lingua,
                     l.copertina_url, l.copie_totali, l.copie_disponibili,
-                    l.isbn13, l.isbn10, l.ean, l.tipo_media, l.updated_at{$wantedSelect},
+                    l.isbn13, l.isbn10, l.ean, {$isbnSet}, l.tipo_media, l.updated_at{$wantedSelect},
                     (SELECT {$authorDisplaySql} FROM libri_autori la JOIN autori a ON la.autore_id = a.id
                      WHERE la.libro_id = l.id AND la.ruolo IN ('principale', 'co-autore')
                      ORDER BY (la.ruolo = 'principale') DESC, la.ordine_credito, la.autore_id LIMIT 1) AS autore,
@@ -913,6 +914,7 @@ final class CatalogController
             'language'         => $this->nullableString($r['lingua'] ?? null),
             'media_type'       => $this->nullableString($r['tipo_media'] ?? null),
             'isbn13'           => $this->nullableString($r['isbn13'] ?? null),
+            ...(($set = $this->nullableString($r['isbn_set'] ?? null)) !== null ? ['isbn_set' => $set] : []),
             'cover_url'        => absoluteUrl($this->coverPath($r['copertina_url'] ?? null)),
             'copies_total'     => (int) ($r['copie_totali'] ?? 0),
             'copies_available' => $available,
