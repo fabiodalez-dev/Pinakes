@@ -40,11 +40,26 @@ CREATE TABLE IF NOT EXISTS `update_logs` (
 -- Add columns to track privacy policy acceptance
 -- ============================================================
 
-ALTER TABLE `utenti` ADD COLUMN `privacy_accettata` TINYINT(1) NOT NULL DEFAULT 0;
+SET @had_privacy_accettata = (SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'utenti' AND COLUMN_NAME = 'privacy_accettata');
+SET @sql = IF(@had_privacy_accettata = 0, 'ALTER TABLE `utenti` ADD COLUMN `privacy_accettata` TINYINT(1) NOT NULL DEFAULT 0', 'SELECT 1');
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
 
-ALTER TABLE `utenti` ADD COLUMN `data_accettazione_privacy` DATETIME DEFAULT NULL;
+SET @had_data_accettazione_privacy = (SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'utenti' AND COLUMN_NAME = 'data_accettazione_privacy');
+SET @sql = IF(@had_data_accettazione_privacy = 0, 'ALTER TABLE `utenti` ADD COLUMN `data_accettazione_privacy` DATETIME DEFAULT NULL', 'SELECT 1');
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
 
-ALTER TABLE `utenti` ADD COLUMN `privacy_policy_version` VARCHAR(20) DEFAULT NULL;
+SET @had_privacy_policy_version = (SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'utenti' AND COLUMN_NAME = 'privacy_policy_version');
+SET @sql = IF(@had_privacy_policy_version = 0, 'ALTER TABLE `utenti` ADD COLUMN `privacy_policy_version` VARCHAR(20) DEFAULT NULL', 'SELECT 1');
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
 
 -- ============================================================
 -- 2. PERSISTENT SESSIONS TABLE (Database-backed "Remember Me")
@@ -120,7 +135,8 @@ UPDATE `utenti`
 SET `privacy_accettata` = 1,
     `data_accettazione_privacy` = `data_registrazione`,
     `privacy_policy_version` = '1.0'
-WHERE `privacy_accettata` = 0
+-- Only apply the historical backfill on first install of this column.
+WHERE @had_privacy_accettata = 0 AND `privacy_accettata` = 0
   AND `stato` = 'attivo';
 
 -- End of migration

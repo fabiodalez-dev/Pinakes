@@ -98,24 +98,20 @@ jobs:
 
       - name: Apply all migrations in version order
         run: |
-          FAILED=0
-          mapfile -t MIGRATIONS < <(find installer/database/migrations -maxdepth 1 -type f -name 'migrate_*.sql' | sort -V)
-          for sql in "${MIGRATIONS[@]}"; do
-            echo "→ $(basename "$sql")"
-            OUTPUT=$(mysql --force -h 127.0.0.1 -u root -proot pinakes_test < "$sql" 2>&1) || true
-            # Check each ERROR line individually — skip only known-idempotent ones
-            while IFS= read -r line; do
-              if echo "$line" | grep -qiE '^ERROR'; then
-                if echo "$line" | grep -qiE 'duplicate (column name|key|index)|table .* already exists|check constraint .* already exists|can.t drop'; then
-                  echo "  ↳ idempotent: $line"
-                else
-                  echo "  ✗ $line"
-                  FAILED=1
-                fi
-              fi
-            done <<< "$OUTPUT"
+          # Use the same version ordering as Updater, including release candidates.
+          php -r '
+            $files = glob("installer/database/migrations/migrate_*.sql");
+            if (!$files) exit(1);
+            $version = static fn($f) => substr(basename($f, ".sql"), 8);
+            usort($files, static fn($a, $b) => version_compare($version($a), $version($b)));
+            echo implode(PHP_EOL, $files), PHP_EOL;
+          ' > "$RUNNER_TEMP/migrations.txt"
+          for pass in 1 2; do
+            while IFS= read -r sql; do
+              echo "Pass $pass: $sql"
+              mysql -h 127.0.0.1 -u root -proot pinakes_test < "$sql" > /dev/null
+            done < "$RUNNER_TEMP/migrations.txt"
           done
-          [ "$FAILED" -eq 0 ] || exit 1
 
       - name: Verify tables from 0.5.x migrations
         run: |
@@ -283,25 +279,11 @@ jobs:
 
       - name: Test idempotency (run migration again)
         run: |
-          # Running migration again should only produce expected errors (duplicate column/table already exists)
-          set +e
-          OUTPUT=$(sed '/^--/d' installer/database/migrations/migrate_0.4.0.sql | \
-            mysql -h 127.0.0.1 -u root -proot pinakes_test 2>&1)
-          EXIT_CODE=$?
-          set -e
-
-          if [ $EXIT_CODE -ne 0 ]; then
-            echo "$OUTPUT"
-            # Check if errors are only the expected idempotent ones
-            if echo "$OUTPUT" | grep -qiE 'duplicate|already exists'; then
-              echo "✓ Migration is idempotent (expected duplicate/exists errors only)"
-            else
-              echo "✗ Unexpected error during idempotency test"
-              exit 1
-            fi
-          else
-            echo "✓ Migration re-ran without errors"
-          fi
+          db=(mysql -h 127.0.0.1 -u root -proot pinakes_test -sN)
+          test "$("${db[@]}" -e "SELECT privacy_accettata FROM utenti WHERE codice_tessera='TEST001'")" = 1
+          "${db[@]}" -e "UPDATE utenti SET privacy_accettata=0 WHERE codice_tessera='TEST001'"
+          "${db[@]}" < installer/database/migrations/migrate_0.4.0.sql
+          test "$("${db[@]}" -e "SELECT privacy_accettata FROM utenti WHERE codice_tessera='TEST001'")" = 0
 
       - name: Final verification
         run: |

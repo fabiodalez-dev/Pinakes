@@ -9,7 +9,12 @@
 ALTER TABLE `prestiti` MODIFY COLUMN `stato` ENUM('pendente','prenotato','in_corso','restituito','in_ritardo','perso','danneggiato','annullato','scaduto') COLLATE utf8mb4_unicode_ci DEFAULT 'pendente';
 
 -- 2. Add index for deleted_at (Updater ignores error 1061 if index exists)
-ALTER TABLE `libri` ADD INDEX `idx_libri_deleted_at` (`deleted_at`);
+SET @had_idx_libri_deleted_at = (SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'libri' AND INDEX_NAME = 'idx_libri_deleted_at');
+SET @sql = IF(@had_idx_libri_deleted_at = 0, 'ALTER TABLE `libri` ADD INDEX `idx_libri_deleted_at` (`deleted_at`)', 'SELECT 1');
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
 
 -- 3. Create sedi table for multi-branch support (Updater ignores error 1050 if table exists)
 CREATE TABLE IF NOT EXISTS `sedi` (
@@ -33,7 +38,12 @@ CREATE TABLE IF NOT EXISTS `sedi` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Sedi della biblioteca (per sistemi multi-sede)';
 
 -- 4. Add index for sede_id in copie (Updater ignores error 1061 if index exists)
-ALTER TABLE `copie` ADD INDEX `idx_sede_id` (`sede_id`);
+SET @had_idx_sede_id = (SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'copie' AND INDEX_NAME = 'idx_sede_id');
+SET @sql = IF(@had_idx_sede_id = 0, 'ALTER TABLE `copie` ADD INDEX `idx_sede_id` (`sede_id`)', 'SELECT 1');
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
 
 -- 5. Add FK constraint for sede_id if missing — check by relation, not by constraint name.
 SET @fk_exists = (
