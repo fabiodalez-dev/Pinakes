@@ -1325,6 +1325,7 @@ final class OpenApiController
                 'language'         => ['type' => 'string', 'nullable' => true],
                 'media_type'       => ['type' => 'string', 'nullable' => true],
                 'isbn13'           => ['type' => 'string', 'nullable' => true],
+                'isbn_set'         => ['type' => 'string', 'nullable' => true, 'description' => 'ISBN shared by the volumes of a multi-volume set; not an identifier of this record alone.'],
                 'cover_url'        => ['type' => 'string', 'format' => 'uri', 'nullable' => true, 'description' => 'Absolute URL.'],
                 'copies_total'     => ['type' => 'integer'],
                 'copies_available' => ['type' => 'integer'],
@@ -1342,7 +1343,6 @@ final class OpenApiController
             'properties' => [
                 'isbn10'           => ['type' => 'string', 'nullable' => true],
                 'ean'              => ['type' => 'string', 'nullable' => true],
-                'isbn_set'         => ['type' => 'string', 'nullable' => true, 'description' => 'ISBN shared by the volumes of a multi-volume set; not an identifier of this record alone.'],
                 'pages'            => ['type' => 'integer', 'nullable' => true],
                 'description'      => ['type' => 'string', 'nullable' => true],
                 'format'           => ['type' => 'string', 'nullable' => true],

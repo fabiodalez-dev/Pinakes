@@ -55,6 +55,17 @@ $t->check($reader->setByIdentifiers([$code]) === ['isbn_set' => $code, 'volumes'
 ]], 'and the volumes are listed', json_encode($reader->setByIdentifiers([$code])));
 $t->check($reader->load($two)['isbn_set'] === $code, 'the record says it', json_encode($reader->load($two)['isbn_set'] ?? null));
 
+foreach ([false, true] as $operator) {
+    $catalog = new \App\Plugins\MobileApi\Controllers\CatalogController($db, $operator);
+    $request = (new ServerRequestFactory())->createServerRequest('GET', '/api/v1/catalog/search')
+        ->withQueryParams(['q' => $code]);
+    $page = $catalog->search($request, new \Slim\Psr7\Response());
+    $results = array_column(json_decode((string) $page->getBody(), true)['data'] ?? [], null, 'id');
+    $t->check(($results[$two]['isbn_set'] ?? '') === $code && ($results[$two]['isbn13'] ?? null) === null
+        && ($results[$one]['isbn13'] ?? '') === $code && !array_key_exists('isbn_set', $results[$one]),
+        ($operator ? 'staff' : 'public') . ' search distinguishes shared and individual codes', (string) $page->getBody());
+}
+
 $alone = $x->book('Alone', ['isbn13' => $x->isbn13(9)]);
 $t->check(!array_key_exists('isbn_set', $reader->load($alone)), 'a book in no set has exactly the keys it had');
 
