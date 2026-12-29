@@ -7,7 +7,6 @@ use App\Models\SettingsRepository;
 use App\Support\BackupManager;
 use App\Support\BookVisibility;
 use App\Support\DateHelper;
-use App\Support\IsbnFormatter;
 use App\Support\SharedIsbn;
 use mysqli;
 
@@ -51,9 +50,8 @@ final class LibraryDesk
             if ($code === '' || mb_strlen($code) > 80) {
                 return [];
             }
-            // An ISBN as people type it: hyphens, or the other of its two forms.
-            $isbn = IsbnFormatter::typedIsbn($code);
-            $forms = array_values(array_unique(array_merge([$code], $isbn === null ? [] : array_values(IsbnFormatter::getAllVariants($isbn)))));
+            // Keep the literal inventory code and search the same ISBN/UPC forms as the catalogue.
+            $forms = array_values(array_unique([$code, ...SharedIsbn::forms($code)]));
             $marks = implode(',', array_fill(0, count($forms), '?'));
             $set = SharedIsbn::available($this->db) ? " OR l.isbn_set IN ($marks)" : '';
             $stmt = $this->db->prepare("SELECT id, CONCAT_WS(' ', nome, cognome) AS title, stato AS detail, 'users/details' AS target, 0 AS copy_id

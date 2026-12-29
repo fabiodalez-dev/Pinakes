@@ -15,6 +15,12 @@ if ($t->db->query("SHOW COLUMNS FROM libri LIKE 'is_desiderata'")->num_rows > 0)
 }
 $t->check(array_map('intval', array_column($desk->rows('search', 1, $code), 'id')) === [$one, $two],
     'only held volumes of a shared set appear at the desk');
+$t->check(array_map('intval', array_column($desk->rows('search', 1, 'ISBN-10: ' . $x->isbn10(21)), 'id')) === [$one, $two],
+    'a labelled ISBN-10 finds the shared ISBN-13');
+$upc = '036000291452';
+$barcodeBook = $x->book('UPC', ['isbn_set' => '0' . $upc]);
+$t->check(in_array($barcodeBook, array_map('intval', array_column($desk->rows('search', 1, $upc), 'id')), true),
+    'a scanned UPC finds the set saved in its 13-digit form');
 $t->check($desk->rows('search', 1, '') === [] && $desk->rows('search', 1, str_repeat('a', 81)) === [], 'reject empty and oversized search keys');
 $t->check($desk->rows('search', 2, $code) === [], 'pagination is stable');
 $t->check($desk->rows('unknown') === [], 'unknown queue cannot select records');
