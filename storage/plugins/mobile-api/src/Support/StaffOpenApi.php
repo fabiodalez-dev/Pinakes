@@ -291,6 +291,7 @@ final class StaffOpenApi
         return [
             'StaffLookups' => ['type' => 'object', 'properties' => [
                 'languages'         => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => ['code' => ['type' => 'string'], 'label' => ['type' => 'string']]]],
+                'supports_isbn_set' => ['type' => 'boolean', 'description' => 'The server accepts isbn_set on book writes.'],
                 'media_types'       => ['type' => 'array', 'items' => $option],
                 'formats'           => ['type' => 'array', 'items' => $option, 'description' => 'Values already used in the catalogue (free text).'],
                 'acquisition_types' => ['type' => 'array', 'items' => $option, 'description' => 'Suggestions; the field is free text.'],

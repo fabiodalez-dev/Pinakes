@@ -94,6 +94,7 @@ final class StaffBooksController
 
             $data = [
                 'languages'         => $languages,
+                'supports_isbn_set' => \App\Support\SharedIsbn::available($this->db),
                 'media_types'       => $mediaTypes,
                 'formats'           => $formats,
                 'acquisition_types' => $acquisitionTypes,

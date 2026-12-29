@@ -38,6 +38,12 @@ $post = static function (array $json) use ($db, $admin): array {
     return [$response->getStatusCode(), (array) json_decode((string) $response->getBody(), true)];
 };
 
+$lookups = (new StaffBooksController($db))->lookups(
+    (new ServerRequestFactory())->createServerRequest('GET', '/api/v1/staff/lookups'), new \Slim\Psr7\Response()
+);
+$t->check((json_decode((string) $lookups->getBody(), true)['data']['supports_isbn_set'] ?? false) === true,
+    'the migrated catalogue advertises support for shared ISBN writes');
+
 $t->section('the payload');
 $t->check(StaffBookPayload::validate(['title' => 'x', 'isbn_set' => $x->isbn10(1)], true) === null, 'an ISBN-10 is accepted');
 $t->check((StaffBookPayload::validate(['title' => 'x', 'isbn_set' => 'abc'], true)['field'] ?? '') === 'isbn_set', 'a value that is no code names its field');
