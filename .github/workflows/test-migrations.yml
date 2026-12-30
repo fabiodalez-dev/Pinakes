@@ -57,9 +57,7 @@ jobs:
   # ─── Job 2: full migration chain — schema.sql + every migration in order ───
   # Tests idempotency: migrations use CREATE TABLE IF NOT EXISTS / SET @s := IF(@c=0,...)
   # patterns so they should run cleanly on top of the current schema.
-  # Some (e.g. 0.3.0 column rename) will error because the schema already has the
-  # correct name — those are expected and handled with || true; the final schema
-  # assertion is the real pass/fail gate.
+  # Stop on the first SQL error on either pass.
   test-full-chain:
     name: Full migration chain (schema → all migrations)
     runs-on: ubuntu-24.04

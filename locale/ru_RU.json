@@ -9719,5 +9719,6 @@
   "ISBN non valido": "Неверный ISBN",
   "Copertina esterna non verificata": "Внешняя обложка не проверена",
   "File della copertina non leggibile": "Файл обложки недоступен",
-  "Nessuna anomalia rilevata": "Проблем не обнаружено"
+  "Nessuna anomalia rilevata": "Проблем не обнаружено",
+  "I libri della collana \"%s\" sono già volumi di un'altra opera": "Книги серии «%s» уже входят в состав другого многотомного издания"
 }
