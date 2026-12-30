@@ -99,13 +99,14 @@ jobs:
       - name: Apply all migrations in version order
         run: |
           # Use the same version ordering as Updater, including release candidates.
-          php -r '
-            $files = glob("installer/database/migrations/migrate_*.sql");
-            if (!$files) exit(1);
-            $version = static fn($f) => substr(basename($f, ".sql"), 8);
-            usort($files, static fn($a, $b) => version_compare($version($a), $version($b)));
-            echo implode(PHP_EOL, $files), PHP_EOL;
-          ' > "$RUNNER_TEMP/migrations.txt"
+          php > "$RUNNER_TEMP/migrations.txt" <<'PHP'
+          <?php
+          $files = glob("installer/database/migrations/migrate_*.sql");
+          if (!$files) exit(1);
+          $version = static fn($f) => substr(basename($f, ".sql"), 8);
+          usort($files, static fn($a, $b) => version_compare($version($a), $version($b)));
+          echo implode(PHP_EOL, $files), PHP_EOL;
+          PHP
           for pass in 1 2; do
             while IFS= read -r sql; do
               echo "Pass $pass: $sql"
