@@ -493,6 +493,19 @@ final class ActivityLog
                 default => null,
             };
         }
+        if ($field === 'tipo_media') {
+            return MediaLabels::allTypes()[$value]['label'] ?? null;
+        }
+        if ($field === 'tipo_acquisizione') {
+            // Free text since 0.7.25: only the usual values have a label.
+            return match ($value) {
+                'acquisto' => 'Acquisto',
+                'donazione' => 'Donazione',
+                'dono' => 'Dono',
+                'scambio' => 'Scambio',
+                default => null,
+            };
+        }
         return null;
     }
 

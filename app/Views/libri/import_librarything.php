@@ -252,17 +252,17 @@ unset($workspaceHeader);
                                 <tbody class="divide-y divide-gray-100">
                                     <tr>
                                         <td class="px-4 py-3"><code class="bg-gray-100 px-2 py-0.5 rounded text-xs">TITLE</code></td>
-                                        <td class="px-4 py-3 text-gray-600">Titolo</td>
+                                        <td class="px-4 py-3 text-gray-600"><?= __("Titolo") ?></td>
                                         <td class="px-4 py-3 text-gray-500 text-xs"><?= __("Titolo principale del libro") ?></td>
                                     </tr>
                                     <tr>
                                         <td class="px-4 py-3"><code class="bg-gray-100 px-2 py-0.5 rounded text-xs">AUTHOR (first, last)</code></td>
-                                        <td class="px-4 py-3 text-gray-600">Autore</td>
+                                        <td class="px-4 py-3 text-gray-600"><?= __("Autore") ?></td>
                                         <td class="px-4 py-3 text-gray-500 text-xs"><?= __("Autore principale (formato: Cognome, Nome)") ?></td>
                                     </tr>
                                     <tr>
                                         <td class="px-4 py-3"><code class="bg-gray-100 px-2 py-0.5 rounded text-xs">SECONDARY AUTHOR(S)</code></td>
-                                        <td class="px-4 py-3 text-gray-600">Autore Secondario</td>
+                                        <td class="px-4 py-3 text-gray-600"><?= __("Autori") ?></td>
                                         <td class="px-4 py-3 text-gray-500 text-xs"><?= __("Altri autori separati da pipe |") ?></td>
                                     </tr>
                                     <tr>
@@ -272,27 +272,27 @@ unset($workspaceHeader);
                                     </tr>
                                     <tr>
                                         <td class="px-4 py-3"><code class="bg-gray-100 px-2 py-0.5 rounded text-xs">PUBLICATION</code></td>
-                                        <td class="px-4 py-3 text-gray-600">Editore</td>
+                                        <td class="px-4 py-3 text-gray-600"><?= __("Editore") ?></td>
                                         <td class="px-4 py-3 text-gray-500 text-xs"><?= __("Casa editrice") ?></td>
                                     </tr>
                                     <tr>
                                         <td class="px-4 py-3"><code class="bg-gray-100 px-2 py-0.5 rounded text-xs">DATE</code></td>
-                                        <td class="px-4 py-3 text-gray-600">Anno Pubblicazione</td>
+                                        <td class="px-4 py-3 text-gray-600"><?= __("Anno pubblicazione") ?></td>
                                         <td class="px-4 py-3 text-gray-500 text-xs"><?= __("Anno di pubblicazione") ?></td>
                                     </tr>
                                     <tr>
                                         <td class="px-4 py-3"><code class="bg-gray-100 px-2 py-0.5 rounded text-xs">TAGS</code></td>
-                                        <td class="px-4 py-3 text-gray-600">Descrizione/Tags</td>
+                                        <td class="px-4 py-3 text-gray-600"><?= __("Parole chiave") ?></td>
                                         <td class="px-4 py-3 text-gray-500 text-xs"><?= __("Tag e parole chiave") ?></td>
                                     </tr>
                                     <tr>
                                         <td class="px-4 py-3"><code class="bg-gray-100 px-2 py-0.5 rounded text-xs">LANGUAGE (main)</code></td>
-                                        <td class="px-4 py-3 text-gray-600">Lingua</td>
+                                        <td class="px-4 py-3 text-gray-600"><?= __("Lingua") ?></td>
                                         <td class="px-4 py-3 text-gray-500 text-xs"><?= __("Lingua del libro (ITA, ENG, etc.)") ?></td>
                                     </tr>
                                     <tr>
                                         <td class="px-4 py-3"><code class="bg-gray-100 px-2 py-0.5 rounded text-xs">ENTRY DATE</code></td>
-                                        <td class="px-4 py-3 text-gray-600">Data Inserimento</td>
+                                        <td class="px-4 py-3 text-gray-600"><?= __("Data Inserimento") ?></td>
                                         <td class="px-4 py-3 text-gray-500 text-xs"><?= __("Data di inserimento in biblioteca") ?></td>
                                     </tr>
                                     <tr>

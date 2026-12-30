@@ -788,7 +788,7 @@ $selectedSeriesType = \App\Support\SeriesLabels::canonical($book['tipo_collana']
                 <?php // A cover whose file is gone shows no empty frame, but keeps "Rimuovi": it is the only way to clear the dead path. ?>
                 <div class="inline-flex flex-col items-start space-y-2" data-current-cover>
                   <div class="relative group">
-                    <img src="<?php echo htmlspecialchars(url($currentCover), ENT_QUOTES, 'UTF-8'); ?>" alt="Copertina attuale" class="max-h-48 object-contain border border-gray-200 rounded-lg shadow-sm" data-current-cover-img />
+                    <img src="<?php echo htmlspecialchars(url($currentCover), ENT_QUOTES, 'UTF-8'); ?>" alt="<?= htmlspecialchars(__('Copertina attuale'), ENT_QUOTES, 'UTF-8') ?>" class="max-h-48 object-contain border border-gray-200 rounded-lg shadow-sm" data-current-cover-img />
                   </div>
                   <div class="flex items-center gap-2">
                     <span class="text-xs text-gray-500" data-cover-caption><?= __("Copertina attuale") ?></span>
@@ -1230,6 +1230,13 @@ const FORM_MODE = <?php echo json_encode($mode, JSON_HEX_TAG); ?>;
 const INITIAL_BOOK = <?php echo $initialDataJsonRaw; ?>;
 const CSRF_TOKEN = <?php echo json_encode($csrfToken, JSON_HEX_TAG); ?>;
 
+// Choices.js writes "Remove item" by itself: the first text goes in as HTML, the second in an attribute.
+const choicesRemoveLabel = <?= json_encode(__('Rimuovi'), JSON_HEX_TAG) ?>;
+const choicesRemoveTexts = {
+    removeItemIconText: <?= json_encode(htmlspecialchars(__('Rimuovi'), ENT_QUOTES, 'UTF-8'), JSON_HEX_TAG) ?>,
+    removeItemLabelText: (value, raw, item) => `${choicesRemoveLabel}: ${item?.label?.raw ?? item?.label ?? raw}`
+};
+
 // i18n translations for JavaScript - Inject PHP translations into JS
 // Merge global translations (from layout) with local fallbacks; global wins if defined
 const i18nTranslations = Object.assign({}, window.i18nTranslations || {}, <?= json_encode([
@@ -1583,6 +1590,7 @@ function initializeChoicesJS() {
             // results" until the next keystroke.
             searchChoices: false,
             removeItemButton: true,
+            ...choicesRemoveTexts,
             addItems: true,
             duplicateItemsAllowed: false,
             placeholder: true,
@@ -2144,6 +2152,7 @@ function initContributorPicker(roleKey) {
             // hide fresh results as "no results".
             searchChoices: false,
             removeItemButton: true,
+            ...choicesRemoveTexts,
             addItems: true,
             duplicateItemsAllowed: false,
             placeholder: true,
@@ -2302,6 +2311,7 @@ function initializePublishersChoices() {
             // hide fresh results as "no results".
             searchChoices: false,
             removeItemButton: true,
+            ...choicesRemoveTexts,
             addItems: true,
             duplicateItemsAllowed: false,
             placeholder: true,

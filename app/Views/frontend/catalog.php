@@ -109,7 +109,7 @@ ob_start();
 <!-- Catalog Header -->
 <section class="catalog-header pk-catalog-head">
     <div class="pk-wrap">
-        <nav aria-label="breadcrumb">
+        <nav aria-label="<?= htmlspecialchars(__('Percorso di navigazione'), ENT_QUOTES, 'UTF-8') ?>">
             <ol class="breadcrumb pk-crumbs">
                 <li class="breadcrumb-item"><a href="<?= htmlspecialchars(url('/'), ENT_QUOTES, 'UTF-8') ?>"><?= __("Home") ?></a></li>
                 <li class="pk-crumbs__sep" aria-hidden="true">/</li>

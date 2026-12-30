@@ -121,6 +121,8 @@ Dansk|Danish|Deutsch|German|English|Français|French|Italiano|Italian|Russian`.s
 async function checkScreen(target, name) {
   await test.info().attach(`${LOCALE}-${name}.png`, { body: await target.screenshot({ fullPage: true }), contentType: 'image/png' });
   if (LOCALE !== 'ru_RU') return;
+  // Tables fill in after the page has loaded: read them complete, not halfway.
+  await target.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {});
   const lines = await target.evaluate(() => {
     const root = /** @type {HTMLElement} */ (document.body.cloneNode(true));
     // The names of the languages, text marked as English, the visitor's own data and code stay as they are.
@@ -135,6 +137,8 @@ async function checkScreen(target, name) {
   });
   const own = /https?:\/\/|@|\/|Pinakes|Fabio|Dalez|MySQL|MariaDB|Apache|GoodLib|Open Library|Google Books/;
   const left = [...new Set(lines)].filter((line) => !/[а-яё]/i.test(line) && !own.test(line) && !NAMES.has(line) && !line.startsWith('<meta ') && !/^\([a-z0-9, -]+\)$/.test(line) && /[a-zàèéìòù]{3,}[^a-z]+[a-zàèéìòù]{3,}|^[A-Z]?[a-zàèéìòù]{4,}$/i.test(line));
+  // A translated name with an English ending ("Название: Activate to sort") has Cyrillic in it too.
+  left.push(...new Set(lines.filter((line) => /[а-яё][^:]*: (?:[a-z]+ ){2,}[a-z]+$/i.test(line) && !own.test(line))));
   if (left.length) untranslated[name] = left;
 }
 

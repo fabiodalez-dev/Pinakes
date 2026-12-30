@@ -644,6 +644,7 @@ document.addEventListener('DOMContentLoaded', function() {
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
 
+  const STATUS_LABELS = <?= json_encode(array_map('__', ['disponibile' => 'Disponibile', 'prestato' => 'Prestato', 'prenotato' => 'Riservato', 'perso' => 'Perso', 'danneggiato' => 'Danneggiato', 'non_disponibile' => 'Non disponibile']), JSON_HEX_TAG) ?>;
   const getStatusMeta = (statoRaw) => {
     const stato = String(statoRaw || '').trim().toLowerCase();
     if (stato === 'disponibile') return { cls: 'bg-green-500', icon: 'fa-check-circle' };
@@ -874,7 +875,7 @@ document.addEventListener('DOMContentLoaded', function() {
           if (!row) return '<span class="text-gray-400">-</span>';
           const statusMeta = getStatusMeta(row.stato);
 
-          let tooltip = escapeHtml(row.stato || <?= json_encode(__("Sconosciuto"), JSON_HEX_TAG) ?>);
+          let tooltip = escapeHtml(STATUS_LABELS[row.stato] || row.stato || <?= json_encode(__("Sconosciuto"), JSON_HEX_TAG) ?>);
           if (row.prestito_info) {
             const utente = escapeHtml(row.prestito_info.utente);
             const scadenza = escapeHtml(row.prestito_info.scadenza);
@@ -1169,8 +1170,8 @@ document.addEventListener('DOMContentLoaded', function() {
       filters.push({ key: 'desiderata_filter', label: desiderataSel.options[desiderataSel.selectedIndex].text, icon: 'fa-hand-holding-heart' });
     }
 
-    const tipoMedia = document.getElementById('tipo_media_filter').value;
-    if (tipoMedia) filters.push({ key: 'tipo_media_filter', label: `${<?= json_encode(__("Tipo Media"), JSON_HEX_TAG) ?>}: ${tipoMedia}`, icon: 'fa-compact-disc' });
+    const tipoMediaSel = document.getElementById('tipo_media_filter');
+    if (tipoMediaSel.value) filters.push({ key: 'tipo_media_filter', label: `${<?= json_encode(__("Tipo Media"), JSON_HEX_TAG) ?>}: ${tipoMediaSel.options[tipoMediaSel.selectedIndex].text}`, icon: 'fa-compact-disc' });
 
     const fornitoreSel = document.getElementById('fornitore_filter');
     if (fornitoreSel && fornitoreSel.value) {

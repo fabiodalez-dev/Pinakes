@@ -54,6 +54,8 @@ test('a suggested number moves on, a typed one is refused and the form keeps wha
   take(`${TITLE} faster`, 1); // another operator, while this form is open
   await save();
   await expect.poll(() => position(`${TITLE} suggested`)).toBe('2');
+  // The row exists before the browser has moved on to the book: opening the next form now would abort one of the two.
+  await page.waitForURL((url) => !url.pathname.endsWith('/create'), { timeout: 60000 });
 
   await open(`${TITLE} typed`);
   await expect(field).toHaveValue('3');

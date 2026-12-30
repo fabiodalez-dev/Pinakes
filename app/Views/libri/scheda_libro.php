@@ -1477,7 +1477,7 @@ unset($workspaceHeader);
                 <td colspan="7" class="px-6 py-3">
                   <div class="text-xs text-gray-600">
                     <i class="fas fa-comment text-gray-400 mr-1"></i>
-                    <span class="font-medium">Note:</span> <?php echo App\Support\HtmlHelper::e($loan['note']); ?>
+                    <span class="font-medium"><?= __("Note") ?>:</span> <?php echo App\Support\HtmlHelper::e($loan['note']); ?>
                   </div>
                 </td>
               </tr>

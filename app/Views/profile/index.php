@@ -395,7 +395,7 @@
             if ($stato === 'sospeso') $badgeClass = 'badge-suspended';
             if ($stato === 'scaduto') $badgeClass = 'badge-expired';
           ?>
-          <span class="status-badge <?php echo $badgeClass; ?>"><?php echo ucfirst($stato); ?></span>
+          <span class="status-badge <?php echo $badgeClass; ?>"><?= App\Support\HtmlHelper::e(['attivo' => __('Attivo'), 'sospeso' => __('Sospeso'), 'scaduto' => __('Scaduto')][$stato] ?? ucfirst($stato)) ?></span>
         </dd>
       </div>
       <div class="info-item">

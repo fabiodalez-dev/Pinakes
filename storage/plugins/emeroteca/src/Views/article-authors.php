@@ -88,6 +88,7 @@ document.addEventListener('DOMContentLoaded', function () {
       'add'=>__('Aggiungi'), 'asNew'=>__('come nuovo autore'),
       'limit'=>__('Puoi collegare al massimo 20 autori a un articolo.'),
       'isNew'=>__('nuovo'),
+      'remove'=>__('Rimuovi'), 'removeHtml'=>htmlspecialchars(__('Rimuovi'), ENT_QUOTES, 'UTF-8'),
   ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
   const searchUrl = <?= json_encode(url('/api/search/autori'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
   // value -> {kind, credit, id}: what each chip posts. Search results carry the
@@ -99,6 +100,8 @@ document.addEventListener('DOMContentLoaded', function () {
     searchEnabled: true,
     searchChoices: false,
     removeItemButton: true,
+    removeItemIconText: messages.removeHtml,
+    removeItemLabelText: (value, raw, item) => `${messages.remove}: ${item?.label?.raw ?? item?.label ?? raw}`,
     addItems: true,
     duplicateItemsAllowed: false,
     maxItemCount: MAX_AUTHORS,

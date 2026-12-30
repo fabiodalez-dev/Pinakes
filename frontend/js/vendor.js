@@ -143,8 +143,10 @@ window.DT_LANG_IT = {
   zeroRecords: "Nessuna corrispondenza trovata",
   paginate: { first: "Prima", last: "Ultima", next: "Successiva", previous: "Precedente" },
   aria: {
-    sortAscending: ": attiva per ordinare la colonna in ordine crescente",
-    sortDescending: ": attiva per ordinare la colonna in ordine decrescente"
+    orderable: ": attiva per ordinare",
+    orderableReverse: ": attiva per invertire l'ordinamento",
+    orderableRemove: ": attiva per togliere l'ordinamento",
+    paginate: { first: "Prima", last: "Ultima", next: "Successiva", previous: "Precedente" }
   },
   buttons: { copy: "Copia", colvis: "Visibilità colonne", excel: "Excel", pdf: "PDF", print: "Stampa", collection: "Collezione" },
   select: { rows: { _: "%d righe selezionate", 1: "1 riga selezionata" } }
@@ -165,8 +167,10 @@ window.DT_LANG_EN = {
   zeroRecords: "No matching records found",
   paginate: { first: "First", last: "Last", next: "Next", previous: "Previous" },
   aria: {
-    sortAscending: ": activate to sort column ascending",
-    sortDescending: ": activate to sort column descending"
+    orderable: ": activate to sort",
+    orderableReverse: ": activate to reverse the sorting",
+    orderableRemove: ": activate to remove the sorting",
+    paginate: { first: "First", last: "Last", next: "Next", previous: "Previous" }
   },
   buttons: { copy: "Copy", colvis: "Column visibility", excel: "Excel", pdf: "PDF", print: "Print", collection: "Collection" },
   select: { rows: { _: "%d rows selected", 1: "1 row selected" } }
@@ -187,8 +191,10 @@ window.DT_LANG_DE = {
   zeroRecords: "Keine passenden Einträge gefunden",
   paginate: { first: "Erste", last: "Letzte", next: "Nächste", previous: "Vorherige" },
   aria: {
-    sortAscending: ": aktivieren, um Spalte aufsteigend zu sortieren",
-    sortDescending: ": aktivieren, um Spalte absteigend zu sortieren"
+    orderable: ": aktivieren, um zu sortieren",
+    orderableReverse: ": aktivieren, um die Sortierung umzukehren",
+    orderableRemove: ": aktivieren, um die Sortierung aufzuheben",
+    paginate: { first: "Erste", last: "Letzte", next: "Nächste", previous: "Vorherige" }
   },
   buttons: { copy: "Kopieren", colvis: "Spalten", excel: "Excel", pdf: "PDF", print: "Drucken", collection: "Sammlung" },
   select: { rows: { _: "%d Zeilen ausgewählt", 1: "1 Zeile ausgewählt" } }
@@ -209,8 +215,10 @@ window.DT_LANG_FR = {
   zeroRecords: "Aucun élément correspondant trouvé",
   paginate: { first: "Première", last: "Dernière", next: "Suivante", previous: "Précédente" },
   aria: {
-    sortAscending: " : activer pour trier la colonne par ordre croissant",
-    sortDescending: " : activer pour trier la colonne par ordre décroissant"
+    orderable: " : activer pour trier",
+    orderableReverse: " : activer pour inverser le tri",
+    orderableRemove: " : activer pour supprimer le tri",
+    paginate: { first: "Première", last: "Dernière", next: "Suivante", previous: "Précédente" }
   },
   buttons: { copy: "Copier", colvis: "Visibilité des colonnes", excel: "Excel", pdf: "PDF", print: "Imprimer", collection: "Collection" },
   select: { rows: { _: "%d lignes sélectionnées", 1: "1 ligne sélectionnée" } }
@@ -231,8 +239,10 @@ window.DT_LANG_DA = {
   zeroRecords: "Ingen matchende poster fundet",
   paginate: { first: "Første", last: "Sidste", next: "Næste", previous: "Forrige" },
   aria: {
-    sortAscending: ": aktivér for at sortere kolonnen stigende",
-    sortDescending: ": aktivér for at sortere kolonnen faldende"
+    orderable: ": aktivér for at sortere",
+    orderableReverse: ": aktivér for at vende sorteringen",
+    orderableRemove: ": aktivér for at fjerne sorteringen",
+    paginate: { first: "Første", last: "Sidste", next: "Næste", previous: "Forrige" }
   },
   buttons: { copy: "Kopiér", colvis: "Vis kolonner", excel: "Excel", pdf: "PDF", print: "Udskriv", collection: "Samling" },
   select: { rows: { _: "%d rækker valgt", 1: "1 række valgt" } }
@@ -253,8 +263,10 @@ window.DT_LANG_RU = {
   zeroRecords: "Подходящих записей не найдено",
   paginate: { first: "Первая", last: "Последняя", next: "Следующая", previous: "Предыдущая" },
   aria: {
-    sortAscending: ": включить сортировку по возрастанию",
-    sortDescending: ": включить сортировку по убыванию"
+    orderable: ": включить сортировку",
+    orderableReverse: ": изменить порядок сортировки на обратный",
+    orderableRemove: ": отменить сортировку",
+    paginate: { first: "Первая", last: "Последняя", next: "Следующая", previous: "Предыдущая" }
   },
   buttons: { copy: "Копировать", colvis: "Видимость столбцов", excel: "Excel", pdf: "PDF", print: "Печать", collection: "Набор" },
   select: { rows: { _: "Выбрано строк: %d", 1: "Выбрана 1 строка" } }

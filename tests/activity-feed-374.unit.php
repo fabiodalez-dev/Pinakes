@@ -103,9 +103,16 @@ $dynamicLabels = array_unique(array_merge(
     array_filter(array_map(
         static fn(string $value): ?string => ActivityLog::valueLabel('origine', $value),
         ['richiesta', 'prenotazione', 'diretto', 'ncip']
-    ))
+    )),
+    // The filter above drops a missing label, so these two are also checked for having one.
+    $mediaAndAcquisition = array_merge(
+        array_map(static fn(string $value): string => (string) ActivityLog::valueLabel('tipo_media', $value), ['libro', 'disco', 'audiolibro', 'dvd', 'altro']),
+        array_map(static fn(string $value): string => (string) ActivityLog::valueLabel('tipo_acquisizione', $value), ['acquisto', 'donazione', 'dono', 'scambio'])
+    )
 ));
-foreach (['it_IT', 'en_US', 'de_DE', 'fr_FR', 'da_DK'] as $locale) {
+$check(!in_array('', $mediaAndAcquisition, true), 'media and acquisition types are shown with a label, not as stored');
+$check(ActivityLog::valueLabel('tipo_acquisizione', 'Lascito Rossi') === null, 'a free acquisition type stays as written');
+foreach (['it_IT', 'en_US', 'de_DE', 'fr_FR', 'da_DK', 'ru_RU'] as $locale) {
     $translations = json_decode((string) file_get_contents($root . '/locale/' . $locale . '.json'), true);
     $missing = array_filter(
         $dynamicLabels,

@@ -55,11 +55,11 @@ ob_start();
 
         <li>
           <a href="<?= htmlspecialchars(url('/admin/genres'), ENT_QUOTES, 'UTF-8') ?>">
-            Generi
+            <?= __("Generi") ?>
           </a>
         </li>
 
-        <li aria-current="page">Dettaglio</li>
+        <li aria-current="page"><?= __("Dettagli") ?></li>
       </ol>
     </nav><?php
 $workspaceHeader['breadcrumb'] = (string) ob_get_clean();
