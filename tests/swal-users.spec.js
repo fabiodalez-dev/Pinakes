@@ -270,11 +270,15 @@ test.describe.serial('SweetAlerts — users cluster', () => {
     await page.goto(`${BASE}/admin/users`);
     await waitUsersTableReady(page);
     await page.waitForSelector('#export-pdf', { timeout: 10000 });
-    // The table is serverSide; the search input reloads on 'keyup', which fill()
-    // does not fire — type the value so the ajax reload triggers, then wait for
-    // DataTables to render its empty-result row.
-    await page.locator('#search_text').pressSequentially(`${TAG}_NO_SUCH_USER`, { delay: 25 });
+    // The table is serverSide and reloads once the typing stops (#606): a request
+    // per key queued on the server and the last answer came seconds later.
+    let searches = 0;
+    page.on('request', req => { if (new URL(req.url()).pathname.endsWith('/api/utenti')) searches++; });
+    const text = `${TAG}_NO_SUCH_USER`;
+    await page.locator('#search_text').pressSequentially(text, { delay: 25 });
     await expect(page.locator('#utenti-table td.dt-empty')).toBeVisible({ timeout: 10000 });
+    expect(searches).toBeGreaterThan(0);
+    expect(searches).toBeLessThan(text.length / 2);
 
     const [request, download] = await Promise.all([
       page.waitForRequest(req => req.url().includes('/admin/users/export-pdf')),
@@ -295,8 +299,7 @@ test.describe.serial('SweetAlerts — users cluster', () => {
     await page.goto(`${BASE}/admin/users`);
     await waitUsersTableReady(page);
     await page.waitForSelector('#export-pdf', { timeout: 10000 });
-    // Filter to our unique user so exactly one row is present (serverSide search
-    // reloads on keyup — type it; fill() would not trigger the reload).
+    // Filter to our unique user so exactly one row is present.
     await page.locator('#search_text').pressSequentially(`${TAG}_pdf_ok`, { delay: 25 });
     await expect(page.locator('#utenti-table tbody')).toContainText(TAG, { timeout: 10000 });
 

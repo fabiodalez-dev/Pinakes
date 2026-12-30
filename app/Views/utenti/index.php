@@ -649,8 +649,12 @@ document.addEventListener('DOMContentLoaded', function() {
   }
 
   // Filter event handlers
-  $('#search_text, #role_filter, #status_filter, #patron_type_filter, #created_from').on('keyup change', function() {
-    table.ajax.reload();
+  // One request once the typing stops, not one per key: the server answers them
+  // in turn, so the rows for the last key came after all the others (#606).
+  let reloadTimer;
+  $('#search_text, #role_filter, #status_filter, #patron_type_filter, #created_from').on('input change', function() {
+    clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(() => table.ajax.reload(), 300);
   });
 
   function initializeFilterToggle() {
