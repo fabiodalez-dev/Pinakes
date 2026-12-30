@@ -22,7 +22,7 @@ $workspaceHeader['title'] = (string) ob_get_clean();
 ob_start();
 ?>
           <p class="mt-1 text-sm text-gray-600"><?= __("Gestisci i fornitori da cui la biblioteca acquista i libri") ?></p>
-          <span id="total-badge" class="status-badge bg-gray-100 text-gray-700 mt-3"><?= (int) count($fornitori) ?> <?= __("fornitori") ?></span>
+          <span id="total-badge" class="status-badge bg-gray-100 text-gray-700 mt-3"><?= (int) count($fornitori) ?> <?= __n('fornitore', 'fornitori', count($fornitori)) ?></span>
     <?php
 $workspaceHeader['context'] = (string) ob_get_clean();
 ob_start();
@@ -66,7 +66,7 @@ unset($workspaceHeader);
           <table id="fornitori-table" class="min-w-full divide-y divide-gray-200 pk-stack-table">
             <thead class="bg-gray-50">
               <tr>
-                <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"><?= __("Nome") ?></th>
+                <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"><?= __('Nome [cosa]') ?></th>
                 <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"><?= __("Referente") ?></th>
                 <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"><?= __("Contatti") ?></th>
                 <th scope="col" class="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider"><?= __("N. Libri") ?></th>

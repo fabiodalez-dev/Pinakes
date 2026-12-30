@@ -1020,18 +1020,26 @@ class LibriController
             $databaseResult->free();
         }
 
-        $lockNames = self::bookIdentifierLockNames($databaseName, $codes);
+        return $this->acquireNamedLocks($db, self::bookIdentifierLockNames($databaseName, $codes));
+    }
+
+    /**
+     * @param list<string> $lockNames in the order every caller takes them
+     * @return list<string>
+     */
+    private function acquireNamedLocks(mysqli $db, array $lockNames): array
+    {
         $acquired = [];
         try {
             foreach ($lockNames as $lockName) {
                 $stmt = $db->prepare('SELECT GET_LOCK(?, 10)');
                 if ($stmt === false) {
-                    throw new \RuntimeException('Unable to prepare book-identifier lock.');
+                    throw new \RuntimeException('Unable to prepare book lock.');
                 }
                 $stmt->bind_param('s', $lockName);
                 try {
                     if (!$stmt->execute()) {
-                        throw new \RuntimeException('Unable to acquire book-identifier lock: ' . $stmt->error);
+                        throw new \RuntimeException('Unable to acquire book lock: ' . $stmt->error);
                     }
                     $result = $stmt->get_result();
                     $locked = $result instanceof \mysqli_result
@@ -1040,7 +1048,7 @@ class LibriController
                     $stmt->close();
                 }
                 if (!$locked) {
-                    throw new \RuntimeException('Timed out while waiting for a book-identifier lock.');
+                    throw new \RuntimeException('Timed out while waiting for a book lock.');
                 }
                 $acquired[] = $lockName;
             }
@@ -1049,6 +1057,81 @@ class LibriController
             $this->releaseBookIdentifierLocks($db, $acquired);
             throw $e;
         }
+    }
+
+    /**
+     * Settle the position number of the book on its shelf level (#602). The level
+     * stays locked, with the identifiers in $lockKeys, until the book is saved: the
+     * number is read and written by one save at a time. Always taken after the
+     * identifier locks, and one per save, so two saves cannot wait for each other.
+     *
+     * - no number: the next free one;
+     * - the place the book already has: kept, even when another book shares it;
+     * - a number the form filled in (posizione_auto) and taken meanwhile: the next free one;
+     * - a number typed by hand and taken: refused, naming the book that has it.
+     *
+     * @param array<string, mixed> $fields
+     * @param array<string, mixed> $data
+     * @param array<string, mixed>|null $currentBook the stored book, on update
+     * @param list<string> $lockKeys
+     * @return array{refusal: ?string, notice: string}
+     */
+    private function settleShelfPosition(mysqli $db, array &$fields, array $data, ?array $currentBook, array &$lockKeys): array
+    {
+        $shelf = (int) ($fields['scaffale_id'] ?? 0);
+        $level = (int) ($fields['mensola_id'] ?? 0);
+        if ($shelf <= 0 || $level <= 0) {
+            $fields['posizione_progressiva'] = null;
+            $fields['collocazione'] = $currentBook === null ? ($fields['collocazione'] ?? '') : '';
+            return ['refusal' => null, 'notice' => ''];
+        }
+
+        $database = (string) ($db->query('SELECT DATABASE()')->fetch_row()[0] ?? '');
+        try {
+            array_push($lockKeys, ...$this->acquireNamedLocks(
+                $db,
+                ['pinakes-shelf:' . md5($database . "\0" . $shelf . "\0" . $level)]
+            ));
+        } catch (\Throwable $e) {
+            SecureLogger::error('LibriController shelf lock failed: ' . $e->getMessage());
+            return ['refusal' => __('Errore del server. Riprova.'), 'notice' => ''];
+        }
+
+        $bookId = $currentBook === null ? null : (int) $currentBook['id'];
+        $repo = new \App\Models\CollocationRepository($db);
+        $position = (int) ($fields['posizione_progressiva'] ?? 0);
+        $notice = '';
+        $unchanged = $position > 0 && $currentBook !== null
+            && (int) ($currentBook['scaffale_id'] ?? 0) === $shelf
+            && (int) ($currentBook['mensola_id'] ?? 0) === $level
+            && (int) ($currentBook['posizione_progressiva'] ?? 0) === $position;
+        if ($position <= 0) {
+            $position = $repo->computeNextProgressiva($shelf, $level, $bookId);
+        } elseif (!$unchanged && ($holder = $repo->bookAtPosition($shelf, $level, $position, $bookId)) !== null) {
+            if ((string) ($data['posizione_auto'] ?? '') !== '1') {
+                return ['refusal' => sprintf(
+                    __('La posizione %1$d su questa mensola è già occupata dal libro "%2$s" (ID %3$d). Scegli un altro numero o lascia il campo vuoto.'),
+                    $position,
+                    $holder['titolo'],
+                    $holder['id']
+                ), 'notice' => ''];
+            }
+            $taken = $position;
+            $position = $repo->computeNextProgressiva($shelf, $level, $bookId);
+            $notice = ' ' . sprintf(__('La posizione %1$d è stata occupata nel frattempo: il libro ha la %2$d.'), $taken, $position);
+        }
+        $fields['posizione_progressiva'] = $position;
+        $fields['collocazione'] = $repo->buildCollocazioneString($shelf, $level, $position);
+
+        return ['refusal' => null, 'notice' => $notice];
+    }
+
+    /** The answer the book form shows as it is, and the app as validation_error. */
+    private function refusedPosition(Response $response, string $message): Response
+    {
+        $this->discardDownloadedCover();
+        $response->getBody()->write(json_encode(['error' => 'validation', 'message' => $message], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+        return $response->withStatus(400)->withHeader('Content-Type', 'application/json');
     }
 
     /** @param list<string> $lockNames */
@@ -1420,6 +1503,12 @@ class LibriController
             }
 
             $repo = new \App\Models\BookRepository($db);
+            // Before anything is written: a refused number leaves nothing behind.
+            $shelfPosition = $this->settleShelfPosition($db, $fields, $data, null, $lockKeys);
+            if ($shelfPosition['refusal'] !== null) {
+                return $this->refusedPosition($response, $shelfPosition['refusal']);
+            }
+
             $fields['autori_ids'] = $this->positiveIntegerIds($data['autori_ids'] ?? []);
             // Contributor roles as entities (issue #237): illustrator/translator/
             // curator/colorist pickers, resolved to author ids (new names created).
@@ -1566,19 +1655,6 @@ class LibriController
                     }
                 }
             }
-            $collRepo = new \App\Models\CollocationRepository($db);
-            if ($fields['scaffale_id'] && $fields['mensola_id']) {
-                $pos = $fields['posizione_progressiva'] ?? null;
-                if ($pos === null || $pos <= 0) {
-                    $pos = $collRepo->computeNextProgressiva($fields['scaffale_id'], $fields['mensola_id']);
-                }
-                $fields['posizione_progressiva'] = $pos;
-                $fields['collocazione'] = $collRepo->buildCollocazioneString($fields['scaffale_id'], $fields['mensola_id'], $pos);
-            } else {
-                $fields['posizione_progressiva'] = null;
-                $fields['collocazione'] = $fields['collocazione'] ?? '';
-            }
-
             $fields = \App\Support\Hooks::apply('book.form.save', $fields, [$data, null]);
             $fields = \App\Support\DigitalAttachments::applySubmission($fields, $data);
 
@@ -1742,7 +1818,7 @@ class LibriController
             );
 
             // Set a success message in the session
-            $_SESSION['success_message'] = __('Libro aggiunto con successo!');
+            $_SESSION['success_message'] = __('Libro aggiunto con successo!') . $shelfPosition['notice'];
 
             return $response->withHeader('Location', url('/admin/books/' . $id))->withStatus(302);
 
@@ -2127,6 +2203,12 @@ class LibriController
                     return $response->withStatus(409)->withHeader('Content-Type', 'application/json');
                 }
             }
+            // Before anything is written: a refused number leaves nothing behind.
+            $shelfPosition = $this->settleShelfPosition($db, $fields, $data, $currentBook, $lockKeys);
+            if ($shelfPosition['refusal'] !== null) {
+                return $this->refusedPosition($response, $shelfPosition['refusal']);
+            }
+
             $fields['autori_ids'] = $this->positiveIntegerIds($data['autori_ids'] ?? []);
             // Contributor roles as entities (issue #237): illustrator/translator/
             // curator/colorist pickers, resolved to author ids (new names created).
@@ -2136,19 +2218,6 @@ class LibriController
                 if ($contributorPickersReady || $resolvedContributorIds !== []) {
                     $fields[$contributorRole . '_ids'] = $resolvedContributorIds;
                 }
-            }
-
-            $collRepo = new \App\Models\CollocationRepository($db);
-            if ($fields['scaffale_id'] && $fields['mensola_id']) {
-                $pos = $fields['posizione_progressiva'] ?? null;
-                if ($pos === null || $pos <= 0) {
-                    $pos = $collRepo->computeNextProgressiva($fields['scaffale_id'], $fields['mensola_id'], $id);
-                }
-                $fields['posizione_progressiva'] = $pos;
-                $fields['collocazione'] = $collRepo->buildCollocazioneString($fields['scaffale_id'], $fields['mensola_id'], $pos);
-            } else {
-                $fields['posizione_progressiva'] = null;
-                $fields['collocazione'] = '';
             }
 
             // Get scraped author bio if available (for update method)
@@ -2388,7 +2457,7 @@ class LibriController
             );
 
             if (($_SESSION['error_message'] ?? null) === $errorBeforeUpdate) {
-                $_SESSION['success_message'] = __('Libro aggiornato con successo!');
+                $_SESSION['success_message'] = __('Libro aggiornato con successo!') . $shelfPosition['notice'];
             }
 
             return $response->withHeader('Location', url('/admin/books/' . $id))->withStatus(302);

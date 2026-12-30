@@ -883,6 +883,7 @@ $selectedSeriesType = \App\Support\SeriesLabels::canonical($book['tipo_collana']
               <label for="posizione_progressiva_input" class="form-label"><?= __("Posizione progressiva") ?></label>
               <div class="flex flex-col gap-2">
                 <input type="number" min="1" name="posizione_progressiva" id="posizione_progressiva_input" class="form-input" value="<?php echo $initialPosizioneProgressiva ?: ''; ?>" placeholder="<?= htmlspecialchars(__('Auto'), ENT_QUOTES, 'UTF-8') ?>" />
+                <input type="hidden" name="posizione_auto" id="posizione_auto" value="0" />
                 <button type="button" id="btnAutoPosition" class="btn-outline w-full sm:w-auto"><i class="fas fa-sync mr-2"></i><?= __("Genera automaticamente") ?></button>
                 <p class="text-xs text-gray-500"><?= __("Lascia vuoto o usa \"Genera\" per assegnare automaticamente la prossima posizione disponibile.") ?></p>
               </div>
@@ -934,7 +935,7 @@ $selectedSeriesType = \App\Support\SeriesLabels::canonical($book['tipo_collana']
                   <option value=""><?= __("Nessuna valutazione") ?></option>
                   <?php for ($i = 1; $i <= 5; $i++): ?>
                     <option value="<?= $i ?>" <?= isset($book['rating']) && (int)$book['rating'] === $i ? 'selected' : '' ?>>
-                      <?= $i ?> <?= $i === 1 ? __('stella') : __('stelle') ?>
+                      <?= $i ?> <?= __n('stella', 'stelle', $i) ?>
                     </option>
                   <?php endfor; ?>
                 </select>
@@ -2753,7 +2754,17 @@ function initializeCollocationFilters() {
     }
   }
 
-  async function updateAutoPosition(force = false) {
+  // Tells the server a number filled in here from one typed by hand (#602).
+  const autoFlag = document.getElementById('posizione_auto');
+  function fillPosition(value) {
+    posizioneInput.value = value;
+    if (autoFlag) autoFlag.value = value === '' ? '0' : '1';
+  }
+
+  let positionRequest = 0;
+
+  async function updateAutoPosition() {
+    const ticket = ++positionRequest;
     const sid = normalizeNumber(scaffaleSel.value);
     const mid = normalizeNumber(mensolaSel.value);
     if (sid > 0 && mid > 0) {
@@ -2767,12 +2778,13 @@ function initializeCollocationFilters() {
         const res = await fetch(`${window.BASE_PATH}/api/collocazione/next?${params.toString()}`);
         if (!res.ok) return;
         const data = await res.json();
+        // The shelf changed again while this answer was on its way.
+        if (ticket !== positionRequest) return;
         if (data.scaffale_code) lastScaffaleCode = data.scaffale_code;
         if (data.mensola_level) lastMensolaLevel = data.mensola_level;
-        if (!posizioneInput.dataset.manual || force) {
-          posizioneInput.value = data.next_position ?? '';
-        }
-        if (!posizioneInput.dataset.manual || force) {
+        // A number typed, or the stored one put back, in the meantime stays.
+        if (!posizioneInput.dataset.manual) {
+          fillPosition(String(data.next_position ?? ''));
           if (data.collocazione) {
             collocazionePreview.value = data.collocazione;
           }
@@ -2783,8 +2795,8 @@ function initializeCollocationFilters() {
         console.error(<?= json_encode(__("Impossibile aggiornare la posizione automatica"), JSON_HEX_TAG) ?>, error);
       }
     } else {
-      if (!posizioneInput.dataset.manual || force) {
-        posizioneInput.value = '';
+      if (!posizioneInput.dataset.manual) {
+        fillPosition('');
       }
       collocazionePreview.value = '';
       lastScaffaleCode = '';
@@ -2793,6 +2805,7 @@ function initializeCollocationFilters() {
   }
 
   posizioneInput.addEventListener('input', () => {
+    if (autoFlag) autoFlag.value = '0';
     if (posizioneInput.value === '' || Number.parseInt(posizioneInput.value, 10) <= 0) {
       delete posizioneInput.dataset.manual;
     } else {
@@ -2821,7 +2834,7 @@ function initializeCollocationFilters() {
       autoBtn.innerHTML = `<i class="fas fa-spinner fa-spin mr-2"></i>${escapeHtml(__("Generazione..."))}`;
 
       delete posizioneInput.dataset.manual;
-      await updateAutoPosition(true);
+      await updateAutoPosition();
 
       // Restore button state
       autoBtn.disabled = false;
@@ -2849,12 +2862,12 @@ function initializeCollocationFilters() {
       mensolaSel.setAttribute('disabled', 'disabled');
     }
     delete posizioneInput.dataset.manual;
-    updateAutoPosition(true);
+    updateAutoPosition();
   });
 
   mensolaSel.addEventListener('change', () => {
     delete posizioneInput.dataset.manual;
-    updateAutoPosition(true);
+    updateAutoPosition();
   });
 
   if (FORM_MODE === 'edit') {
@@ -2877,19 +2890,21 @@ function initializeCollocationFilters() {
           mensolaSel.value = String(initialMensola);
           mensolaSel.dispatchEvent(new Event('change'));
           if (initialPosizione) {
-            posizioneInput.value = String(initialPosizione);
+            fillPosition(String(initialPosizione));
+            if (autoFlag) autoFlag.value = '0';
             posizioneInput.dataset.manual = '1';
-            updateAutoPosition(false);
+            updateAutoPosition();
           }
         }, 0);
       }
     } else if (initialPosizione) {
-      posizioneInput.value = String(initialPosizione);
+      fillPosition(String(initialPosizione));
+      if (autoFlag) autoFlag.value = '0';
       posizioneInput.dataset.manual = '1';
-      updateAutoPosition(false);
+      updateAutoPosition();
     }
   } else {
-    updateAutoPosition(false);
+    updateAutoPosition();
   }
 }
 

@@ -184,7 +184,7 @@ unset($workspaceHeader);
                                     <?= $e((string) $row['nome']) ?>
                                 </a>
                                 <span class="text-xs text-gray-500">
-                                    <?= (int) ($row['book_count'] ?? 0) ?> <?= __("libri") ?>
+                                    <?= (int) ($row['book_count'] ?? 0) ?> <?= __n('libro', 'libri', (int) ($row['book_count'] ?? 0)) ?>
                                 </span>
                                 <?php if ($authId > 0): ?>
                                     <span class="text-xs text-gray-400">↔</span>

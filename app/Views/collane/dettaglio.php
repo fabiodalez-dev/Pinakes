@@ -35,7 +35,7 @@ $workspaceHeader['titleOpen'] = (string) ob_get_clean();
 ob_start();
 ?>
       <?= HtmlHelper::e($collana) ?>
-      <span class="text-base font-normal text-gray-500 ml-2">(<?= count($books) ?> <?= __("libri") ?>)</span>
+      <span class="text-base font-normal text-gray-500 ml-2">(<?= count($books) ?> <?= __n('libro', 'libri', count($books)) ?>)</span>
       <?php if (!empty($seriesComplete)): ?>
         <span class="ml-2 inline-flex items-center rounded-full bg-green-100 px-2.5 py-1 text-xs font-semibold text-green-800" title="<?= htmlspecialchars(__('Tutti i volumi previsti sono presenti in catalogo.'), ENT_QUOTES, 'UTF-8') ?>">
           <?= __("Serie completa") ?>
@@ -152,7 +152,7 @@ unset($workspaceHeader);
       <?php foreach ($relatedParents as $related): ?>
       <a class="flex items-center justify-between px-4 py-3 hover:bg-gray-50" href="<?= htmlspecialchars(url('/admin/series/detail?nome=' . urlencode($related['nome'])), ENT_QUOTES, 'UTF-8') ?>">
         <span class="font-medium text-gray-900"><?= HtmlHelper::e($related['nome']) ?></span>
-        <span class="text-sm text-gray-500">(<?= (int) $related['book_count'] ?> <?= __("libri") ?>)</span>
+        <span class="text-sm text-gray-500">(<?= (int) $related['book_count'] ?> <?= __n('libro', 'libri', (int) $related['book_count']) ?>)</span>
       </a>
       <?php endforeach; ?>
     </div>
@@ -175,7 +175,7 @@ unset($workspaceHeader);
           <?php if (!empty($related['ordine_ciclo'])): ?>
             <span class="ml-1" aria-label="<?= htmlspecialchars(sprintf(__('Ordine ciclo %d'), (int) $related['ordine_ciclo']), ENT_QUOTES, 'UTF-8') ?>">#<?= (int) $related['ordine_ciclo'] ?></span>
           <?php endif; ?>
-          <span class="ml-2">(<?= (int) $related['book_count'] ?> <?= __("libri") ?>)</span>
+          <span class="ml-2">(<?= (int) $related['book_count'] ?> <?= __n('libro', 'libri', (int) $related['book_count']) ?>)</span>
         </span>
       </a>
       <?php endforeach; ?>
@@ -192,7 +192,7 @@ unset($workspaceHeader);
       <?php foreach ($relatedChildren as $related): ?>
       <a class="flex items-center justify-between px-4 py-3 hover:bg-gray-50" href="<?= htmlspecialchars(url('/admin/series/detail?nome=' . urlencode($related['nome'])), ENT_QUOTES, 'UTF-8') ?>">
         <span class="font-medium text-gray-900"><?= HtmlHelper::e($related['nome']) ?></span>
-        <span class="text-sm text-gray-500">(<?= (int) $related['book_count'] ?> <?= __("libri") ?>)</span>
+        <span class="text-sm text-gray-500">(<?= (int) $related['book_count'] ?> <?= __n('libro', 'libri', (int) $related['book_count']) ?>)</span>
       </a>
       <?php endforeach; ?>
     </div>

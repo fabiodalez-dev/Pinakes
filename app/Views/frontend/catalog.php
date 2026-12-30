@@ -148,7 +148,7 @@ ob_start();
       <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(\App\Support\Csrf::ensureToken(), ENT_QUOTES, 'UTF-8') ?>">
       <input type="hidden" name="kind" value="search">
       <input type="hidden" name="value">
-      <input type="text" name="label" aria-label="<?= htmlspecialchars(__('Nome'), ENT_QUOTES, 'UTF-8') ?>" maxlength="160" required placeholder="<?= htmlspecialchars(__('Nome'), ENT_QUOTES, 'UTF-8') ?>">
+      <input type="text" name="label" aria-label="<?= htmlspecialchars(__('Nome [cosa]'), ENT_QUOTES, 'UTF-8') ?>" maxlength="160" required placeholder="<?= htmlspecialchars(__('Nome [cosa]'), ENT_QUOTES, 'UTF-8') ?>">
       <button class="pk-btn pk-btn--ghost" type="submit"><?= __('Salva') ?></button>
     </form>
   </details>
@@ -477,7 +477,7 @@ document.querySelector('.pk-save-query form').addEventListener('submit', functio
                 <div class="results-header">
                     <div class="results-info">
                         <strong id="total-count"><?= number_format($total_books) ?></strong>
-                        <span id="results-text"><?= ($total_articles ?? 0) > 0 ? __('Risultati') : ($total_books == 1 ? __('libro trovato') : __('libri trovati')) ?></span>
+                        <span id="results-text"><?= ($total_articles ?? 0) > 0 ? __('Risultati') : __n('libro trovato', 'libri trovati', (int) $total_books) ?></span>
                     </div>
                     <div class="pk-results__tools">
                         <button class="clear-filters-top-btn" data-pk-action="catalog-clear" title="<?= htmlspecialchars(__("Rimuovi tutti i filtri"), ENT_QUOTES, 'UTF-8') ?>">
@@ -619,8 +619,7 @@ $i18nTranslations = [
     'torna_categoria_superiore' => __('Torna alla categoria superiore'),
 
     // Plurals
-    'libro_trovato' => __('libro trovato'),
-    'libri_trovati' => __('libri trovati'),
+    'libri_trovati' => plural_forms('libro trovato', 'libri trovati'),
     'risultati' => __('Risultati'),
 
     // Errors
@@ -637,11 +636,13 @@ $mediaTypesJson = json_encode($facetMediaTypes, $facetJsonFlags) ?: '[]';
 $editoriJson = json_encode(array_values($filter_options['editori'] ?? []), $facetJsonFlags) ?: '[]';
 $suppressJson = json_encode($facetSuppress, $facetJsonFlags) ?: '{}';
 
+$localeJs = json_encode(str_replace('_', '-', \App\Support\I18n::getLocale()), JSON_HEX_TAG);
 $cspNonceAttr = csp_nonce_attr();
 $additional_js = <<<JS
 <script{$cspNonceAttr}>
 // Translations object (PHP-rendered for JavaScript)
 const i18n = {$i18nJson};
+const bookPlurals = new Intl.PluralRules({$localeJs});
 const CATALOG_ROUTE = {$catalogRouteJs};
 const API_CATALOG_ROUTE = {$apiCatalogRouteJs};
 
@@ -999,7 +1000,7 @@ function loadBooks() {
             const resultsText = document.getElementById('results-text');
             if (totalCount && resultsText && data.pagination) {
                 totalCount.textContent = data.pagination.total_books.toLocaleString();
-                resultsText.textContent = data.pagination.total_articles > 0 ? i18n.risultati : (data.pagination.total_books === 1 ? i18n.libro_trovato : i18n.libri_trovati);
+                resultsText.textContent = data.pagination.total_articles > 0 ? i18n.risultati : i18n.libri_trovati[bookPlurals.select(data.pagination.total_books)];
             }
 
             // Update filter options if provided

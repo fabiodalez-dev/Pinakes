@@ -195,10 +195,10 @@ class GeneriController
 
             $parts = [];
             if ($stats['books_updated'] > 0) {
-                $parts[] = $stats['books_updated'] . ' ' . __('libri aggiornati');
+                $parts[] = __n('%d libro aggiornato', '%d libri aggiornati', (int) $stats['books_updated']);
             }
             if ($stats['children_moved'] > 0) {
-                $parts[] = $stats['children_moved'] . ' ' . __('sottogeneri spostati');
+                $parts[] = __n('%d sottogenere spostato', '%d sottogeneri spostati', (int) $stats['children_moved']);
             }
             $detail = !empty($parts) ? ' (' . implode(', ', $parts) . ')' : '';
             $_SESSION['success_message'] = __('Generi uniti con successo!') . $detail;

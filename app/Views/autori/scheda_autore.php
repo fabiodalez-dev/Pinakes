@@ -355,7 +355,7 @@ unset($workspaceHeader);
             <i class="fas fa-file-alt text-gray-600"></i>
             <?= __("Articoli") ?>
             <span class="status-badge bg-gray-100 text-gray-700">
-              <?= sprintf($articleCount === 1 ? __("%d articolo") : __("%d articoli"), $articleCount) ?>
+              <?= __n('%d articolo', '%d articoli', $articleCount) ?>
             </span>
           </h2>
           <?php if (!empty($isStaff)): ?>

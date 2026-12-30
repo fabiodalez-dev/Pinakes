@@ -24,8 +24,8 @@ ob_start();
 
         <p class="mt-1 text-sm text-gray-600"><?= __("Organizza generi e sottogeneri usati nel catalogo") ?></p>
         <div class="mt-3 flex flex-wrap gap-2 text-xs text-gray-600">
-          <span class="status-badge bg-gray-100 text-gray-700"><?= $totalPrincipali ?> <?= __("principali") ?></span>
-          <span class="status-badge bg-gray-100 text-gray-700"><?= $totalSottogeneri ?> <?= __("sottogeneri") ?></span>
+          <span class="status-badge bg-gray-100 text-gray-700"><?= $totalPrincipali ?> <?= __n('principale', 'principali', (int) $totalPrincipali) ?></span>
+          <span class="status-badge bg-gray-100 text-gray-700"><?= $totalSottogeneri ?> <?= __n('sottogenere', 'sottogeneri', (int) $totalSottogeneri) ?></span>
           <span class="status-badge bg-gray-100 text-gray-700"><?= (int)$totalGeneri ?> <?= __("totali") ?></span>
         </div>
       <?php
@@ -69,7 +69,7 @@ unset($workspaceHeader);
       <form method="post" action="<?= htmlspecialchars(url('/admin/genres/create'), ENT_QUOTES, 'UTF-8') ?>" class="genre-quick-form">
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>">
         <div>
-          <label for="nome_genere" class="form-label"><?= __("Nome") ?></label>
+          <label for="nome_genere" class="form-label"><?= __('Nome [cosa]') ?></label>
           <input id="nome_genere" name="nome" class="form-input" placeholder="<?= htmlspecialchars(__('es. Noir mediterraneo'), ENT_QUOTES, 'UTF-8') ?>" required aria-required="true">
         </div>
         <div>
@@ -106,7 +106,7 @@ unset($workspaceHeader);
               <div class="genre-parent-row">
                 <div class="min-w-0">
                   <h3 class="font-semibold text-gray-900 break-words"><?= htmlspecialchars($genere['nome']) ?></h3>
-                  <p class="mt-1 text-xs text-gray-500"><?= (int)$genere['children_count'] ?> <?= __("sottogeneri") ?></p>
+                  <p class="mt-1 text-xs text-gray-500"><?= (int)$genere['children_count'] ?> <?= __n('sottogenere', 'sottogeneri', (int) $genere['children_count']) ?></p>
                 </div>
                 <a href="<?= htmlspecialchars(url('/admin/genres/' . (int)$genere['id']), ENT_QUOTES, 'UTF-8') ?>" class="btn-secondary genre-detail-button">
                   <i class="fas fa-eye mr-2"></i><span><?= __("Dettagli") ?></span>

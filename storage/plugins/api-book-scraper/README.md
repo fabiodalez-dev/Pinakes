@@ -50,7 +50,7 @@ Per la ricerca tramite OpenSearch è già disponibile il preset **DBC** del [cli
 
 Inserisci esattamente `https://fbi-api.dbc.dk/opac/graphql` come endpoint e un access token valido come chiave, senza il prefisso Bearer. Non inserire il client secret. L’amministratore deve sostituire il token alla scadenza. L’endpoint occupa il posto dell’API personalizzata. Per ripristinarla servono il suo indirizzo e la sua chiave.
 
-Il connettore invia il solo ISBN normalizzato e controlla che l’edizione restituita abbia lo stesso ISBN. Una ricerca ambigua o priva di identificativo lascia invariati i dati precedenti. Il connettore non segue redirect. Per il collaudo usa un ISBN danese conosciuto e verifica titolo, autore, editore e anno sulla stessa edizione. Il test locale `php tests/dbc-catalogue.unit.php` usa una risposta simulata. L’accesso e la copertura del profilo vanno verificati con l’istituto.
+Il connettore cerca l’ISBN con `complexSearch` e l’indice `term.isbn`, come fa DBC nel proprio gateway, e controlla che l’edizione restituita abbia lo stesso ISBN. Una ricerca ambigua o priva di identificativo lascia invariati i dati precedenti. Il connettore non segue redirect. Per il collaudo usa un ISBN danese conosciuto e verifica titolo, autore, editore e anno sulla stessa edizione. Un token errato o scaduto è scritto nel log come `HTTP 401`. La richiesta è stata validata sullo schema pubblico di DBC; il test locale `php tests/dbc-catalogue.unit.php` usa una risposta con quella forma, non una risposta reale, che richiede le credenziali di una biblioteca. L’accesso e la copertura del profilo vanno verificati con l’istituto.
 
 ## 📝 Formato API
 

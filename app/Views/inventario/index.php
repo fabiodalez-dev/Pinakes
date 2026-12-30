@@ -182,7 +182,7 @@ unset($workspaceHeader);
                 <table class="w-full text-sm pk-stack-table" id="inventory-sessions">
                   <thead class="bg-gray-50 border-b border-gray-200">
                     <tr>
-                      <th class="px-4 py-2 text-left font-semibold text-gray-700"><?= __('Nome') ?></th>
+                      <th class="px-4 py-2 text-left font-semibold text-gray-700"><?= __('Nome [cosa]') ?></th>
                       <th class="px-4 py-2 text-left font-semibold text-gray-700"><?= __('Stato') ?></th>
                       <th class="px-4 py-2 text-left font-semibold text-gray-700"><?= __('Copie attese') ?></th>
                       <th class="px-4 py-2 text-left font-semibold text-gray-700"><?= __('Scansioni') ?></th>

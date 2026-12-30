@@ -5,15 +5,15 @@
 
 // Check system requirements
 $requirements = [
-    'PHP Version >= 8.2' => version_compare(PHP_VERSION, '8.2.0', '>='),
-    'PDO Extension' => extension_loaded('pdo'),
-    'PDO MySQL Extension' => extension_loaded('pdo_mysql'),
-    'MySQLi Extension' => extension_loaded('mysqli'),
-    'Mbstring Extension' => extension_loaded('mbstring'),
-    'JSON Extension' => extension_loaded('json'),
-    'GD Extension' => extension_loaded('gd'),
-    'Fileinfo Extension' => extension_loaded('fileinfo'),
-    'Zip Extension' => extension_loaded('zip'),
+    sprintf(__('Versione di PHP: almeno %s'), '8.2') => version_compare(PHP_VERSION, '8.2.0', '>='),
+    sprintf(__('Estensione %s'), 'PDO') => extension_loaded('pdo'),
+    sprintf(__('Estensione %s'), 'PDO MySQL') => extension_loaded('pdo_mysql'),
+    sprintf(__('Estensione %s'), 'MySQLi') => extension_loaded('mysqli'),
+    sprintf(__('Estensione %s'), 'Mbstring') => extension_loaded('mbstring'),
+    sprintf(__('Estensione %s'), 'JSON') => extension_loaded('json'),
+    sprintf(__('Estensione %s'), 'GD') => extension_loaded('gd'),
+    sprintf(__('Estensione %s'), 'Fileinfo') => extension_loaded('fileinfo'),
+    sprintf(__('Estensione %s'), 'Zip') => extension_loaded('zip'),
 ];
 
 // Auto-fix permissions if requested
@@ -68,10 +68,10 @@ if (!is_dir($publicUploadsPath)) {
 }
 
 $directories = [
-    'Root Directory' => is_writable($baseDir),
-    'Storage Directory' => is_dir($baseDir . '/storage') && is_writable($baseDir . '/storage'),
-    'Storage/Uploads Directory' => is_dir($baseDir . '/storage/uploads') && is_writable($baseDir . '/storage/uploads'),
-    'Storage/Backups Directory' => is_dir($baseDir . '/storage/backups') && is_writable($baseDir . '/storage/backups'),
+    __('Cartella principale') => is_writable($baseDir),
+    sprintf(__('Cartella %s'), 'storage') => is_dir($baseDir . '/storage') && is_writable($baseDir . '/storage'),
+    sprintf(__('Cartella %s'), 'storage/uploads') => is_dir($baseDir . '/storage/uploads') && is_writable($baseDir . '/storage/uploads'),
+    sprintf(__('Cartella %s'), 'storage/backups') => is_dir($baseDir . '/storage/backups') && is_writable($baseDir . '/storage/backups'),
     __('Directory Upload Pubblici') => is_dir($baseDir . '/public/uploads') && is_writable($baseDir . '/public/uploads'),
 ];
 

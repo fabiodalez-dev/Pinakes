@@ -26,7 +26,7 @@ With "loses the type", the types already given are also taken back when their li
 
 Before turning the plugin off, make sure that an administrator knows a Pinakes password. Accounts created through the provider have a random one: their holder sets a real one with "forgot password", which needs working e-mail. The plugin does not refuse to be turned off, because a provider that no longer works is a reason to do it.
 
-Keycloak leaves `realm_access.roles` out of both the ID token and userinfo by default: turn on the realm roles mapper for one of the two.
+Keycloak leaves `realm_access.roles` out of both the ID token and userinfo by default: turn on the realm roles mapper for one of the two. `tests/oidc-keycloak.spec.js` sets up such a client on a real Keycloak and runs in CI: linking, roles, unverified addresses, key rotation and sign-out.
 
 ## Checks
 

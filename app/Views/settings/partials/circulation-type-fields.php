@@ -31,7 +31,7 @@ $tfGlobalMoneyByField = [
 ?>
 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
   <div>
-    <label for="<?= $tfPrefix ?>-nome" class="block text-sm font-medium text-gray-700 mb-2"><?= __("Nome") ?> *</label>
+    <label for="<?= $tfPrefix ?>-nome" class="block text-sm font-medium text-gray-700 mb-2"><?= __('Nome [cosa]') ?> *</label>
     <input type="text" id="<?= $tfPrefix ?>-nome" name="nome" required maxlength="100" value="<?= htmlspecialchars((string) ($tf['nome'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" class="block w-full rounded-xl border-gray-300 focus:border-gray-500 focus:ring-gray-500 text-sm py-3 px-4">
   </div>
   <div>

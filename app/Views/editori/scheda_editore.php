@@ -211,7 +211,7 @@ unset($workspaceHeader);
         <dl class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-4 text-sm">
           <?php if (!empty($editore['referente_nome'])): ?>
             <div>
-              <dt class="text-gray-500 uppercase tracking-wide text-xs"><?= __("Nome") ?></dt>
+              <dt class="text-gray-500 uppercase tracking-wide text-xs"><?= __('Nome [cosa]') ?></dt>
               <dd class="mt-1 text-gray-900 font-medium"><?php echo HtmlHelper::e($editore['referente_nome']); ?></dd>
             </div>
           <?php endif; ?>

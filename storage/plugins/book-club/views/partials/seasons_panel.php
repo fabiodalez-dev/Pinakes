@@ -93,7 +93,7 @@ foreach ($archivedBooks as $book) {
             <input type="hidden" name="csrf_token" value="<?= $e($csrf) ?>">
             <div class="w-full px-3 md:w-1/4">
               <input type="text" name="name" required maxlength="190" value="<?= $e($season['name']) ?>"
-                     title="<?= $e(__('Nome')) ?>" class="form-input px-3 py-2 text-sm">
+                     title="<?= $e(__('Nome [cosa]')) ?>" class="form-input px-3 py-2 text-sm">
             </div>
             <div class="w-1/2 px-3 md:w-1/6">
               <input type="date" name="starts_on" value="<?= $e($season['starts_on'] ?? '') ?>"

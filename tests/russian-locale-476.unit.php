@@ -14,6 +14,29 @@ foreach ([1 => 'книга', 2 => 'книги', 5 => 'книг', 11 => 'книг
         throw new RuntimeException("Unexpected Russian form for $value");
     }
 }
+// Three forms for every counted word, or one wording that fits every number.
+$forms = require $root . '/app/Support/russian_plurals.php';
+foreach (['app', 'storage/plugins', 'installer'] as $folder) {
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator("$root/$folder", FilesystemIterator::SKIP_DOTS)) as $file) {
+        if ($file->getExtension() !== 'php' || $file->getPathname() === "$root/app/helpers.php") {
+            continue;
+        }
+        preg_match_all('/\b(?:__n|plural_forms)\(\s*([\'"])((?:\\\\.|(?!\1).)+)\1\s*,\s*([\'"])((?:\\\\.|(?!\3).)+)\3/', file_get_contents($file->getPathname()), $calls, PREG_SET_ORDER);
+        foreach ($calls as $call) {
+            [$one, $many] = [stripslashes($call[2]), stripslashes($call[4])];
+            if (!isset($forms[$one]) && I18n::translate($one) !== I18n::translate($many)) {
+                throw new RuntimeException("No Russian number forms for \"$one\" ({$file->getPathname()})");
+            }
+        }
+    }
+}
+// Every interface string is translated: what has no Cyrillic is a name, a code or an address.
+$english = json_decode(file_get_contents($root . '/locale/en_US.json'), true);
+foreach (json_decode(file_get_contents($root . '/locale/ru_RU.json'), true) as $key => $text) {
+    if ($text === $english[$key] && $text !== 'Google Books API' && !preg_match('/\p{Cyrillic}/u', $text) && preg_match('/\b(?:the|and|of|to|is|are|not|with|for|your|this|book|books|save|error|loan|loans)\b/i', $text)) {
+        throw new RuntimeException("Left in English: $key");
+    }
+}
 $tokens = static function (array $mail): array {
     preg_match_all('/\{\{[^}]+\}\}/', implode(' ', $mail), $m);
     sort($m[0]);

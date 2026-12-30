@@ -159,7 +159,7 @@ $modeHelp = [
               <?php if ((int) $prop['times_in_poll'] === 0): ?>
                 <?= $e(__('mai votata')) ?>
               <?php else: ?>
-                <?= (int) $prop['times_in_poll'] ?> <?= $e((int) $prop['times_in_poll'] === 1 ? __('votazione') : __('votazioni')) ?>
+                <?= (int) $prop['times_in_poll'] ?> <?= $e(__n('votazione', 'votazioni', (int) $prop['times_in_poll'])) ?>
               <?php endif; ?>
               <?php if (!empty($prop['last_poll_at'])): ?>
                 · <?= $e(__('ultima')) ?> <?= $e(date('d/m/Y', (int) strtotime((string) $prop['last_poll_at']))) ?>

@@ -1006,7 +1006,7 @@ unset($workspaceHeader);
           <i class="fas fa-calendar-check text-gray-900"></i>
           <?= __("Prenotazioni attive (slot libro)") ?>
         </h2>
-        <span class="text-sm text-gray-600"><?= count($activeReservations); ?> <?= __("prenotazioni") ?></span>
+        <span class="text-sm text-gray-600"><?= count($activeReservations); ?> <?= __n('prenotazione', 'prenotazioni', count($activeReservations)) ?></span>
       </div>
       <div class="card-body p-0">
         <div class="overflow-x-auto">
@@ -1065,7 +1065,7 @@ unset($workspaceHeader);
           <i class="fas fa-clone text-gray-900"></i>
           <?= __("Copie Fisiche") ?>
           <span class="ml-2 text-sm font-normal text-gray-500">
-            (<?php echo count($copie); ?> <?= count($copie) === 1 ? __("copia") : __("copie") ?>)
+            (<?php echo count($copie); ?> <?= __n('copia', 'copie', count($copie)) ?>)
             <?php if (isset($libro['copie_totali']) || isset($libro['copie_disponibili'])): ?>
               <?php if (isset($libro['copie_totali'])): ?>
                 <span class="mx-2">•</span>
@@ -1330,7 +1330,7 @@ unset($workspaceHeader);
         <h2 class="text-lg font-semibold text-gray-900 flex items-center gap-2">
           <i class="fas fa-layer-group text-gray-500"></i>
           <?= __("Volumi di quest'opera") ?>
-          <span class="ml-2 text-sm font-normal text-gray-500">(<?= count($volumes) ?> <?= __("volumi") ?>)</span>
+          <span class="ml-2 text-sm font-normal text-gray-500">(<?= count($volumes) ?> <?= __n('volume', 'volumi', count($volumes)) ?>)</span>
         </h2>
       </div>
       <div class="card-body p-0">

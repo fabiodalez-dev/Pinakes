@@ -88,7 +88,7 @@ unset($workspaceHeader);
       <table class="min-w-full text-sm" id="bc-workflow-table">
         <thead>
           <tr class="text-left text-xs text-gray-500 uppercase">
-            <th class="py-2 pr-3"><?= $e(__('Etichetta')) ?></th>
+            <th class="py-2 pr-3"><?= $e(__('Nome dello stato')) ?></th>
             <th class="py-2 pr-3"><?= $e(__('Chiave')) ?></th>
             <th class="py-2 pr-3"><?= $e(__('Colore')) ?></th>
             <th class="py-2 pr-3" title="<?= $e(__('I libri in votazione sostano qui')) ?>"><?= $e(__('Votazione')) ?></th>

@@ -385,7 +385,7 @@ final class StaffOpenApi
                     'editor_ids' => $ids, 'editors_new' => $names, 'colorist_ids' => $ids, 'colorists_new' => $names,
                 ]],
                 'publisher_ids' => $ids, 'publishers_new' => $names,
-                'shelf_id' => $i, 'level_id' => $i, 'position' => ['type' => ['integer', 'null'], 'description' => '0 or absent = next free position.'],
+                'shelf_id' => $i, 'level_id' => $i, 'position' => ['type' => ['integer', 'null'], 'description' => '0 or absent = next free position. A number another book has on that level answers 422, with the title of that book.'],
                 'cover_url' => ['type' => ['string', 'null'], 'description' => 'http(s) URL (downloaded) or a /uploads/copertine/ path.'],
                 'remove_cover' => ['type' => 'boolean'],
                 'scraped' => ['type' => 'object', 'properties' => ['author_bio' => $s]],

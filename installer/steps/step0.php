@@ -44,7 +44,7 @@ renderHeader(0, 'Selezione Lingua');
 <div style="text-align: center; padding: 40px 20px;">
     <div style="font-size: 64px; margin-bottom: 30px;">🌍</div>
 
-    <h2 class="step-title">Seleziona la Lingua / Select Language / Sprache wählen / Choisir la Langue / Vælg Sprog</h2>
+    <h2 class="step-title">Seleziona la Lingua / Select Language / Sprache wählen / Choisir la Langue / Vælg Sprog / Выберите язык</h2>
     <p class="step-description" style="max-width: 600px; margin: 0 auto 40px;">
         Scegli la lingua per l'installazione e per l'applicazione.<br>
         Choose the language for installation and application.<br>

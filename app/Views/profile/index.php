@@ -621,7 +621,7 @@
     confirmRevokeAll: <?= json_encode(__("Vuoi disconnettere tutti i dispositivi? Dovrai effettuare nuovamente l'accesso su ogni dispositivo."), JSON_HEX_TAG) ?>,
     error: <?= json_encode(__("Si è verificato un errore. Riprova."), JSON_HEX_TAG) ?>,
     unknown: <?= json_encode(__("Dispositivo sconosciuto"), JSON_HEX_TAG) ?>,
-    activeSessions: <?= json_encode(__("sessioni attive"), JSON_HEX_TAG) ?>,
+    activeSessions: <?= json_encode(plural_forms('sessione attiva', 'sessioni attive'), JSON_HEX_TAG) ?>,
     timeout: <?= json_encode(__("La richiesta ha impiegato troppo tempo. Riprova."), JSON_HEX_TAG) ?>
   };
 
@@ -649,7 +649,7 @@
         }
 
         let html = '<div class="sessions-header">';
-        html += '<span style="font-size: 0.875rem; color: #6b7280;">' + data.sessions.length + ' ' + translations.activeSessions + '</span>';
+        html += '<span style="font-size: 0.875rem; color: #6b7280;">' + data.sessions.length + ' ' + translations.activeSessions[new Intl.PluralRules(<?= json_encode(str_replace('_', '-', \App\Support\I18n::getLocale()), JSON_HEX_TAG) ?>).select(data.sessions.length)] + '</span>';
         if (data.sessions.length > 1) {
           html += '<button type="button" class="ui-button btn-danger btn-secondary" data-pk-action="profile-revoke-all-sessions">';
           html += '<i class="fas fa-sign-out-alt"></i> ' + translations.revokeAll + '</button>';

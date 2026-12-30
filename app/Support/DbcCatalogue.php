@@ -8,32 +8,42 @@ final class DbcCatalogue
 {
     public const ENDPOINT = 'https://fbi-api.dbc.dk/opac/graphql';
 
+    /**
+     * DBC looks ISBNs up through complexSearch and term.isbn; "search" covers
+     * title, creator and subject only. searchHits are the editions that
+     * matched, mostRelevant the others of the same work.
+     */
+    public const QUERY = <<<'GRAPHQL'
+        query PinakesEdition($cql: String!) {
+          complexSearch(cql: $cql) {
+            errorMessage
+            works(offset: 0, limit: 5) {
+              creators { display }
+              manifestations {
+                searchHits { match { ...PinakesManifestation } }
+                mostRelevant { ...PinakesManifestation }
+              }
+            }
+          }
+        }
+        fragment PinakesManifestation on Manifestation {
+          identifiers { type value }
+          titles { main }
+          publisher
+          edition { publicationYear { display } }
+          abstract
+        }
+        GRAPHQL;
+
     public static function lookup(string $isbn, string $token, int $timeout): ?array
     {
-        $code = IsbnFormatter::bookVariants($isbn)['isbn13'] ?? null;
+        $variants = array_filter(IsbnFormatter::bookVariants($isbn));
+        $code = $variants['isbn13'] ?? null;
         if (!$code || trim($token) === '' || preg_match('/[\r\n]/', $token)) {
             return null;
         }
-        $query = <<<'GRAPHQL'
-            query PinakesEdition($q: SearchQueryInput!) {
-              search(q: $q) {
-                works(offset: 0, limit: 5) {
-                  creators { display }
-                  manifestations {
-                    mostRelevant {
-                      identifiers { type value }
-                      titles { main }
-                      publisher
-                      edition { publicationYear { display } }
-                      abstract
-                    }
-                  }
-                }
-              }
-            }
-            GRAPHQL;
         $result = HttpClient::post(self::ENDPOINT, json_encode([
-            'query' => $query, 'variables' => ['q' => ['all' => $code]],
+            'query' => self::QUERY, 'variables' => ['cql' => self::cql($variants)],
         ], JSON_THROW_ON_ERROR), [
             'Authorization' => 'Bearer ' . $token,
             'Content-Type' => 'application/json',
@@ -42,6 +52,9 @@ final class DbcCatalogue
             'https_only' => true, 'verify' => true, 'max_redirects' => 0,
             'ssrf_guard' => true, 'timeout' => $timeout, 'max_bytes' => 1048576,
         ]);
+        if ($result['status'] === 401) {
+            throw new \RuntimeException('DBC refused the access token: wrong or expired (HTTP 401)');
+        }
         if (!$result['ok'] || $result['status'] !== 200) {
             throw new \RuntimeException('DBC HTTP ' . (int) $result['status']);
         }
@@ -49,7 +62,21 @@ final class DbcCatalogue
         if (!is_array($payload) || !empty($payload['errors'])) {
             throw new \RuntimeException('DBC GraphQL error');
         }
+        if (!empty($payload['data']['complexSearch']['errorMessage'])) {
+            throw new \RuntimeException('DBC search error');
+        }
         return self::matchEdition($payload, $code);
+    }
+
+    /**
+     * Older records carry the ISBN-10 only.
+     *
+     * @param array<string, string> $variants see IsbnFormatter::bookVariants()
+     */
+    public static function cql(array $variants): string
+    {
+        $codes = array_intersect_key($variants, ['isbn13' => 1, 'isbn10' => 1]);
+        return implode(' OR ', array_map(static fn (string $code): string => 'term.isbn="' . $code . '"', $codes));
     }
 
     private static function plain(mixed $value): string
@@ -63,15 +90,17 @@ final class DbcCatalogue
     public static function matchEdition(array $payload, string $isbn): ?array
     {
         $wanted = IsbnFormatter::bookVariants($isbn)['isbn13'] ?? null;
-        $works = $payload['data']['search']['works'] ?? null;
+        $works = $payload['data']['complexSearch']['works'] ?? null;
         if (!$wanted || !empty($payload['errors']) || !is_array($works)) {
             return null;
         }
         foreach ($works as $work) {
-            $editions = $work['manifestations']['mostRelevant'] ?? null;
-            if (!is_array($editions) || !array_is_list($editions)) {
-                continue;
-            }
+            $hits = $work['manifestations']['searchHits'] ?? null;
+            $others = $work['manifestations']['mostRelevant'] ?? null;
+            $editions = array_merge(
+                is_array($hits) ? array_column($hits, 'match') : [],
+                is_array($others) ? array_values($others) : []
+            );
             foreach ($editions as $edition) {
                 $title = self::plain($edition['titles']['main'] ?? null);
                 if ($title === '' || !is_array($edition['identifiers'] ?? null)) {

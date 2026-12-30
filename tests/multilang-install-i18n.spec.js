@@ -104,6 +104,30 @@ function dbQuery(sql) {
   return execFileSync('mysql', args, { encoding: 'utf-8', timeout: 10000 }).trim();
 }
 
+/**
+ * Keep a picture of the screen. In Russian also read all of it: a line of
+ * words in Latin letters is a string nobody translated.
+ */
+async function checkScreen(target, name) {
+  await test.info().attach(`${LOCALE}-${name}.png`, { body: await target.screenshot({ fullPage: true }), contentType: 'image/png' });
+  if (LOCALE !== 'ru_RU') return;
+  const lines = await target.evaluate(() => {
+    const root = /** @type {HTMLElement} */ (document.body.cloneNode(true));
+    // The names of the languages, the visitor's own data and code stay as they are.
+    root.querySelectorAll('script, style, noscript, template, code, pre, .language-option, .language-grid').forEach((e) => e.remove());
+    document.body.append(root);
+    const text = root.innerText.split('\n');
+    root.querySelectorAll('[placeholder], [title], [aria-label], [alt]').forEach((e) => {
+      for (const name of ['placeholder', 'title', 'aria-label', 'alt']) text.push(e.getAttribute(name) || '');
+    });
+    root.remove();
+    return text.map((line) => line.trim());
+  });
+  const own = /https?:\/\/|@|\/|Pinakes|Fabio|Dalez|MySQL|MariaDB|Apache|GoodLib|Open Library|Google Books/;
+  const left = [...new Set(lines)].filter((line) => !/[а-яё]/i.test(line) && !own.test(line) && /[a-zàèéìòù]{3,}[^a-z]+[a-zàèéìòù]{3,}|^[A-Z]?[a-zàèéìòù]{4,}$/i.test(line));
+  expect.soft(left, `${name}: not translated`).toEqual([]);
+}
+
 const seedExpect = SEED_EXPECTATIONS[LOCALE];
 const loginPattern = LOGIN_URL_PATTERNS[LOCALE];
 const wrongLoginPatterns = NOT_LOGIN_URL_PATTERNS[LOCALE];
@@ -134,11 +158,13 @@ test.describe.serial(`multilang install — ${LOCALE}`, () => {
 
   test('Installer step 1: requirements pass', async () => {
     await expect(page.locator('li.not-met')).toHaveCount(0);
+    await checkScreen(page, 'installer-1-requirements');
     await page.locator('button[type="submit"].btn-primary').click();
     await page.waitForURL(/step=2/);
   });
 
   test('Installer step 2: DB config', async () => {
+    await checkScreen(page, 'installer-2-database');
     await page.fill('#db_host', DB_HOST);
     await page.fill('#db_username', DB_USER);
     await page.fill('#db_password', DB_PASS);
@@ -154,6 +180,7 @@ test.describe.serial(`multilang install — ${LOCALE}`, () => {
     );
     const cls = await page.locator('#connection-result').getAttribute('class');
     expect(cls).toContain('alert-success');
+    await checkScreen(page, 'installer-2-connected');
     await page.click('#continue-btn');
     await page.waitForURL(/step=[34]/, { timeout: 30000 });
   });
@@ -164,6 +191,7 @@ test.describe.serial(`multilang install — ${LOCALE}`, () => {
   });
 
   test('Installer step 4: admin user', async () => {
+    await checkScreen(page, 'installer-4-administrator');
     await page.fill('input[name="nome"]', 'Fabio');
     await page.fill('input[name="cognome"]', 'Dalez');
     await page.fill('input[name="email"]', ADMIN_EMAIL);
@@ -174,12 +202,14 @@ test.describe.serial(`multilang install — ${LOCALE}`, () => {
   });
 
   test('Installer step 5: app name', async () => {
+    await checkScreen(page, 'installer-5-name');
     await page.fill('input[name="app_name"]', 'Pinakes');
     await page.locator('button[type="submit"].btn-primary').click();
     await page.waitForURL(/step=6/, { timeout: 15000 });
   });
 
   test('Installer step 6: email config', async () => {
+    await checkScreen(page, 'installer-6-email');
     await page.selectOption('#email_driver', 'mail');
     await page.fill('input[name="from_email"]', 'noreply@example.com');
     await page.fill('input[name="from_name"]', 'Pinakes');
@@ -189,6 +219,7 @@ test.describe.serial(`multilang install — ${LOCALE}`, () => {
 
   test('Installer step 7: completion', async () => {
     await expect(page.locator('.alert-success').first()).toBeVisible({ timeout: 30000 });
+    await checkScreen(page, 'installer-7-done');
     await page.locator('a.btn-primary').click();
     await page.waitForURL(url => !url.toString().includes('installer'), { timeout: 15000 });
     appReady = true;
@@ -229,6 +260,7 @@ test.describe.serial(`multilang install — ${LOCALE}`, () => {
     expect(safeEmail).toBe(email);
     try {
       await registrationPage.goto(`${BASE}/${REGISTER_SLUGS[LOCALE]}`);
+      await checkScreen(registrationPage, 'register');
       await registrationPage.fill('input[name="nome"]', 'Locale');
       await registrationPage.fill('input[name="cognome"]', 'Installation');
       await registrationPage.fill('input[name="email"]', email);
@@ -272,6 +304,9 @@ test.describe.serial(`multilang install — ${LOCALE}`, () => {
 
       expect(loginPositive, `login page should show ${LOCALE} fingerprint`).toBeTruthy();
       expect(loginNegative, `login page should NOT contain wrong-locale leakage`).toBeFalsy();
+      await checkScreen(p2, 'login');
+      await p2.goto(`${BASE}/`);
+      await checkScreen(p2, 'home');
     } finally {
       await fresh.close();
     }
@@ -314,5 +349,15 @@ test.describe.serial(`multilang install — ${LOCALE}`, () => {
 
     expect(dashPositive, `dashboard should show ${LOCALE} fingerprint`).toBeTruthy();
     expect(dashNegative, `dashboard should NOT contain wrong-locale leakage`).toBeFalsy();
+    await checkScreen(page, 'dashboard');
   });
+
+  for (const path of ['books', 'books/create', 'authors', 'publishers', 'genres', 'series', 'placement', 'loans', 'reservations', 'desk', 'users', 'suppliers', 'reviews', 'statistics', 'calendar', 'inventory', 'settings', 'themes', 'plugins', 'languages', 'updates']) {
+    test(`Admin screen ${path} in ${LOCALE}`, async () => {
+      test.skip(!appReady, 'Install did not complete');
+      const answer = await page.goto(`${BASE}/admin/${path}`);
+      expect(answer?.status()).toBe(200);
+      await checkScreen(page, `admin-${path.replace('/', '-')}`);
+    });
+  }
 });

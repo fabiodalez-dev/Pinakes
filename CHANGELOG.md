@@ -16,7 +16,7 @@ The first 1.0 release. It brings a private reading journal, a shelf view, ISBNs 
 - Open the desk from the dashboard to search by borrower card, inventory number or ISBN. Filter circulation and location queues by branch, filter copies by shelf, level and location prefix, compare related records for duplicate candidates, review missing descriptions and covers, and inspect system status as an administrator.
 - Preview and apply editable lending presets for home, school, associations and libraries. Values stay in the form until saved. Catalogue-only mode remains a separate explicit choice.
 - Count loans on handover, exclude unfulfilled requests and show twelve calendar months including empty months (#592, #593).
-- Suggest a location on a shelf that still has a free position (#598), and show the same position number that is filled in the form (#600).
+- Suggest a location on a shelf that still has a free position (#598), and show the same position number that is filled in the form (#600). Two books can no longer take the same position (#602): a number typed by hand that another book has is refused, naming that book, and a suggested number taken in the meantime becomes the next free one. Books that already share a number can still be edited.
 - Edit specialist fields for eight material profiles and exchange them in the staff CSV. The public record omits serial numbers. Publishers can have a public description and logo.
 - Compare a series with Open Library, record staff decisions and prefill a wanted title when Desiderata is active. Coverage varies by series and edition. Missing matches require review.
 - Resume bulk enrichment after reloading the page and download a report. Manual and scheduled passes share a lock. Concurrent requests return HTTP 409. The separate staff cover sync endpoint now processes up to five lookups per request. Pass `next_after` as the `after` query parameter until it returns null, including after an empty batch. A lookup cannot replace data entered while the provider was responding. A client that never sends `after` goes on from where its previous call stopped.
@@ -24,11 +24,12 @@ The first 1.0 release. It brings a private reading journal, a shelf view, ISBNs 
 
 ### Integrations and maintenance
 
-- Optional OpenID Connect sign-in (#98), Danish DBC lookup with institutional access (#52), and SRU setup guidance for QNAP (#57). Search settings by section.
-- Add a Russian installer, routes and initial content with a partial dictionary contributed by [perchik08](https://github.com/perchik08/Pinakes/tree/bf6e21983c4261ce7ef12f77b68f4b4320a0dca8) (#476). Some strings use English pending translation.
+- Optional OpenID Connect sign-in (#98), Danish DBC lookup by ISBN with institutional access (#52), and SRU setup guidance for QNAP (#57). Search settings by section.
+- Add Russian: installer, routes, initial content, e-mails and the whole interface (#476). It starts from the dictionary contributed by [perchik08](https://github.com/perchik08/Pinakes/tree/bf6e21983c4261ce7ef12f77b68f4b4320a0dca8); the missing strings were translated and the existing ones revised with an AI model, and no native speaker has reviewed them yet. Corrections are welcome.
 - Include import and export fixes (#571, #588), author filtering (#572), session configuration cleanup (#573), scraper and cover changes (#574, #589), the selector parser update (#570), Carbon 3.17.0, PHPMailer 7.5.3 and html5 2.14.0, which fixes GHSA-qx53-78cf-2vg2 (#604).
 - GoodLib links to the Internet Archive instead of Anna's Archive, which has closed (#562). The new link is off until an administrator turns it on.
 - Archives 1.5.3: a MARCXML export imported again gives back the tree, the dates, the locations and the unpublished flag. Bulk exports no longer stop at 1000 units (#588).
+- The installer's list of requirements follows the chosen language. Counters agree with every number, and “Name” of a shelf, a genre or a publisher is no longer translated as a person's first name.
 - The updates page works on hosts that disable `disk_free_space()` (#601).
 
 ### Upgrade

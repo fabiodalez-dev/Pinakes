@@ -136,7 +136,7 @@ unset($workspaceHeader);
                 <th class="text-center">
                   <input type="checkbox" id="select-all" class="w-4 h-4 rounded border-gray-300 text-gray-800 focus:ring-gray-500 cursor-pointer" />
                 </th>
-                <th><?= __("Nome") ?></th>
+                <th><?= __('Nome [cosa]') ?></th>
                 <th><?= __("Sito Web") ?></th>
                 <th><?= __("Indirizzo") ?></th>
                 <th><?= __("N. Libri") ?></th>
@@ -239,7 +239,9 @@ document.addEventListener('DOMContentLoaded', function() {
         return d;
       },
       dataSrc: function(json) {
-        document.getElementById('total-badge').textContent = (json.recordsFiltered || 0).toLocaleString() + ' ' + <?= json_encode(__("editori"), JSON_HEX_TAG) ?>;
+        const total = json.recordsFiltered || 0;
+        const forms = <?= json_encode(plural_forms('editore', 'editori'), JSON_HEX_TAG) ?>;
+        document.getElementById('total-badge').textContent = total.toLocaleString() + ' ' + forms[new Intl.PluralRules(<?= json_encode(str_replace('_', '-', \App\Support\I18n::getLocale()), JSON_HEX_TAG) ?>).select(total)];
         return json.data;
       }
     },
@@ -636,7 +638,7 @@ document.addEventListener('DOMContentLoaded', function() {
       }
 
       // Generate CSV from server data
-      let csvContent = <?= json_encode(__("Nome") . "," . __("Sito Web") . "," . __("Indirizzo") . "," . __("N. Libri") . "\n", JSON_HEX_TAG) ?>;
+      let csvContent = <?= json_encode(__('Nome [cosa]') . "," . __("Sito Web") . "," . __("Indirizzo") . "," . __("N. Libri") . "\n", JSON_HEX_TAG) ?>;
       result.data.forEach(row => {
         const nome = (row.nome || '').replace(/"/g, '""');
         const sito = (row.sito_web || '').replace(/"/g, '""');

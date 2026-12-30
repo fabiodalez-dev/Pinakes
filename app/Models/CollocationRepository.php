@@ -118,30 +118,28 @@ class CollocationRepository
         return $max + 1;
     }
 
+    /**
+     * The book that has a position number on a shelf level, if any.
+     *
+     * @return array{id: int, titolo: string}|null
+     */
+    public function bookAtPosition(int $scaffaleId, int $mensolaId, int $progressiva, ?int $excludeBookId = null): ?array
+    {
+        $exclude = max(0, (int) $excludeBookId);
+        $stmt = $this->db->prepare('SELECT id, titolo FROM libri WHERE scaffale_id = ? AND mensola_id = ? AND posizione_progressiva = ? AND id <> ? AND deleted_at IS NULL ORDER BY id LIMIT 1');
+        if (!$stmt) {
+            throw new \RuntimeException('Unable to read the position on the shelf');
+        }
+        $stmt->bind_param('iiii', $scaffaleId, $mensolaId, $progressiva, $exclude);
+        $stmt->execute();
+        $row = $stmt->get_result()->fetch_assoc();
+        $stmt->close();
+        return $row ? ['id' => (int) $row['id'], 'titolo' => (string) $row['titolo']] : null;
+    }
+
     public function isProgressivaOccupied(int $scaffaleId, int $mensolaId, int $progressiva, ?int $excludeBookId = null): bool
     {
-        $sql = 'SELECT id FROM libri WHERE scaffale_id = ? AND mensola_id = ? AND posizione_progressiva = ? AND deleted_at IS NULL';
-        $types = 'iii';
-        $params = [$scaffaleId, $mensolaId, $progressiva];
-
-        if ($excludeBookId !== null && $excludeBookId > 0) {
-            $sql .= ' AND id <> ?';
-            $types .= 'i';
-            $params[] = $excludeBookId;
-        }
-
-        $sql .= ' LIMIT 1';
-
-        $stmt = $this->db->prepare($sql);
-        if (!$stmt) {
-            return false;
-        }
-
-        $stmt->bind_param($types, ...$params);
-        $stmt->execute();
-        $res = $stmt->get_result();
-        $row = $res ? $res->fetch_assoc() : null;
-        return !empty($row);
+        return $this->bookAtPosition($scaffaleId, $mensolaId, $progressiva, $excludeBookId) !== null;
     }
 
     /**

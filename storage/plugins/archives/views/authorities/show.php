@@ -178,7 +178,7 @@ unset($workspaceHeader);
                                 </span>
                             <?php endif; ?>
                             <span class="text-xs text-gray-500">
-                                <?= (int) ($a['book_count'] ?? 0) ?> <?= __("libri") ?>
+                                <?= (int) ($a['book_count'] ?? 0) ?> <?= __n('libro', 'libri', (int) ($a['book_count'] ?? 0)) ?>
                             </span>
                         </div>
                         <?php $unlinkAutoreId = 'archivesUnlinkAutore_' . $id . '_' . $aid; ?>

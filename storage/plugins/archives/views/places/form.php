@@ -79,7 +79,7 @@ unset($workspaceHeader);
 
         <div>
             <label for="name" class="form-label">
-                <?= __('Nome') ?> <span class="text-red-500">*</span>
+                <?= __('Nome [cosa]') ?> <span class="text-red-500">*</span>
             </label>
             <input type="text" id="name" name="name" required maxlength="500"
                    value="<?= $val('name') ?>"
