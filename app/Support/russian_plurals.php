@@ -4,6 +4,7 @@ declare(strict_types=1);
 // Singular, paucal and plural forms for the Russian interface.
 return [
     'libro' => ['книга', 'книги', 'книг'],
+    'utente' => ['пользователь', 'пользователя', 'пользователей'],
     'pagina' => ['страница', 'страницы', 'страниц'],
     '%d book' => ['%d книга', '%d книги', '%d книг'],
     '%d autore' => ['%d автор', '%d автора', '%d авторов'],

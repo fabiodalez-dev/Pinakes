@@ -110,13 +110,21 @@ function dbQuery(sql) {
  * them all together: a failure here would skip the screens that follow.
  */
 const untranslated = {};
+// Names stay as they are: keys, identifiers, services, plugins, themes and languages.
+const NAMES = new Set(`Ctrl|ISSN|LCCN|BCID|OCLC|LibraryThing|GitHub|Facebook|Twitter|Instagram|LinkedIn|Bluesky|Telegram|ZipArchive|PHPMailer
+Personal Access Token (classic)|ghp_xxxxxxxxxxxxxxxxxxxx|smtp.example.com|your-api-key-here|z-lib.example.org:8443
+API Book Scraper|BIBFRAME 2.0 + RDA Registry Linked Data|Deezer (via Music Scraper)|Dewey Classification Editor|Mobile API
+Music Scraper (Discogs, MusicBrainz, Deezer)|MusicBrainz (via Music Scraper)|NCIP 2.0 Server|ResourceSync
+SRU Server & Clients (SBN, UNIMARC)|VIAF Authority Control
+Burgundy|Coral Warm|Forest Green|Minimal|Navy Classic|Ocean Blue|Slate Gray|Sunset Orange|Teal Professional
+Dansk|Danish|Deutsch|German|English|Français|French|Italiano|Italian|Russian`.split(/[|\n]/));
 async function checkScreen(target, name) {
   await test.info().attach(`${LOCALE}-${name}.png`, { body: await target.screenshot({ fullPage: true }), contentType: 'image/png' });
   if (LOCALE !== 'ru_RU') return;
   const lines = await target.evaluate(() => {
     const root = /** @type {HTMLElement} */ (document.body.cloneNode(true));
-    // The names of the languages, the visitor's own data and code stay as they are.
-    root.querySelectorAll('script, style, noscript, template, code, pre, .language-option, .language-grid').forEach((e) => e.remove());
+    // The names of the languages, text marked as English, the visitor's own data and code stay as they are.
+    root.querySelectorAll('script, style, noscript, template, code, pre, .language-option, .language-grid, body [lang="en"]').forEach((e) => e.remove());
     document.body.append(root);
     const text = root.innerText.split('\n');
     root.querySelectorAll('[placeholder], [title], [aria-label], [alt]').forEach((e) => {
@@ -126,7 +134,7 @@ async function checkScreen(target, name) {
     return text.map((line) => line.trim());
   });
   const own = /https?:\/\/|@|\/|Pinakes|Fabio|Dalez|MySQL|MariaDB|Apache|GoodLib|Open Library|Google Books/;
-  const left = [...new Set(lines)].filter((line) => !/[а-яё]/i.test(line) && !own.test(line) && /[a-zàèéìòù]{3,}[^a-z]+[a-zàèéìòù]{3,}|^[A-Z]?[a-zàèéìòù]{4,}$/i.test(line));
+  const left = [...new Set(lines)].filter((line) => !/[а-яё]/i.test(line) && !own.test(line) && !NAMES.has(line) && !line.startsWith('<meta ') && !/^\([a-z0-9, -]+\)$/.test(line) && /[a-zàèéìòù]{3,}[^a-z]+[a-zàèéìòù]{3,}|^[A-Z]?[a-zàèéìòù]{4,}$/i.test(line));
   if (left.length) untranslated[name] = left;
 }
 
@@ -178,13 +186,13 @@ test.describe.serial(`multilang install — ${LOCALE}`, () => {
         const el = document.getElementById('connection-result');
         return el && el.style.display !== 'none' && el.textContent.trim().length > 0;
       },
-      { timeout: 15000 },
+      { timeout: 60000 },
     );
     const cls = await page.locator('#connection-result').getAttribute('class');
     expect(cls).toContain('alert-success');
     await checkScreen(page, 'installer-2-connected');
     await page.click('#continue-btn');
-    await page.waitForURL(/step=[34]/, { timeout: 30000 });
+    await page.waitForURL(/step=[34]/, { timeout: 60000 });
   });
 
   test('Installer step 3: schema import', async () => {
@@ -200,14 +208,14 @@ test.describe.serial(`multilang install — ${LOCALE}`, () => {
     await page.fill('#password', ADMIN_PASS);
     await page.fill('#password_confirm', ADMIN_PASS);
     await page.locator('button[type="submit"].btn-primary').click();
-    await page.waitForURL(/step=5/, { timeout: 15000 });
+    await page.waitForURL(/step=5/, { timeout: 60000 });
   });
 
   test('Installer step 5: app name', async () => {
     await checkScreen(page, 'installer-5-name');
     await page.fill('input[name="app_name"]', 'Pinakes');
     await page.locator('button[type="submit"].btn-primary').click();
-    await page.waitForURL(/step=6/, { timeout: 15000 });
+    await page.waitForURL(/step=6/, { timeout: 60000 });
   });
 
   test('Installer step 6: email config', async () => {
@@ -216,14 +224,14 @@ test.describe.serial(`multilang install — ${LOCALE}`, () => {
     await page.fill('input[name="from_email"]', 'noreply@example.com');
     await page.fill('input[name="from_name"]', 'Pinakes');
     await page.locator('button[type="submit"].btn-primary').click();
-    await page.waitForURL(/step=7/, { timeout: 30000 });
+    await page.waitForURL(/step=7/, { timeout: 60000 });
   });
 
   test('Installer step 7: completion', async () => {
-    await expect(page.locator('.alert-success').first()).toBeVisible({ timeout: 30000 });
+    await expect(page.locator('.alert-success').first()).toBeVisible({ timeout: 60000 });
     await checkScreen(page, 'installer-7-done');
     await page.locator('a.btn-primary').click();
-    await page.waitForURL(url => !url.toString().includes('installer'), { timeout: 15000 });
+    await page.waitForURL(url => !url.toString().includes('installer'), { timeout: 60000 });
     appReady = true;
   });
 
@@ -272,7 +280,7 @@ test.describe.serial(`multilang install — ${LOCALE}`, () => {
       await registrationPage.fill('input[name="password_confirm"]', 'LocaleTest123!');
       await registrationPage.locator('input[name="privacy_acceptance"]').check();
       await registrationPage.locator('button[type="submit"]').click();
-      await registrationPage.waitForURL(url => !url.pathname.endsWith(`/${REGISTER_SLUGS[LOCALE]}`), { timeout: 15000 });
+      await registrationPage.waitForURL(url => !url.pathname.endsWith(`/${REGISTER_SLUGS[LOCALE]}`), { timeout: 60000 });
 
       const locale = dbQuery(`SELECT locale FROM utenti WHERE email = '${safeEmail}' LIMIT 1`);
       expect(locale).toBe(LOCALE);

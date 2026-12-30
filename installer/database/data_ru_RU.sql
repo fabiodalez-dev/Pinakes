@@ -167,7 +167,7 @@ INSERT INTO `generi` VALUES (160,'Трагедия',NULL,'2025-10-20 16:20:00','
 INSERT INTO `generi` VALUES (161,'Комедия',NULL,'2025-10-20 16:20:00','2025-10-20 16:20:00',10);
 INSERT INTO `generi` VALUES (162,'Драма',NULL,'2025-10-20 16:20:00','2025-10-20 16:20:00',10);
 INSERT INTO `generi` VALUES (163,'Мелодрама',NULL,'2025-10-20 16:20:00','2025-10-20 16:20:00',10);
-INSERT INTO `generi` VALUES (164,'Commedia dell',NULL,'2025-10-20 16:20:00','2025-10-20 16:20:00',10);
+INSERT INTO `generi` VALUES (164,'Комедия дель арте',NULL,'2025-10-20 16:20:00','2025-10-20 16:20:00',10);
 INSERT INTO `generi` VALUES (165,'Фарс',NULL,'2025-10-20 16:20:00','2025-10-20 16:20:00',10);
 INSERT INTO `generi` VALUES (166,'Скетч',NULL,'2025-10-20 16:20:00','2025-10-20 16:20:00',10);
 INSERT INTO `generi` VALUES (167,'Прозаический мим',NULL,'2025-10-20 16:20:00','2025-10-20 16:20:00',10);
@@ -399,7 +399,7 @@ INSERT INTO `languages` (`code`, `name`, `native_name`, `flag_emoji`, `is_defaul
 ('de_DE', 'German', 'Deutsch', '🇩🇪', 0, 1, 'locale/de_DE.json', 4653, 4653, 100.00),
 ('fr_FR', 'French', 'Français', '🇫🇷', 0, 1, 'locale/fr_FR.json', 4993, 4993, 100.00),
 ('da_DK', 'Danish', 'Dansk', '🇩🇰', 0, 1, 'locale/da_DK.json', 6579, 6579, 100.00),
-('ru_RU', 'Russian', 'Русский', '🇷🇺', 1, 1, 'locale/ru_RU.json', 9739, 9739, 100.00)
+('ru_RU', 'Russian', 'Русский', '🇷🇺', 1, 1, 'locale/ru_RU.json', 9762, 9762, 100.00)
 ON DUPLICATE KEY UPDATE name = VALUES(name), native_name = VALUES(native_name), flag_emoji = VALUES(flag_emoji), translation_file = VALUES(translation_file), total_keys = VALUES(total_keys), translated_keys = VALUES(translated_keys), completion_percentage = VALUES(completion_percentage), is_active = VALUES(is_active), is_default = VALUES(is_default);
 
 -- Home content in Russian
@@ -410,7 +410,7 @@ INSERT INTO `home_content` (section_key, title, subtitle, content, button_text, 
 ('feature_2', 'Полная каталогизация', 'Импортируйте данные по ISBN, организуйте по категориям, печатайте этикетки и отслеживайте каждый физический экземпляр', 'fas fa-book', NULL, NULL, 1, 2, NOW(), NOW()),
 ('feature_3', 'Система выдач', 'Управляйте выдачами, сроками, продлениями и автоматическими email-уведомлениями для читателей и сотрудников', 'fas fa-exchange-alt', NULL, NULL, 1, 3, NOW(), NOW()),
 ('feature_4', 'Open Source и бесплатно', '100% свободное ПО без лицензионных платежей. Настраивайте и вносите вклад в проект Pinakes', 'fas fa-code-branch', NULL, NULL, 1, 4, NOW(), NOW()),
-('text_content', 'Πίνακες (Pinakes) - "The Tablets"', NULL, '<p>The name <strong>Pinakes</strong> comes from ancient Greek <em>πίνακες</em> (pinakes), meaning "tablets" or "tables". It honors <strong>Callimachus of Cyrene</strong> (305-240 BC) who around 245 BC created the first systematic library catalog in history for the Library of Alexandria: the <em>Πίνακες τῶν ἐν πάσῃ παιδείᾳ διαλαμψάντων καὶ ὧν συνέγραψαν</em> ("Tablets of those who distinguished themselves in every field of knowledge and their works").</p><p>This monumental work, composed of 120 scrolls, systematically organized over 120,000 papyrus scrolls in the library. Although the original <em>Pinakes</em> have been lost, their cataloging method has profoundly influenced modern library science.</p><p>This project continues that millenary tradition of <strong>2,268 years</strong> bringing the same principles of organization and accessibility of knowledge into the digital age.</p>', NULL, NULL, 1, 4, NOW(), NOW()),
+('text_content', 'Πίνακες (Pinakes) — «Таблицы»', NULL, '<p>Название <strong>Pinakes</strong> происходит от древнегреческого <em>πίνακες</em> (пинакес) — «таблицы», «таблички». Оно дано в честь <strong>Каллимаха из Кирены</strong> (305–240 гг. до н. э.), который около 245 г. до н. э. создал для Александрийской библиотеки первый в истории систематический библиотечный каталог: <em>Πίνακες τῶν ἐν πάσῃ παιδείᾳ διαλαμψάντων καὶ ὧν συνέγραψαν</em> («Таблицы тех, кто прославился во всех областях знания, и того, что они написали»).</p><p>Этот грандиозный труд из 120 свитков систематизировал более 120 000 папирусных свитков библиотеки. Сами <em>Pinakes</em> утрачены, но их метод каталогизации глубоко повлиял на современное библиотечное дело.</p><p>Наш проект продолжает эту традицию, которой уже <strong>2268 лет</strong>, и переносит те же принципы упорядоченности и доступности знаний в цифровую эпоху.</p>', NULL, NULL, 1, 4, NOW(), NOW()),
 ('latest_books_title', 'Новые поступления', 'Откройте для себя последние добавления в каталог', NULL, NULL, NULL, 1, 5, NOW(), NOW()),
 ('genre_carousel', 'Изучите основные жанры', 'Познакомьтесь с тематическими корнями и вдохновитесь доступными названиями.', NULL, NULL, NULL, 1, 6, NOW(), NOW()),
 ('events', 'Ближайшие мероприятия', 'Присоединяйтесь к нашим следующим встречам', NULL, NULL, NULL, 1, 7, NOW(), NOW()),

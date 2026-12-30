@@ -836,7 +836,9 @@ document.addEventListener('DOMContentLoaded', function() {
         };
       },
       dataSrc: function(json) {
-        document.getElementById('total-count').textContent = (json.recordsTotal || 0).toLocaleString() + ' ' + window.__('libri');
+        const total = json.recordsTotal || 0;
+        const forms = <?= json_encode(plural_forms('libro', 'libri'), JSON_HEX_TAG) ?>;
+        document.getElementById('total-count').textContent = total.toLocaleString() + ' ' + forms[new Intl.PluralRules(<?= json_encode(str_replace('_', '-', \App\Support\I18n::getLocale()), JSON_HEX_TAG) ?>).select(total)];
         // Filter out any null/undefined rows to prevent render errors
         const rows = Array.isArray(json?.data) ? json.data : [];
         const safeData = rows.filter(row => row != null);

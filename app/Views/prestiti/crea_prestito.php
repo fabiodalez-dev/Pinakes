@@ -672,7 +672,7 @@ unset($workspaceHeader);
 
       // Get locale for flatpickr (all shipped UI languages, not just it/en — #281)
       const _lang = (document.documentElement.lang || '').slice(0, 2).toLowerCase();
-      const appLocale = ['it', 'en', 'de', 'fr', 'da'].indexOf(_lang) !== -1 ? _lang : 'en';
+      const appLocale = ['it', 'en', 'de', 'fr', 'da', 'ru'].indexOf(_lang) !== -1 ? _lang : 'en';
       const isItalian = appLocale !== 'en'; // day-first display for every European language
       const localeObj = window.flatpickrLocales ? window.flatpickrLocales[appLocale] : null;
 

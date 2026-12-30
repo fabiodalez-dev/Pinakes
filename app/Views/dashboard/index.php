@@ -960,6 +960,7 @@ document.addEventListener('DOMContentLoaded', function() {
         const calendar = new FullCalendar.Calendar(calendarEl, {
             initialView: isMobile ? 'listWeek' : 'dayGridMonth',
             locale: '<?= strtolower(substr(\App\Support\I18n::getLocale(), 0, 2)) ?>',
+            firstDay: <?= str_starts_with(\App\Support\I18n::getLocale(), 'en') ? 0 : 1 ?>,
             // Responsive toolbar: simpler on mobile
             headerToolbar: isMobile ? {
                 left: 'prev,next',

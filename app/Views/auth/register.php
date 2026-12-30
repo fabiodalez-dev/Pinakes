@@ -307,7 +307,7 @@ $registerRoute = route_path('register');
         <div class="auth-grid">
           <div>
             <label for="password" class="auth-label">
-              Password
+              <?= __('Password') ?>
             </label>
             <input
               type="password"
@@ -324,7 +324,7 @@ $registerRoute = route_path('register');
 
           <div>
             <label for="password_confirm" class="auth-label">
-              Conferma Password
+              <?= __('Conferma Password') ?>
             </label>
             <input
               type="password"

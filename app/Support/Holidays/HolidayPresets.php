@@ -67,6 +67,7 @@ final class HolidayPresets
             'de' => 'DE',
             'fr' => 'FR',
             'da' => 'DK',
+            'ru' => 'RU',
             default => 'IT',
         };
     }

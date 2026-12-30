@@ -203,6 +203,7 @@ document.addEventListener('DOMContentLoaded', function() {
      convert_urls: false,
      base_url: <?= json_encode(assetUrl('tinymce'), JSON_HEX_TAG | JSON_HEX_AMP) ?>,
      suffix: '.min',
+     language: <?= json_encode(tinymce_language(), JSON_HEX_TAG) ?>,
      model: 'dom',
      license_key: 'gpl',
      height: 500,

@@ -4741,6 +4741,7 @@ function initBookTinyMCE() {
         convert_urls: false,
         base_url: TINYMCE_BASE,
         suffix: '.min',
+        language: <?= json_encode(tinymce_language(), JSON_HEX_TAG) ?>,
         model: 'dom',
         license_key: 'gpl',
         height: 360,

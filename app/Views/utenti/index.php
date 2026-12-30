@@ -62,7 +62,7 @@ ob_start();
 
         <li aria-current="page">
 
-            Utenti
+            <?= __('Utenti') ?>
 
         </li>
       </ol>
@@ -355,7 +355,6 @@ unset($workspaceHeader);
 <script<?= csp_nonce_attr() ?>>
 // i18n translations for JavaScript
 const i18nTranslations = <?= json_encode([
-    'utenti' => __("utenti"),
     'Mostra filtri' => __("Mostra filtri"),
     'Nascondi filtri' => __("Nascondi filtri"),
     'Filtri cancellati' => __("Filtri cancellati"),
@@ -399,6 +398,8 @@ document.addEventListener('DOMContentLoaded', function() {
   const i18nEdit = <?= json_encode(htmlspecialchars(__("Modifica"), ENT_QUOTES, 'UTF-8'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
   const i18nDelete = <?= json_encode(htmlspecialchars(__("Elimina"), ENT_QUOTES, 'UTF-8'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
   // Only administrators may delete accounts (UsersController::delete refuses everyone else).
+  const roleLabels = <?= json_encode(['admin' => __('Amministratore'), 'staff' => __('Staff'), 'premium' => __('Premium'), 'standard' => __('Standard')], JSON_HEX_TAG) ?>;
+  const statusLabels = <?= json_encode(['attivo' => __('Attivo'), 'sospeso' => __('Sospeso'), 'scaduto' => __('Scaduto')], JSON_HEX_TAG) ?>;
   const canDeleteUsers = <?= json_encode(($_SESSION['user']['tipo_utente'] ?? '') === 'admin') ?>;
   const i18nSelect = <?= json_encode(__("Seleziona"), JSON_HEX_TAG) ?>;
   // Selection for the bulk card print, kept across pages of the server-side table.
@@ -429,7 +430,8 @@ document.addEventListener('DOMContentLoaded', function() {
       dataSrc: function(json) {
         // Update total count
         const totalCount = json.recordsTotal || 0;
-        $('#total-count').text(totalCount.toLocaleString() + ' ' + __('utenti'));
+        const forms = <?= json_encode(plural_forms('utente', 'utenti'), JSON_HEX_TAG) ?>;
+        $('#total-count').text(totalCount.toLocaleString() + ' ' + forms[new Intl.PluralRules(<?= json_encode(str_replace('_', '-', \App\Support\I18n::getLocale()), JSON_HEX_TAG) ?>).select(totalCount)]);
         return json.data;
       }
     },
@@ -504,7 +506,7 @@ document.addEventListener('DOMContentLoaded', function() {
           const iconClass = roleIcon[data] || 'fas fa-user';
           return `<span class="px-2 py-1 rounded-full text-xs font-medium ${colorClass} inline-flex items-center gap-1">
             <i class="${iconClass}"></i>
-            ${escapeHtml(row.ruolo_personalizzato || data) || 'N/D'}
+            ${escapeHtml(row.ruolo_personalizzato || roleLabels[data] || data) || 'N/D'}
           </span>`;
         }
       },
@@ -525,7 +527,7 @@ document.addEventListener('DOMContentLoaded', function() {
           const iconClass = statusIcon[data] || 'fas fa-question-circle';
           return `<span class="px-2 py-1 rounded-full text-xs font-medium ${colorClass} inline-flex items-center gap-1">
             <i class="${iconClass}"></i>
-            ${escapeHtml(data) || 'N/D'}
+            ${escapeHtml(statusLabels[data] || data) || 'N/D'}
           </span>`;
         }
       },

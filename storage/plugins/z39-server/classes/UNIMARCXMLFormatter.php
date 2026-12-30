@@ -80,6 +80,7 @@ class UNIMARCXMLFormatter extends RecordFormatter
             'de' => 'ger',
             'fr' => 'fre',
             'da' => 'dan',
+            'ru' => 'rus',
             default => 'und',
         };
         $country = match ($installLanguage) {
@@ -88,6 +89,7 @@ class UNIMARCXMLFormatter extends RecordFormatter
             'de' => 'DE',
             'fr' => 'FR',
             'da' => 'DK',
+            'ru' => 'RU',
             default => 'XX', // UNIMARC "unknown country"
         };
         $year     = (string) ($record['anno_pubblicazione'] ?? '');

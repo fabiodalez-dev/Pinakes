@@ -42,6 +42,7 @@ class BibframeLinkedDataPlugin
     private const MARC_LANGUAGES = [
         'it' => 'ita', 'en' => 'eng', 'de' => 'ger', 'fr' => 'fre', 'es' => 'spa',
         'da' => 'dan', 'pt' => 'por', 'nl' => 'dut', 'sv' => 'swe', 'la' => 'lat',
+        'ru' => 'rus',
     ];
 
     public function setPluginId(int $pluginId): void
@@ -1010,8 +1011,10 @@ class BibframeLinkedDataPlugin
             'olandese' => 'nl', 'nederlands' => 'nl', 'dutch' => 'nl',
             'svedese'  => 'sv', 'svenska' => 'sv', 'swedish' => 'sv',
             'latino'   => 'la', 'latin' => 'la',
+            'russo'    => 'ru', 'русский' => 'ru', 'russian' => 'ru',
             'ita' => 'it', 'eng' => 'en', 'fre' => 'fr', 'fra' => 'fr', 'ger' => 'de', 'deu' => 'de',
             'spa' => 'es', 'dan' => 'da', 'por' => 'pt', 'dut' => 'nl', 'nld' => 'nl', 'swe' => 'sv', 'lat' => 'la',
+            'rus' => 'ru',
         ];
         if (isset($map[$lingua])) {
             return $map[$lingua];

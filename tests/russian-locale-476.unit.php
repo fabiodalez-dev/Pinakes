@@ -55,4 +55,22 @@ foreach (["'cookie_banner_language', 'ru'", "'cookie_banner_country', 'RU'", "'/
         throw new RuntimeException("Missing installer value $item");
     }
 }
+// Plugin names and descriptions come from plugin.json, where no __() literal shows them to ci-check-locales.
+foreach (glob(dirname(__DIR__) . '/storage/plugins/*/plugin.json') ?: [] as $manifest) {
+    $description = json_decode((string) file_get_contents($manifest), true)['description'] ?? '';
+    foreach (['en_US', 'de_DE', 'fr_FR', 'da_DK', 'ru_RU'] as $locale) {
+        $catalogue = json_decode((string) file_get_contents(dirname(__DIR__) . "/locale/$locale.json"), true);
+        if (($catalogue[$description] ?? $description) === $description) {
+            throw new RuntimeException("Plugin description without a $locale translation: $manifest");
+        }
+    }
+}
+// A language the editor asks for must be on disk, or TinyMCE stays in English.
+foreach (['it_IT', 'de_DE', 'fr_FR', 'da_DK', 'ru_RU'] as $locale) {
+    App\Support\I18n::setLocale($locale);
+    $code = tinymce_language();
+    if (!str_contains((string) file_get_contents(dirname(__DIR__) . "/public/assets/tinymce/langs/$code.js"), "addI18n(\"$code\"")) {
+        throw new RuntimeException("No TinyMCE language pack for $locale");
+    }
+}
 echo "Russian catalogue, number forms, mail and installer passed\n";

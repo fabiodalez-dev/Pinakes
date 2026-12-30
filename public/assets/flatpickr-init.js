@@ -17,7 +17,7 @@
     // and everything else fell through to Italian (#281): a German/French/
     // Danish install got an Italian calendar. Now every shipped UI language is
     // mapped, and the fallback is the neutral English rather than Italian.
-    const SUPPORTED = ['it', 'en', 'de', 'fr', 'da'];
+    const SUPPORTED = ['it', 'en', 'de', 'fr', 'da', 'ru'];
     const pick = (raw) => {
       const p = (raw || '').slice(0, 2).toLowerCase();
       return SUPPORTED.indexOf(p) !== -1 ? p : null;

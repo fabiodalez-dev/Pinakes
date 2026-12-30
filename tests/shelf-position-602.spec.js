@@ -1,8 +1,10 @@
 // @ts-check
 /** The position field of the book form, when another book takes the number (#602). */
-const { test, expect } = require('@playwright/test');
+const { test, expect: base } = require('@playwright/test');
 const { dbQuery } = require('./helpers/plugin-activation');
 
+// The book form is heavy: a throttled local run needs more than the usual wait.
+const expect = base.configure({ timeout: 60_000 });
 const BASE = process.env.E2E_BASE_URL || process.env.APP_URL || 'http://localhost:8081';
 const RUN = Date.now().toString(36).slice(-6).toUpperCase();
 const TITLE = `ZZ Position ${RUN}`;
@@ -39,10 +41,11 @@ test('a suggested number moves on, a typed one is refused and the form keeps wha
     await page.goto(`${BASE}/admin/books/create`);
     await page.fill('#titolo', title);
     await page.selectOption('#scaffale_id', String(shelf));
-    await page.selectOption('#mensola_id', String(level));
+    await page.selectOption('#mensola_select', String(level));
   };
   const save = async () => {
     await page.locator('#bookForm button[type="submit"]').first().click();
+    await expect(page.locator('.swal2-popup.swal2-icon-question')).toBeVisible();
     await page.locator('.swal2-confirm').click();
   };
 
@@ -59,6 +62,7 @@ test('a suggested number moves on, a typed one is refused and the form keeps wha
   await expect(page.locator('.swal2-popup')).toContainText(`${TITLE} faster`);
   expect(position(`${TITLE} typed`)).toBe('');
   await page.locator('.swal2-confirm').click();
+  await expect(page.locator('.swal2-popup')).toHaveCount(0);
   await expect(page.locator('#titolo')).toHaveValue(`${TITLE} typed`);
   await field.fill('7');
   await save();
