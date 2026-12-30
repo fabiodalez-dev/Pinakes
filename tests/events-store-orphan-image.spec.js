@@ -78,15 +78,18 @@ test.describe.serial('An event the server refuses leaves no image behind', () =>
   });
 
   test.afterAll(() => {
-    // Scoped cleanup: the control event and the file it owns.
-    try {
-      const image = db(`SELECT featured_image FROM events WHERE title LIKE 'ZZORPHAN ${RUN_ID}%'`);
-      for (const rel of image.split('\n').filter(Boolean)) {
-        const name = path.basename(rel);
-        if (rel.startsWith('/uploads/events/') && name.startsWith('event_')) fs.rmSync(path.join(UPLOADS, name), { force: true });
-      }
-      db(`DELETE FROM events WHERE title LIKE 'ZZORPHAN ${RUN_ID}%'`);
-    } catch (e) { console.error('Scoped cleanup failed:', e.message); }
+    // Scoped cleanup: the control event and the file it owns. The rows go
+    // first: the web server owns the file, so in CI removing it can be refused,
+    // and an event left behind shows up in the sitemap other specs read.
+    const images = db(`SELECT COALESCE(featured_image, '') FROM events WHERE title LIKE 'ZZORPHAN ${RUN_ID}%'`);
+    db(`DELETE FROM events WHERE title LIKE 'ZZORPHAN ${RUN_ID}%'`);
+    for (const rel of images.split('\n').filter(Boolean)) {
+      const name = path.basename(rel);
+      if (!rel.startsWith('/uploads/events/') || !name.startsWith('event_')) continue;
+      try {
+        fs.rmSync(path.join(UPLOADS, name), { force: true });
+      } catch (e) { console.warn(`Test image not removed: ${e.message}`); }
+    }
   });
 
   test('an out-of-range time is refused and its image is removed', async ({ page }) => {
