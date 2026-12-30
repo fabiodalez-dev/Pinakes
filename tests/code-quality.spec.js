@@ -236,7 +236,10 @@ test.describe.serial('Code Quality — 15 static analysis tests', () => {
         const releaseScript = fs.readFileSync(path.join(ROOT, 'scripts', 'create-release.sh'), 'utf-8');
         expect(releaseScript, 'release entry point must delegate source validation to the CI policy')
             .toContain('bash scripts/ci-verify-release-source.sh');
-        const auditAt = releaseScript.indexOf('bash scripts/ci-npm-audit.sh');
+        const composerAt = releaseScript.indexOf('composer audit --locked --no-dev');
+        expect(composerAt).toBeGreaterThan(-1);
+        const auditAt = releaseScript.indexOf('REQUIRE_NPM_AUDIT=1 bash scripts/ci-npm-audit.sh');
+        expect(auditAt).toBeGreaterThan(composerAt);
         const tagAt = releaseScript.indexOf('git tag -a');
         expect(auditAt, 'release entry point must audit npm dependencies').toBeGreaterThan(-1);
         expect(tagAt, 'dependencies must be audited before the immutable tag exists').toBeGreaterThan(auditAt);

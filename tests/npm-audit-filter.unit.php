@@ -120,6 +120,17 @@ try {
     exec('PATH=' . escapeshellarg($bin) . ':"$PATH" bash ' . escapeshellarg($root . '/scripts/ci-npm-audit.sh') . ' ' . escapeshellarg($tmp) . ' 2>&1', $auditOut, $auditCode);
     $auditText = implode("\n", $auditOut);
     check($auditCode === 1 && str_contains($auditText, 'JSON audit needed to apply waivers was unreadable') && !str_contains($auditText, 'vulnerabilities found'), 'an unreadable JSON audit fails as a transport problem, not as a vulnerability');
+    file_put_contents("{$bin}/npm", "#!/bin/sh\necho E503\nexit 1\n");
+    file_put_contents("{$bin}/sleep", "#!/bin/sh\nexit 0\n");
+    chmod("{$bin}/sleep", 0755);
+    $audit = ' PATH=' . escapeshellarg($bin) . ':"$PATH" bash ' . escapeshellarg($root . '/scripts/ci-npm-audit.sh') . ' ' . escapeshellarg($tmp) . ' 2>&1';
+    exec('REQUIRE_NPM_AUDIT=1' . $audit, $strictOut, $strictCode);
+    check($strictCode === 2, 'missing npm results block tagging after retries');
+    exec('REQUIRE_NPM_AUDIT=0' . $audit, $ciOut, $ciCode);
+    check($ciCode === 0, 'ordinary CI keeps its neutral outage policy');
+    file_put_contents("{$bin}/npm", "#!/bin/sh\nexit 0\n");
+    exec('REQUIRE_NPM_AUDIT=1' . $audit, $cleanOut, $cleanCode);
+    check($cleanCode === 0, 'a successful npm audit allows tagging');
     array_map('unlink', glob("{$bin}/*") ?: []);
     rmdir($bin);
 
