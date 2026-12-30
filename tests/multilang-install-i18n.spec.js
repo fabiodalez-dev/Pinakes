@@ -106,8 +106,10 @@ function dbQuery(sql) {
 
 /**
  * Keep a picture of the screen. In Russian also read all of it: a line of
- * words in Latin letters is a string nobody translated.
+ * words in Latin letters is a string nobody translated. The last test reports
+ * them all together: a failure here would skip the screens that follow.
  */
+const untranslated = {};
 async function checkScreen(target, name) {
   await test.info().attach(`${LOCALE}-${name}.png`, { body: await target.screenshot({ fullPage: true }), contentType: 'image/png' });
   if (LOCALE !== 'ru_RU') return;
@@ -125,7 +127,7 @@ async function checkScreen(target, name) {
   });
   const own = /https?:\/\/|@|\/|Pinakes|Fabio|Dalez|MySQL|MariaDB|Apache|GoodLib|Open Library|Google Books/;
   const left = [...new Set(lines)].filter((line) => !/[а-яё]/i.test(line) && !own.test(line) && /[a-zàèéìòù]{3,}[^a-z]+[a-zàèéìòù]{3,}|^[A-Z]?[a-zàèéìòù]{4,}$/i.test(line));
-  expect.soft(left, `${name}: not translated`).toEqual([]);
+  if (left.length) untranslated[name] = left;
 }
 
 const seedExpect = SEED_EXPECTATIONS[LOCALE];
@@ -360,4 +362,9 @@ test.describe.serial(`multilang install — ${LOCALE}`, () => {
       await checkScreen(page, `admin-${path.replace('/', '-')}`);
     });
   }
+
+  test(`No screen shows an untranslated line (${LOCALE})`, () => {
+    test.skip(!appReady, 'Install did not complete');
+    expect(untranslated).toEqual({});
+  });
 });
