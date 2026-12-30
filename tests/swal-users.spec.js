@@ -271,14 +271,19 @@ test.describe.serial('SweetAlerts — users cluster', () => {
     await waitUsersTableReady(page);
     await page.waitForSelector('#export-pdf', { timeout: 10000 });
     // The table is serverSide and reloads once the typing stops (#606): a request
-    // per key queued on the server and the last answer came seconds later.
+    // per key queued on the server and the last answer came seconds later. The
+    // keys are sent in one go, so a slow machine puts no pause between them.
     let searches = 0;
     page.on('request', req => { if (new URL(req.url()).pathname.endsWith('/api/utenti')) searches++; });
-    const text = `${TAG}_NO_SUCH_USER`;
-    await page.locator('#search_text').pressSequentially(text, { delay: 25 });
+    await page.locator('#search_text').evaluate((box, text) => {
+      for (let i = 1; i <= text.length; i++) {
+        box.value = text.slice(0, i);
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+        box.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
+      }
+    }, `${TAG}_NO_SUCH_USER`);
     await expect(page.locator('#utenti-table td.dt-empty')).toBeVisible({ timeout: 10000 });
-    expect(searches).toBeGreaterThan(0);
-    expect(searches).toBeLessThan(text.length / 2);
+    expect(searches).toBe(1);
 
     const [request, download] = await Promise.all([
       page.waitForRequest(req => req.url().includes('/admin/users/export-pdf')),
