@@ -968,7 +968,7 @@ class Updater
             $errorData = json_decode($response, true);
             $errorMessage = $errorData['message'] ?? 'Unknown GitHub error';
 
-            throw new Exception("GitHub API error ({$statusCode}): {$errorMessage}");
+            throw new Exception(__('Impossibile connettersi a GitHub') . " ({$statusCode}): {$errorMessage}");
         }
 
         $data = json_decode($response, true);
