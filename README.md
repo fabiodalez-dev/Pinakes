@@ -25,13 +25,13 @@ Pinakes is a self-hosted, full-featured ILS for schools, municipalities, and pri
 [![Documentation](https://img.shields.io/badge/Documentazione-Docsify-4285f4?style=for-the-badge&logo=readthedocs&logoColor=white)](https://fabiodalez-dev.github.io/Pinakes/)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/fabiodalez)
 
-## What's New in v1.0.1
+## What's New in v1.0.0
 
 **Browse the shelves and keep a private reading journal.** Search by series, role or branch. Save a search, group titles in lists and keep quotations with your reading history. Mark a page even when the book has no page count.
 
 **For staff.** Catalogue a set with a shared ISBN, compare a series with Open Library and resume an interrupted metadata pass. Preview editable loan presets, find copies by shelf and compare possible duplicates. Loan statistics count handovers and show all twelve months. Readers can sign in through an OpenID Connect provider if you set one up.
 
-**Before you update.** Back up the database and uploaded files. The updater runs `migrate_1.0.0.sql`. See the [upgrade notes](CHANGELOG.md#101) for language and provider requirements.
+**Before you update.** Back up the database and uploaded files. The updater runs `migrate_1.0.0.sql`. See the [upgrade notes](CHANGELOG.md#100) for language and provider requirements.
 
 ---
 

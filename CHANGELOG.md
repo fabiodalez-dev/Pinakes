@@ -2,9 +2,9 @@
 
 Full version-by-version history for Pinakes. The README shows only the last three releases; everything older lives here.
 
-## [1.0.1]
+## [1.0.0]
 
-The first 1.0 release, re-cut from the unpublished 1.0.0: its tagged build stopped on an advisory published hours earlier for a build tool, before any package was produced, and tags cannot be reused. Upgrading from 0.9.9 goes straight here. It brings a private reading journal, a shelf view, ISBNs shared by the volumes of a set, sign-in through OpenID Connect and a circulation desk, together with every fix since 0.9.9.
+The first 1.0 release. It brings a private reading journal, a shelf view, ISBNs shared by the volumes of a set, sign-in through OpenID Connect and a circulation desk, together with every fix since 0.9.9.
 
 ### Catalogue and circulation
 
