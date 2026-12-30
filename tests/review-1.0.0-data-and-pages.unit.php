@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- * What a review of the 0.9.10 features found, against the real classes and the
+ * What a review of the 1.0.0 features found, against the real classes and the
  * configured database:
  *   1. merging publishers dropped the public description and logo;
  *   2. merging series dropped the decisions on missing volumes;
@@ -14,7 +14,7 @@ declare(strict_types=1);
  *   7. the desk did not find an ISBN with hyphens or in its other form;
  *   8. cover sync without a cursor retried the same five books for ever.
  *
- * Run: php tests/review-0.9.10-data-and-pages.unit.php
+ * Run: php tests/review-1.0.0-data-and-pages.unit.php
  */
 
 use App\Controllers\FrontendController;
@@ -30,7 +30,7 @@ use Slim\Psr7\Response as SlimResponse;
 $x = require __DIR__ . '/helpers/shared-isbn-427.php';
 $t = $x->t;
 $db = $t->db;
-$name = 'ZZ_R0910_' . $t->run;
+$name = 'ZZ_R100_' . $t->run;
 $like = $db->real_escape_string($name) . '%';
 $_SESSION = [];
 $readers = [];

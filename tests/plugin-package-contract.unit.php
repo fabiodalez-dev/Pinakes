@@ -50,7 +50,7 @@ foreach ($pluginDirs as $pluginDir) {
     // ZIP installs can target an older core without SharedIsbn, DBC, the journal or OIDC hooks.
     if (in_array($slug, ['api-book-scraper', 'book-club', 'desiderata', 'digital-library', 'mobile-api', 'oidc-login', 'z39-server'], true)) {
         $minimum = (string) ($manifest['requires_app'] ?? '');
-        $check(version_compare($minimum, '0.9.10', '>=') && version_compare($minimum, $coreVersion, '<='),
+        $check(version_compare($minimum, '1.0.0', '>=') && version_compare($minimum, $coreVersion, '<='),
             "{$slug}: ZIP requires the new core features and accepts this release");
     }
 

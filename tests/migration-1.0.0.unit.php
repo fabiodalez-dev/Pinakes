@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- * migrate_0.9.10.sql: libri.isbn_set, the ISBN of a multi-volume set (#427).
+ * migrate_1.0.0.sql: libri.isbn_set, the ISBN of a multi-volume set (#427).
  *
  * Runs the REAL migration file, split the way the Updater splits it, on a
  * sandbox database whose `libri` is the schema.sql table without the new
@@ -12,7 +12,7 @@ declare(strict_types=1);
  *
  * The sandbox (E2E_MIG_DB, default "<DB_NAME>_migtest_isbnset") is created if
  * missing; only its `libri` table is dropped, never the database.
- * Run: php tests/migration-0.9.10.unit.php
+ * Run: php tests/migration-1.0.0.unit.php
  */
 
 $t = require __DIR__ . '/helpers/flows-review-d3.php';
@@ -26,7 +26,7 @@ if (preg_match('/^[A-Za-z0-9_]+$/', $sandbox) !== 1 || $sandbox === $current) {
     exit(1);
 }
 
-$file = $root . '/installer/database/migrations/migrate_0.9.10.sql';
+$file = $root . '/installer/database/migrations/migrate_1.0.0.sql';
 $migration = (string) file_get_contents($file);
 $schema = (string) file_get_contents($root . '/installer/database/schema.sql');
 if ($migration === '' || preg_match('/CREATE TABLE `libri` \(.*?\) ENGINE=InnoDB[^;]*;/s', $schema, $m) !== 1) {

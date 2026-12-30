@@ -5,7 +5,7 @@
 # Pinakes
 
 > **Open-Source Integrated Library System**
-> License: GPL-3  |  Languages: Italian, English, French, German
+> License: GPL-3  |  Languages: Italian, English, French, German, Danish, Russian (partial)
 
 Pinakes is a self-hosted, full-featured ILS for schools, municipalities, and private collections. It focuses on automation, extensibility, and a usable public catalog without requiring a web team.
 
@@ -25,13 +25,13 @@ Pinakes is a self-hosted, full-featured ILS for schools, municipalities, and pri
 [![Documentation](https://img.shields.io/badge/Documentazione-Docsify-4285f4?style=for-the-badge&logo=readthedocs&logoColor=white)](https://fabiodalez-dev.github.io/Pinakes/)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/fabiodalez)
 
-## What's New in v0.9.10
+## What's New in v1.0.0
 
 **Browse the shelves and keep a private reading journal.** Search by series, role or branch. Save a search, group titles in lists and keep quotations with your reading history. Mark a page even when the book has no page count.
 
-**For staff.** Catalogue a set with a shared ISBN, compare a series with Open Library and resume an interrupted metadata pass. Preview editable loan presets, find copies by shelf and compare possible duplicates. Loan statistics count handovers and show all twelve months. External sign-in through OpenID Connect is optional.
+**For staff.** Catalogue a set with a shared ISBN, compare a series with Open Library and resume an interrupted metadata pass. Preview editable loan presets, find copies by shelf and compare possible duplicates. Loan statistics count handovers and show all twelve months. Readers can sign in through an OpenID Connect provider if you set one up.
 
-**Before you update.** Back up the database and uploaded files. The updater runs `migrate_0.9.10.sql`. See the [upgrade notes](CHANGELOG.md#0910) for language and provider requirements.
+**Before you update.** Back up the database and uploaded files. The updater runs `migrate_1.0.0.sql`. See the [upgrade notes](CHANGELOG.md#100) for language and provider requirements.
 
 ---
 
@@ -45,7 +45,7 @@ The showcase contains 50 catalogue books, 8 desiderata, 3 periodicals with 10 is
 
 ## Catalogue and languages
 
-The shelf view keeps each cover in proportion. Its preferred width is six columns and it adapts to smaller screens. A signed-in reader can open a private reading journal from a title, record pages, minutes or a percentage and start a new reading after finishing or stopping. The journal requires the database update in the next release.
+The shelf view keeps each cover in proportion. Its preferred width is six columns and it adapts to smaller screens. A signed-in reader can open a private reading journal from a title, record pages, minutes or a percentage and start a new reading after finishing or stopping. The journal needs the 1.0.0 database update, which the updater applies.
 
 Russian is an optional language. The initial vocabulary, genre names, home page and CMS translations are adapted from [perchik08’s GPL-3.0 contribution](https://github.com/perchik08/Pinakes/tree/bf6e21983c4261ce7ef12f77b68f4b4320a0dca8). Newer messages may still appear in English. Select Russian in the installer or activate it under Languages. The upgrade registers Russian as inactive and preserves existing language choices and custom dictionary paths. Installing a language leaves existing CMS content and reader records intact.
 
@@ -82,7 +82,7 @@ Older releases are in **[CHANGELOG.md](CHANGELOG.md)**.
 1. **Clone or download** this repository and upload all files to the root directory of your server.
 2. **Visit your site's root URL** in the browser — the guided installer starts automatically.
 3. **Provide database credentials** (database must be empty).
-4. **Select language** (Italian, English, French, or German).
+4. **Select language** (Italian, English, French, German, Danish or Russian).
 5. **Configure** organization name, logo, and email notifications.
 6. **Create admin account** and start cataloging.
 

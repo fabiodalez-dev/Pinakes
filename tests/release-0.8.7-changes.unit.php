@@ -147,7 +147,7 @@ foreach (['desiderata', 'mobile-api'] as $plugin) {
 }
 $usesHelper = str_contains((string) file_get_contents("{$root}/storage/plugins/desiderata/DesiderataPlugin.php"), 'inventoryBase(')
     && str_contains((string) file_get_contents("{$root}/storage/plugins/mobile-api/src/Controllers/StaffBooksController.php"), 'inventoryBase(');
-// Both plugins also depend on SharedIsbn as of 0.9.10.
+// Both plugins also depend on SharedIsbn as of 1.0.0.
 $check($usesHelper && version_compare($manifests['desiderata'], '0.8.7', '>=') && version_compare($manifests['desiderata'], $version, '<=')
     && version_compare($manifests['mobile-api'], '0.8.7', '>=') && version_compare($manifests['mobile-api'], $version, '<=')
     && version_compare('0.8.7', $version, '<='),
