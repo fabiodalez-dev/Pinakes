@@ -264,6 +264,79 @@ Hooks::add('login.form.fields', function() {
 }, 10);
 ```
 
+### `login.form.after` (Action)
+**Status:** Implementato
+**File:** `app/Views/auth/login.php`
+
+Contenuto dopo il form di login, fuori dal `<form>` (es. un pulsante per un accesso esterno).
+
+**Parametri:**
+- `$returnUrl` (string|null): l'indirizzo chiesto prima del login, non ancora verificato: va passato da `SafeRedirect` prima di usarlo per un redirect.
+
+### `login.error.message` (Filter)
+**Status:** Implementato
+**File:** `app/Views/auth/login.php`
+
+Testo per un codice `?error=` che la pagina di login non conosce. Il risultato è inserito con l'escape: restituire testo semplice.
+
+**Parametri:**
+- `$message` (string): il messaggio generico
+- `$code` (string): il codice ricevuto nell'indirizzo
+
+### `logout.response` (Filter)
+**Status:** Implementato
+**File:** `app/Controllers/AuthController.php`
+
+Risposta finale del logout, quando la sessione è già stata chiusa. Serve a proseguire l'uscita altrove (es. il provider OpenID Connect).
+
+**Parametri:**
+- `$response` (ResponseInterface): il redirect alla pagina di login
+- `$request` (ServerRequestInterface): Oggetto richiesta
+- `$endedSession` (array): il contenuto della sessione appena chiusa
+
+**Restituisce:** ResponseInterface
+
+La policy `form-action 'self'` impedisce un redirect verso un altro sito come risposta a un form: `oidc-login` risponde con una pagina che prosegue da sola.
+
+### `user.form.permissions` (Filter)
+
+The custom role and the digital access the user form is about to show. A plugin that keeps them aside for a while returns those, and gets back what was made of them: with `user.type.changed` when the type changes, with `user.permissions.waiting` when the account stays staff or administrator.
+
+**Parameters:** `array $fields` (`ruolo_id`, `accesso_digitale`), `int $userId`
+
+### `user.type.changed` (Filter)
+
+A person has chosen another user type for an account in the user form. Runs inside the transaction of the edit, on the locked row and before the write. Return the custom role and the digital access to save with the new type, usually as received. Returning `false` stops the edit and undoes it; what a callback throws is logged and does not, so catch it and return `false`. The edit is undone as well when a plugin that answers this hook was turned on after the request began.
+
+**Parameters:** `array $fields` (`ruolo_id`: `?int`, `accesso_digitale`: `int`), `int $userId`, `string $newType`, `bool $byHolder` (the holder of the account changed it on their own), `bool $chosen` (the form had those two fields, which only administrators see)
+
+### `user.permissions.waiting` (Filter)
+
+An administrator has saved the user form of an account that is, or becomes, staff or administrator. Such an account holds every permission, so the custom role and the digital access of the form are not written to it: a plugin that keeps them for later takes them here. Runs inside the transaction of the edit, after `user.type.changed` and before the write. Returning anything but the `true` received stops the edit and undoes it.
+
+**Parameters:** `bool $kept`, `int $userId`, `array $fields` (`ruolo_id`: `?int`, `accesso_digitale`: `int`)
+
+### `password.reset.form` (Action)
+
+Extra fields inside the form of the password reset page (`app/Views/auth/reset-password.php`), before its button. The page is reached with a valid token only. A plugin that added a way into accounts can offer to close it with a checkbox `close_access[]` whose value is the name of the plugin, and says that it did with a hidden `close_access_offered[]` of the same value. A new password that is refused shows the form again: `$asked` has the names that were ticked.
+
+**Parameters:** `int $userId`, `list<string> $asked`
+
+### `password.reset` (Filter)
+
+Runs inside the transaction that writes the new password, after the sessions and tokens of the account were revoked. A plugin named in `$asked` closes its way in and adds its name to `$closed`. When a name in `$asked` is missing from the result, because the plugin failed or is off by now, the reset is undone and the token stays valid. Returning `false` undoes it too: the account has a way in that is not in `$offered`, because it was added after the page was opened. The reset is undone as well when a plugin that answers this hook was turned on after the request began, and so was not loaded; from here to the end of the transaction no plugin is turned on or off.
+
+**Parameters:** `list<string> $closed`, `int $userId`, `list<string> $asked`, `list<string> $offered`
+
+### `profile.security.sections` (Action)
+**Status:** Implementato
+**File:** `app/Views/profile/index.php`
+
+Riquadri aggiuntivi nel profilo dell'utente, tra la password e le sessioni attive.
+
+**Parametri:**
+- `$userId` (int): ID dell'utente che ha fatto l'accesso
+
 ### `login.validate` (Filter)
 **Status:** Implementato
 **File:** `app/Controllers/AuthController.php` (login web), `storage/plugins/mobile-api/src/Controllers/AuthController.php` (login dell'app), `storage/plugins/ncip-server/NcipServerPlugin.php`, `storage/plugins/oai-pmh-server/OaiPmhServerPlugin.php`, `storage/plugins/resource-sync/ResourceSyncPlugin.php`, `storage/plugins/viaf-authority/ViafAuthorityPlugin.php` (Basic auth)
@@ -274,7 +347,7 @@ Validazione personalizzata durante il login (reCAPTCHA, 2FA, etc.). Scatta per o
 - `$isValid` (bool): Risultato validazione predefinita
 - `$email` (string): Email fornita
 - `$request` (ServerRequestInterface): Oggetto richiesta
-- `$channel` (string): da dove arriva il login: `'web'` (form del browser), `'mobile'` (API dell'app), `'ncip'` (Basic auth di un client NCIP), `'oai-pmh'`, `'resourcesync'`, `'viaf'` (Basic auth di quei plugin). Argomento aggiunto in coda: un callback che dichiara solo i primi tre parametri continua a funzionare.
+- `$channel` (string): da dove arriva il login: `'web'` (form del browser), `'mobile'` (API dell'app), `'ncip'` (Basic auth di un client NCIP), `'oai-pmh'`, `'resourcesync'`, `'viaf'` (Basic auth di quei plugin), `'oidc'` (ritorno dal provider del plugin `oidc-login`: nessuna password e nessun campo del form). Argomento aggiunto in coda: un callback che dichiara solo i primi tre parametri continua a funzionare.
 
 **Restituisce:** bool - true se valido, false altrimenti
 

@@ -614,6 +614,8 @@ class LibriController
         // Multi-volume: check if this book is a parent work or a volume
         // No INFORMATION_SCHEMA check needed — volumi table is in schema.sql and migrate_0.5.1.sql.
         // If prepare() fails (table missing on unmigrated DB), the if($stmt) guard handles it.
+        // Other volumes sold under the same ISBN (#427)
+        $setVolumes = \App\Support\SharedIsbn::setOf($db, $libro)['others'];
         $volumes = [];
         $parentWork = null;
 
@@ -745,6 +747,9 @@ class LibriController
         $fornitori = (new \App\Models\SupplierRepository($db))->options();
         ob_start();
         // Variables are available in the template scope via require
+        $setIsbnAvailable = \App\Support\SharedIsbn::available($db);
+        $showDetails = \App\Support\SchemaInfo::hasTable($db, 'media_details');
+        $seriesProposal = \App\Services\SeriesIndex::proposal($db, (int) filter_var($request->getQueryParams()['series_gap'] ?? 0, FILTER_VALIDATE_INT));
         require __DIR__ . '/../Views/libri/crea_libro.php';
         $content = ob_get_clean();
         ob_start();
@@ -867,6 +872,144 @@ class LibriController
         );
     }
 
+    /**
+     * The submitted ISBN of the set (#427) in its stored form. A client that does
+     * not send the field (an older app, an API) leaves the stored one alone.
+     *
+     * @param array<string, mixed> $fields
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     * @throws \InvalidArgumentException when it is not an ISBN or a barcode, or cannot be stored yet
+     */
+    private function withSetIsbn(mysqli $db, array $fields, array $data): array
+    {
+        if (array_key_exists('isbn_set', $data)) {
+            $raw = $data['isbn_set'];
+            if ($raw !== null && !is_string($raw) && !is_int($raw)) {
+                throw new \InvalidArgumentException(__("ISBN dell'opera completa non valido: servono 10 o 13 cifre, oppure le cifre del codice a barre."));
+            }
+            $fields['isbn_set'] = \App\Support\SharedIsbn::normalize($raw === null ? null : (string) $raw);
+            if ($fields['isbn_set'] !== null && !\App\Support\SharedIsbn::available($db)) {
+                throw new \InvalidArgumentException(\App\Support\SharedIsbn::unavailableMessage());
+            }
+        }
+        return $fields;
+    }
+
+    /**
+     * What the submitted identifiers collide with: the record that has one of them,
+     * as always, or a volume of the set one of them belongs to. The second is not
+     * a conflict for a volume that declares that set, nor for a record that had
+     * the code before this submission.
+     *
+     * @param array<string, mixed>|null $sameIdentifier the record found on the unique columns
+     * @param array<string, mixed> $fields
+     * @param array<string, mixed>|null $current the stored record, on update
+     * @return array<string, mixed>|null the record, with `by_set`
+     */
+    private function identifierConflict(mysqli $db, ?array $sameIdentifier, array $fields, ?array $current = null): ?array
+    {
+        if ($sameIdentifier !== null) {
+            return $sameIdentifier + ['by_set' => false];
+        }
+        $declared = \App\Support\SharedIsbn::canonical((string) (array_key_exists('isbn_set', $fields) ? $fields['isbn_set'] : ($current['isbn_set'] ?? '')));
+        $codes = [];
+        foreach (['isbn13', 'isbn10', 'ean'] as $column) {
+            $code = \App\Support\SharedIsbn::canonical((string) ($fields[$column] ?? ''));
+            if ($code !== null && $code !== $declared
+                && ($current === null || \App\Support\SharedIsbn::ownColumnsWith($current, $code) === [])) {
+                $codes[] = $code;
+            }
+        }
+        $setCode = \App\Support\SharedIsbn::firstSetCode($db, $codes);
+        if ($setCode === null) {
+            return null;
+        }
+        $currentId = (int) ($current['id'] ?? 0);
+        $volumes = array_values(array_filter(
+            \App\Support\SharedIsbn::volumes($db, $setCode),
+            static fn (array $volume): bool => (int) $volume['id'] !== $currentId
+        ));
+        if ($volumes === []) {
+            return null;
+        }
+        // The likely duplicate: the volume with the submitted title, and among
+        // more than one the volume with the submitted number, or without any.
+        $submitted = $fields + ($current ?? []);
+        $title = mb_strtolower((string) ($submitted['titolo'] ?? ''), 'UTF-8');
+        $volume = $volumes[0];
+        $best = -1;
+        foreach ($volumes as $candidate) {
+            $likeness = (mb_strtolower(\App\Support\HtmlHelper::decode((string) $candidate['titolo']), 'UTF-8') === $title ? 4 : 0)
+                + (\App\Support\SetVolumeRow::sameNumber($submitted, $candidate) ? 2 : (trim((string) ($candidate['numero_serie'] ?? '')) === '' ? 1 : 0));
+            if ($likeness > $best) {
+                $best = $likeness;
+                $volume = $candidate;
+            }
+        }
+        $stmt = $db->prepare('SELECT l.collocazione, l.posizione_progressiva, s.codice AS scaffale_codice, m.numero_livello AS mensola_livello
+            FROM libri l
+            LEFT JOIN scaffali s ON l.scaffale_id = s.id
+            LEFT JOIN mensole m ON l.mensola_id = m.id
+            WHERE l.id = ? AND l.deleted_at IS NULL');
+        $volumeId = (int) $volume['id'];
+        $stmt->bind_param('i', $volumeId);
+        $stmt->execute();
+        $place = $stmt->get_result()->fetch_assoc() ?? [];
+        $stmt->close();
+        return $volume + $place + ['by_set' => true];
+    }
+
+    /**
+     * What the client needs to offer "this is another volume of that set": the
+     * code to put in isbn_set and the submitted fields that hold it, to be
+     * emptied. No offer when the record found belongs to a set with another
+     * ISBN, nor when it has a second submitted code: then one of them is that
+     * volume's own, and this is a duplicate.
+     *
+     * @param array<string, mixed> $existing
+     * @param array<string, mixed> $fields
+     * @return array{isbn_set: string, by_set: bool, series_number: string, set_offer: array{isbn_set: string, clear: list<string>}|null}
+     */
+    private function setIsbnOffer(mysqli $db, array $existing, array $fields): array
+    {
+        $stored = (string) ($existing['isbn_set'] ?? '');
+        $result = [
+            'isbn_set' => $stored,
+            'by_set' => (bool) $existing['by_set'],
+            // To tell the volumes with one title apart.
+            'series_number' => $existing['by_set'] ? (string) ($existing['numero_serie'] ?? '') : '',
+            'set_offer' => null,
+        ];
+        if (!\App\Support\SharedIsbn::available($db)) {
+            return $result;
+        }
+        $code = null;
+        $clear = [];
+        foreach (['isbn13', 'isbn10', 'ean'] as $column) {
+            $submitted = \App\Support\SharedIsbn::canonical((string) ($fields[$column] ?? ''));
+            if ($submitted === null) {
+                continue;
+            }
+            if ($submitted === $stored || \App\Support\SharedIsbn::ownColumnsWith($existing, $submitted) !== []) {
+                if ($code !== null && $code !== $submitted) {
+                    return $result;
+                }
+                $code = $submitted;
+                $clear[] = $column;
+            }
+        }
+        if ($code !== null && ($stored === '' || $stored === $code)) {
+            $result['set_offer'] = ['isbn_set' => $code, 'clear' => $clear];
+        }
+        return $result;
+    }
+
+    private function setIsbnMessage(): string
+    {
+        return __("Questo codice è l'ISBN di un'opera in più volumi già in catalogo.");
+    }
+
     /** @param array<string,string> $codes @return list<string> */
     private function acquireBookIdentifierLocks(mysqli $db, array $codes): array
     {
@@ -877,18 +1020,26 @@ class LibriController
             $databaseResult->free();
         }
 
-        $lockNames = self::bookIdentifierLockNames($databaseName, $codes);
+        return $this->acquireNamedLocks($db, self::bookIdentifierLockNames($databaseName, $codes));
+    }
+
+    /**
+     * @param list<string> $lockNames in the order every caller takes them
+     * @return list<string>
+     */
+    private function acquireNamedLocks(mysqli $db, array $lockNames): array
+    {
         $acquired = [];
         try {
             foreach ($lockNames as $lockName) {
                 $stmt = $db->prepare('SELECT GET_LOCK(?, 10)');
                 if ($stmt === false) {
-                    throw new \RuntimeException('Unable to prepare book-identifier lock.');
+                    throw new \RuntimeException('Unable to prepare book lock.');
                 }
                 $stmt->bind_param('s', $lockName);
                 try {
                     if (!$stmt->execute()) {
-                        throw new \RuntimeException('Unable to acquire book-identifier lock: ' . $stmt->error);
+                        throw new \RuntimeException('Unable to acquire book lock: ' . $stmt->error);
                     }
                     $result = $stmt->get_result();
                     $locked = $result instanceof \mysqli_result
@@ -897,7 +1048,7 @@ class LibriController
                     $stmt->close();
                 }
                 if (!$locked) {
-                    throw new \RuntimeException('Timed out while waiting for a book-identifier lock.');
+                    throw new \RuntimeException('Timed out while waiting for a book lock.');
                 }
                 $acquired[] = $lockName;
             }
@@ -906,6 +1057,81 @@ class LibriController
             $this->releaseBookIdentifierLocks($db, $acquired);
             throw $e;
         }
+    }
+
+    /**
+     * Settle the position number of the book on its shelf level (#602). The level
+     * stays locked, with the identifiers in $lockKeys, until the book is saved: the
+     * number is read and written by one save at a time. Always taken after the
+     * identifier locks, and one per save, so two saves cannot wait for each other.
+     *
+     * - no number: the next free one;
+     * - the place the book already has: kept, even when another book shares it;
+     * - a number the form filled in (posizione_auto) and taken meanwhile: the next free one;
+     * - a number typed by hand and taken: refused, naming the book that has it.
+     *
+     * @param array<string, mixed> $fields
+     * @param array<string, mixed> $data
+     * @param array<string, mixed>|null $currentBook the stored book, on update
+     * @param list<string> $lockKeys
+     * @return array{refusal: ?string, notice: string}
+     */
+    private function settleShelfPosition(mysqli $db, array &$fields, array $data, ?array $currentBook, array &$lockKeys): array
+    {
+        $shelf = (int) ($fields['scaffale_id'] ?? 0);
+        $level = (int) ($fields['mensola_id'] ?? 0);
+        if ($shelf <= 0 || $level <= 0) {
+            $fields['posizione_progressiva'] = null;
+            $fields['collocazione'] = $currentBook === null ? ($fields['collocazione'] ?? '') : '';
+            return ['refusal' => null, 'notice' => ''];
+        }
+
+        $database = (string) ($db->query('SELECT DATABASE()')->fetch_row()[0] ?? '');
+        try {
+            array_push($lockKeys, ...$this->acquireNamedLocks(
+                $db,
+                ['pinakes-shelf:' . md5($database . "\0" . $shelf . "\0" . $level)]
+            ));
+        } catch (\Throwable $e) {
+            SecureLogger::error('LibriController shelf lock failed: ' . $e->getMessage());
+            return ['refusal' => __('Errore del server. Riprova.'), 'notice' => ''];
+        }
+
+        $bookId = $currentBook === null ? null : (int) $currentBook['id'];
+        $repo = new \App\Models\CollocationRepository($db);
+        $position = (int) ($fields['posizione_progressiva'] ?? 0);
+        $notice = '';
+        $unchanged = $position > 0 && $currentBook !== null
+            && (int) ($currentBook['scaffale_id'] ?? 0) === $shelf
+            && (int) ($currentBook['mensola_id'] ?? 0) === $level
+            && (int) ($currentBook['posizione_progressiva'] ?? 0) === $position;
+        if ($position <= 0) {
+            $position = $repo->computeNextProgressiva($shelf, $level, $bookId);
+        } elseif (!$unchanged && ($holder = $repo->bookAtPosition($shelf, $level, $position, $bookId)) !== null) {
+            if ((string) ($data['posizione_auto'] ?? '') !== '1') {
+                return ['refusal' => sprintf(
+                    __('La posizione %1$d su questa mensola è già occupata dal libro "%2$s" (ID %3$d). Scegli un altro numero o lascia il campo vuoto.'),
+                    $position,
+                    $holder['titolo'],
+                    $holder['id']
+                ), 'notice' => ''];
+            }
+            $taken = $position;
+            $position = $repo->computeNextProgressiva($shelf, $level, $bookId);
+            $notice = ' ' . sprintf(__('La posizione %1$d è stata occupata nel frattempo: il libro ha la %2$d.'), $taken, $position);
+        }
+        $fields['posizione_progressiva'] = $position;
+        $fields['collocazione'] = $repo->buildCollocazioneString($shelf, $level, $position);
+
+        return ['refusal' => null, 'notice' => $notice];
+    }
+
+    /** The answer the book form shows as it is, and the app as validation_error. */
+    private function refusedPosition(Response $response, string $message): Response
+    {
+        $this->discardDownloadedCover();
+        $response->getBody()->write(json_encode(['error' => 'validation', 'message' => $message], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+        return $response->withStatus(400)->withHeader('Content-Type', 'application/json');
     }
 
     /** @param list<string> $lockNames */
@@ -1075,6 +1301,13 @@ class LibriController
             }
         }
 
+        try {
+            $fields = $this->withSetIsbn($db, $fields, $data);
+        } catch (\InvalidArgumentException $e) {
+            $response->getBody()->write(json_encode(['error' => 'validation', 'message' => $e->getMessage()], JSON_UNESCAPED_UNICODE));
+            return $response->withStatus(400)->withHeader('Content-Type', 'application/json');
+        }
+
         // Normalize + validate ISSN (canonical format: XXXX-XXXX)
         if (isset($fields['issn'])) {
             try {
@@ -1226,8 +1459,9 @@ class LibriController
                 $types = str_repeat('s', count($allValues) * 3); // 3 fields to check
                 $params = array_merge($allValues, $allValues, $allValues); // Same values for each field
                 $inClause = "({$placeholders})";
+                $setIsbnColumn = \App\Support\SharedIsbn::select($db);
 
-                $sql = "SELECT l.id, l.titolo, l.isbn10, l.isbn13, l.ean, l.collocazione, l.scaffale_id, l.mensola_id, l.posizione_progressiva,
+                $sql = "SELECT l.id, l.titolo, l.isbn10, l.isbn13, l.ean, {$setIsbnColumn}, l.collocazione, l.scaffale_id, l.mensola_id, l.posizione_progressiva,
                         s.codice as scaffale_codice, m.numero_livello as mensola_livello
                         FROM libri l
                         LEFT JOIN scaffali s ON l.scaffale_id = s.id
@@ -1240,7 +1474,7 @@ class LibriController
                 $stmt = $db->prepare($sql);
                 $stmt->bind_param($types, ...$params);
                 $stmt->execute();
-                $dup = $stmt->get_result()->fetch_assoc();
+                $dup = $this->identifierConflict($db, $stmt->get_result()->fetch_assoc(), $fields);
                 if ($dup) {
                     // Build location string
                     $location = '';
@@ -1254,7 +1488,7 @@ class LibriController
                     // Return JSON with duplicate book info for frontend to handle
                     $response->getBody()->write(json_encode([
                         'error' => 'duplicate',
-                        'message' => __('Esiste già un libro con lo stesso identificatore (ISBN/EAN).'),
+                        'message' => $dup['by_set'] ? $this->setIsbnMessage() : __('Esiste già un libro con lo stesso identificatore (ISBN/EAN).'),
                         'existing_book' => [
                             'id' => (int) $dup['id'],
                             'title' => (string) ($dup['titolo'] ?? ''),
@@ -1262,13 +1496,19 @@ class LibriController
                             'isbn13' => (string) ($dup['isbn13'] ?? ''),
                             'ean' => (string) ($dup['ean'] ?? ''),
                             'location' => $location
-                        ]
+                        ] + $this->setIsbnOffer($db, $dup, $fields)
                     ], JSON_UNESCAPED_UNICODE));
                     return $response->withStatus(409)->withHeader('Content-Type', 'application/json');
                 }
             }
 
             $repo = new \App\Models\BookRepository($db);
+            // Before anything is written: a refused number leaves nothing behind.
+            $shelfPosition = $this->settleShelfPosition($db, $fields, $data, null, $lockKeys);
+            if ($shelfPosition['refusal'] !== null) {
+                return $this->refusedPosition($response, $shelfPosition['refusal']);
+            }
+
             $fields['autori_ids'] = $this->positiveIntegerIds($data['autori_ids'] ?? []);
             // Contributor roles as entities (issue #237): illustrator/translator/
             // curator/colorist pickers, resolved to author ids (new names created).
@@ -1415,19 +1655,6 @@ class LibriController
                     }
                 }
             }
-            $collRepo = new \App\Models\CollocationRepository($db);
-            if ($fields['scaffale_id'] && $fields['mensola_id']) {
-                $pos = $fields['posizione_progressiva'] ?? null;
-                if ($pos === null || $pos <= 0) {
-                    $pos = $collRepo->computeNextProgressiva($fields['scaffale_id'], $fields['mensola_id']);
-                }
-                $fields['posizione_progressiva'] = $pos;
-                $fields['collocazione'] = $collRepo->buildCollocazioneString($fields['scaffale_id'], $fields['mensola_id'], $pos);
-            } else {
-                $fields['posizione_progressiva'] = null;
-                $fields['collocazione'] = $fields['collocazione'] ?? '';
-            }
-
             $fields = \App\Support\Hooks::apply('book.form.save', $fields, [$data, null]);
             $fields = \App\Support\DigitalAttachments::applySubmission($fields, $data);
 
@@ -1451,6 +1678,7 @@ class LibriController
             }
             try {
                 $id = $repo->createBasic($fields);
+                \App\Support\MediaDetails::save($db, $id, $data);
 
                 // Genera copie fisiche del libro
                 $copyRepo = new \App\Models\CopyRepository($db);
@@ -1590,7 +1818,7 @@ class LibriController
             );
 
             // Set a success message in the session
-            $_SESSION['success_message'] = __('Libro aggiunto con successo!');
+            $_SESSION['success_message'] = __('Libro aggiunto con successo!') . $shelfPosition['notice'];
 
             return $response->withHeader('Location', url('/admin/books/' . $id))->withStatus(302);
 
@@ -1621,6 +1849,9 @@ class LibriController
         $fornitori = (new \App\Models\SupplierRepository($db))->options();
         ob_start();
         // Variables are available in the template scope via require
+        $setIsbnAvailable = \App\Support\SharedIsbn::available($db);
+        $showDetails = \App\Support\SchemaInfo::hasTable($db, 'media_details');
+        $details = \App\Support\MediaDetails::read($db, $id, false, $libro['tipo_media'] ?? null);
         require __DIR__ . '/../Views/libri/modifica_libro.php';
         $content = ob_get_clean();
         ob_start();
@@ -1737,6 +1968,13 @@ class LibriController
             }
         }
 
+        try {
+            $fields = $this->withSetIsbn($db, $fields, $data);
+        } catch (\InvalidArgumentException $e) {
+            $response->getBody()->write(json_encode(['error' => 'validation', 'message' => $e->getMessage()], JSON_UNESCAPED_UNICODE));
+            return $response->withStatus(400)->withHeader('Content-Type', 'application/json');
+        }
+
         // Normalize + validate ISSN on update (same logic as create)
         if (isset($fields['issn'])) {
             try {
@@ -1830,30 +2068,7 @@ class LibriController
 
         // Gestione rimozione copertina
         if (isset($data['remove_cover']) && $data['remove_cover'] === '1') {
-            // Cancella il file della copertina esistente se presente
-            if (!empty($currentBook['copertina_url'])) {
-                $oldCoverPath = $currentBook['copertina_url'];
-                // Solo se è un file locale (non URL esterno)
-                if (strpos($oldCoverPath, '/uploads/copertine/') === 0) {
-                    // SECURITY FIX #2 (CRITICAL): Prevent path traversal attacks
-                    $requestedPath = __DIR__ . '/../../public' . $oldCoverPath;
-                    $safePath = realpath($requestedPath);
-                    $baseDir = realpath($this->getCoversUploadPath());
-
-                    // Ensure resolved path is within allowed directory
-                    if ($safePath && $baseDir && str_starts_with($safePath, $baseDir . DIRECTORY_SEPARATOR) && is_file($safePath)) {
-                        // nosemgrep: php.lang.security.unlink-use.unlink-use -- path confined by the realpath() containment check above (SECURITY FIX #2), not user input
-                        unlink($safePath);
-                        $this->logCoverDebug('cover.deleted', ['path' => $oldCoverPath]);
-                    } else {
-                        $this->logCoverDebug('cover.delete.security_block', [
-                            'requested' => $oldCoverPath,
-                            'resolved' => $safePath,
-                            'baseDir' => $baseDir
-                        ]);
-                    }
-                }
-            }
+            // The file is deleted after the save: one that is refused keeps its cover.
             // Imposta a NULL per rimuovere dal database
             $fields['copertina_url'] = null;
         } elseif ($fields['copertina_url'] === '' || $fields['copertina_url'] === null) {
@@ -1945,8 +2160,9 @@ class LibriController
                 $types = str_repeat('s', count($allValues) * 3) . 'i'; // 3 fields + book id
                 $params = array_merge($allValues, $allValues, $allValues, [$id]);
                 $inClause = "({$placeholders})";
+                $setIsbnColumn = \App\Support\SharedIsbn::select($db);
 
-                $sql = "SELECT l.id, l.titolo, l.isbn10, l.isbn13, l.ean, l.collocazione,
+                $sql = "SELECT l.id, l.titolo, l.isbn10, l.isbn13, l.ean, {$setIsbnColumn}, l.collocazione,
                                s.codice AS scaffale_codice, m.numero_livello AS mensola_livello, l.posizione_progressiva
                         FROM libri l
                         LEFT JOIN scaffali s ON l.scaffale_id = s.id
@@ -1960,7 +2176,7 @@ class LibriController
                 $stmt = $db->prepare($sql);
                 $stmt->bind_param($types, ...$params);
                 $stmt->execute();
-                $dup = $stmt->get_result()->fetch_assoc();
+                $dup = $this->identifierConflict($db, $stmt->get_result()->fetch_assoc(), $fields, $currentBook);
                 if ($dup) {
                     // Build location string
                     $location = '';
@@ -1974,7 +2190,7 @@ class LibriController
                     // Return JSON with duplicate book info for frontend to handle
                     $response->getBody()->write(json_encode([
                         'error' => 'duplicate',
-                        'message' => __('Esiste già un altro libro con lo stesso identificatore (ISBN/EAN).'),
+                        'message' => $dup['by_set'] ? $this->setIsbnMessage() : __('Esiste già un altro libro con lo stesso identificatore (ISBN/EAN).'),
                         'existing_book' => [
                             'id' => (int) $dup['id'],
                             'title' => (string) ($dup['titolo'] ?? ''),
@@ -1982,11 +2198,17 @@ class LibriController
                             'isbn13' => (string) ($dup['isbn13'] ?? ''),
                             'ean' => (string) ($dup['ean'] ?? ''),
                             'location' => $location
-                        ]
+                        ] + $this->setIsbnOffer($db, $dup, $fields)
                     ], JSON_UNESCAPED_UNICODE));
                     return $response->withStatus(409)->withHeader('Content-Type', 'application/json');
                 }
             }
+            // Before anything is written: a refused number leaves nothing behind.
+            $shelfPosition = $this->settleShelfPosition($db, $fields, $data, $currentBook, $lockKeys);
+            if ($shelfPosition['refusal'] !== null) {
+                return $this->refusedPosition($response, $shelfPosition['refusal']);
+            }
+
             $fields['autori_ids'] = $this->positiveIntegerIds($data['autori_ids'] ?? []);
             // Contributor roles as entities (issue #237): illustrator/translator/
             // curator/colorist pickers, resolved to author ids (new names created).
@@ -1996,19 +2218,6 @@ class LibriController
                 if ($contributorPickersReady || $resolvedContributorIds !== []) {
                     $fields[$contributorRole . '_ids'] = $resolvedContributorIds;
                 }
-            }
-
-            $collRepo = new \App\Models\CollocationRepository($db);
-            if ($fields['scaffale_id'] && $fields['mensola_id']) {
-                $pos = $fields['posizione_progressiva'] ?? null;
-                if ($pos === null || $pos <= 0) {
-                    $pos = $collRepo->computeNextProgressiva($fields['scaffale_id'], $fields['mensola_id'], $id);
-                }
-                $fields['posizione_progressiva'] = $pos;
-                $fields['collocazione'] = $collRepo->buildCollocazioneString($fields['scaffale_id'], $fields['mensola_id'], $pos);
-            } else {
-                $fields['posizione_progressiva'] = null;
-                $fields['collocazione'] = '';
             }
 
             // Get scraped author bio if available (for update method)
@@ -2154,6 +2363,7 @@ class LibriController
             \App\Support\Hooks::do('book.save.before', [$fields, $id]);
 
             $repo->updateBasic($id, $fields);
+            \App\Support\MediaDetails::save($db, $id, $data);
             $this->syncSeriesMetadataFromBookForm($db, $id, $fields, $data);
 
             // Handle LibraryThing fields visibility preferences
@@ -2212,10 +2422,12 @@ class LibriController
             // Replacing a cover writes a new uniquely-named file and repoints the
             // DB, leaving the previous local file orphaned (#166 review). Compare
             // the cover captured before this update against the final one and
-            // delete the old local file when it actually changed. The remove_cover
-            // branch already unlinks its file, so skip it here.
-            if (!$removeCoverRequested) {
-                $finalCover = $this->currentCoverUrl($db, $id);
+            // delete the old local file when it actually changed. A removed cover
+            // has no replacement to wait for.
+            $finalCover = $this->currentCoverUrl($db, $id);
+            if ($removeCoverRequested && $finalCover === '') {
+                $this->deleteLocalCoverFile((string) ($currentBook['copertina_url'] ?? ''));
+            } else {
                 $this->deleteLocalCoverFile((string) ($currentBook['copertina_url'] ?? ''), $finalCover);
                 // Also clean up the intermediate file downloadExternalCover()
                 // saved during this submit when a file upload / scraped URL
@@ -2245,7 +2457,7 @@ class LibriController
             );
 
             if (($_SESSION['error_message'] ?? null) === $errorBeforeUpdate) {
-                $_SESSION['success_message'] = __('Libro aggiornato con successo!');
+                $_SESSION['success_message'] = __('Libro aggiornato con successo!') . $shelfPosition['notice'];
             }
 
             return $response->withHeader('Location', url('/admin/books/' . $id))->withStatus(302);
@@ -3522,10 +3734,13 @@ class LibriController
             $bindValues[] = $autoreId;
         }
 
+        $withDetails = $format !== 'librarything' && \App\Support\SchemaInfo::hasTable($db, 'media_details');
+        $detailColumns = $withDetails ? 'MAX(md.profile) AS md_profile, MAX(md.fields_json) AS md_fields,' : '';
+        $detailJoin = $withDetails ? 'LEFT JOIN media_details md ON md.libro_id = l.id' : '';
         // Build the query. CI-SOFT-DELETE-EXEMPT: l.deleted_at IS NULL is appended to this exact export before prepare/query.
         $query = "
             SELECT
-                l.*,
+                l.*, $detailColumns
                 GROUP_CONCAT(DISTINCT CASE WHEN la.ruolo = 'principale' THEN a.nome END
                              ORDER BY la.ordine_credito, a.nome SEPARATOR ';') as autori_nomi,
                 GROUP_CONCAT(DISTINCT CASE WHEN la.ruolo = 'co-autore' THEN a.nome END
@@ -3550,6 +3765,7 @@ class LibriController
             LEFT JOIN autori a ON la.autore_id = a.id
             LEFT JOIN editori e ON l.editore_id = e.id
             LEFT JOIN generi g ON l.genere_id = g.id
+            $detailJoin
         ";
 
         if (!empty($selectedIds)) {
@@ -3616,6 +3832,11 @@ class LibriController
         // Probed once: the column only exists where the desiderata plugin has
         // run its schema step.
         $exportsDesiderata = $format !== 'librarything' && \App\Support\BookVisibility::hasDesiderata($db);
+        $exportsDetails = $withDetails && array_filter(array_column($libri, 'md_profile')) !== [];
+        $exportsIsbnSet = array_filter(array_column($libri, 'isbn_set')) !== [];
+        if ($format === 'librarything') {
+            $libri = \App\Support\SetVolumeRow::forLibraryThing($db, $libri);
+        }
 
         // CSV headers based on format
         if ($format === 'librarything') {
@@ -3656,6 +3877,13 @@ class LibriController
             // and any consumer positioning by index keeps working.
             if ($exportsDesiderata) {
                 $headers[] = 'is_desiderata';
+            }
+            // Same reason: only a file that has volumes of a set carries it.
+            if ($exportsIsbnSet) {
+                $headers[] = 'isbn_set';
+            }
+            if ($exportsDetails) {
+                $headers[] = 'media_details';
             }
         }
 
@@ -3711,6 +3939,15 @@ class LibriController
                 ];
                 if ($exportsDesiderata) {
                     $row[] = (int) ($libro['is_desiderata'] ?? 0);
+                }
+                if ($exportsIsbnSet) {
+                    $row[] = $libro['isbn_set'] ?? '';
+                }
+                if ($exportsDetails) {
+                    $row[] = empty($libro['md_profile']) ? '' : json_encode([
+                        'profile' => \App\Support\MediaDetails::effectiveProfile($libro['md_profile'], $libro['tipo_media'] ?? null),
+                        'values' => json_decode($libro['md_fields'], true, 5, JSON_THROW_ON_ERROR),
+                    ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
                 }
             }
 
@@ -3943,7 +4180,7 @@ class LibriController
     /**
      * Sync book covers using scraping plugins (Open Library, Scraper Pro, Scraper API)
      */
-    public function syncCovers(Request $request, Response $response, mysqli $db): Response
+    public function syncCovers(Request $request, Response $response, mysqli $db, ?callable $download = null): Response
     {
         set_time_limit(600); // 10 minutes max
         // The route marks itself as the top-level HTTP request: release the
@@ -3955,111 +4192,84 @@ class LibriController
             session_write_close();
         }
 
-        $synced = 0;
-        $skipped = 0;
-        $errors = 0;
+        // Without `after` each call goes on from where the previous one stopped,
+        // as the enrichment batches do: a client that only repeats the call
+        // still walks the whole catalogue. One that sends its own cursor leaves
+        // the stored one alone.
+        $params = $request->getQueryParams();
+        $resume = !isset($params['after']);
+        $settings = new \App\Models\SettingsRepository($db);
+        $after = $resume
+            ? max(0, (int) $settings->get('cover_sync', 'cursor', '0'))
+            : filter_var($params['after'], FILTER_VALIDATE_INT);
+        if ($after === false || $after < 0) {
+            $response->getBody()->write('{"success":false}');
+            return $response->withHeader('Content-Type', 'application/json')->withStatus(422);
+        }
 
-        // Find all books with ISBN but without LOCAL cover (missing, placeholder, or remote URL).
-        // The SQL filter catches the obvious cases (NULL, empty, placeholder, http://...);
-        // an additional filesystem check below catches the trickier case of a DB
-        // column pointing to a local path whose file has been deleted/lost.
-        $query = "SELECT id, isbn13, isbn10, titolo, copertina_url
-                  FROM libri
-                  WHERE (isbn13 IS NOT NULL AND isbn13 != '' OR isbn10 IS NOT NULL AND isbn10 != '')
-                    AND deleted_at IS NULL
-                  ORDER BY id DESC";
-
-        $result = $db->query($query);
-        $books = [];
-        // Resolve covers dir once. realpath() returns false if the directory
-        // doesn't exist yet (fresh install before any cover was downloaded);
-        // in that case any local cover_url is unreachable, so every book
-        // with a non-remote URL becomes a re-fetch candidate — exactly what
-        // we want on first sync.
-        $baseDir = realpath($this->getCoversUploadPath());
-        while ($row = $result->fetch_assoc()) {
-            $url = (string) ($row['copertina_url'] ?? '');
-            $needsCover = $url === ''
-                || strpos($url, 'placeholder.jpg') !== false
-                || preg_match('#^https?://#i', $url) === 1;
-            if (!$needsCover) {
-                // Has a local cover_url — verify the file actually exists AND
-                // resolves inside $baseDir (defence-in-depth: basename() already
-                // strips path components, realpath()+str_starts_with() catches
-                // any symlink that points outside the covers dir).
-                if ($baseDir === false) {
-                    $needsCover = true; // covers dir gone → treat all as missing
-                } else {
-                    $candidate = $baseDir . DIRECTORY_SEPARATOR . basename($url);
-                    $resolved  = realpath($candidate);
-                    if ($resolved === false
-                        || !str_starts_with($resolved, $baseDir . DIRECTORY_SEPARATOR)
-                        || !is_file($resolved)
-                    ) {
-                        $needsCover = true;
-                    }
-                }
+        // Scan a bounded window, including rows with stale local paths. An
+        // unanswered ISBN still advances the cursor, so it cannot starve the rest.
+        $stmt = $db->prepare("SELECT id, isbn13, isbn10, copertina_url FROM libri
+            WHERE (COALESCE(isbn13, '') <> '' OR COALESCE(isbn10, '') <> '')
+              AND id > ? AND deleted_at IS NULL ORDER BY id LIMIT 501");
+        $stmt->execute([$after]);
+        $rows = $stmt->get_result();
+        if ($resume && $after > 0 && $rows->num_rows === 0) {
+            // Nothing after the stored position: start again from the first book.
+            $after = 0;
+            $stmt->execute([$after]);
+            $rows = $stmt->get_result();
+        }
+        $download ??= static function (string $isbn): string {
+            $image = \App\Support\ScrapingService::scrapeBookCover($isbn, 3)['image'] ?? '';
+            return $image === '' ? '' : (new CoverController())->downloadFromUrl($image)['file_url'];
+        };
+        $started = microtime(true);
+        $synced = $skipped = $errors = $attempts = $scanned = 0;
+        $next = null;
+        while ($book = $rows->fetch_assoc()) {
+            if ($scanned >= 500 || $attempts >= 5 || ($scanned && microtime(true) - $started >= 15)) {
+                $next = $after;
+                break;
             }
-            if ($needsCover) {
-                $books[] = $row;
+            $after = (int) $book['id'];
+            $scanned++;
+            if (\App\Support\LocalCover::available((string) $book['copertina_url'])) {
+                continue;
+            }
+            if ($attempts++ > 0) {
+                sleep(2);
+            }
+            try {
+                $isbn = (string) ($book['isbn13'] ?: $book['isbn10']);
+                $file = $download($isbn);
+                if ($file === '') {
+                    $errors++;
+                    continue;
+                }
+                // A manual edit, even one made while downloading, takes priority.
+                $update = $db->prepare('UPDATE libri SET copertina_url = ? WHERE id = ? AND deleted_at IS NULL
+                    AND BINARY copertina_url <=> BINARY ? AND isbn13 <=> ? AND isbn10 <=> ?');
+                $update->execute([$file, $after, $book['copertina_url'], $book['isbn13'], $book['isbn10']]);
+                if ($update->affected_rows !== 1) {
+                    $this->deleteLocalCoverFile($file);
+                    $skipped++;
+                    continue;
+                }
+                \App\Support\ContentCache::deferBooksChanged();
+                $synced++;
+            } catch (\Throwable $e) {
+                $errors++;
+                \App\Support\SecureLogger::error('Cover sync failed', ['book_id' => $after, 'exception' => get_class($e)]);
             }
         }
 
-        error_log("[Cover Sync] Found " . count($books) . " books without covers");
-
-        $coverController = new \App\Controllers\CoverController();
-
-        foreach ($books as $book) {
-            $isbn = $book['isbn13'] ?: $book['isbn10'];
-
-            if (!$isbn) {
-                $skipped++;
-                continue;
-            }
-
+        if ($resume) {
             try {
-                error_log("[Cover Sync] Attempting to scrape cover for book ID {$book['id']}, ISBN: $isbn");
-
-                // Use scraping controller to get book data
-                $scrapedData = $this->scrapeBookCover($isbn);
-
-                if (!empty($scrapedData['image'])) {
-                    // Download cover locally, never store remote URLs
-                    try {
-                        $coverData = $coverController->downloadFromUrl($scrapedData['image']);
-
-                        if (!empty($coverData['file_url'])) {
-                            $stmt = $db->prepare("UPDATE libri SET copertina_url = ? WHERE id = ? AND deleted_at IS NULL");
-                            $stmt->bind_param('si', $coverData['file_url'], $book['id']);
-                            $stmt->execute();
-                            $stmt->close();
-
-                            // Cover is in the cached book-detail DTO / catalog rows
-                            // (#387). Defer collapses the whole bulk sync into a
-                            // single invalidation at shutdown.
-                            \App\Support\ContentCache::deferBooksChanged();
-
-                            $synced++;
-                            error_log("[Cover Sync] Cover downloaded for book ID {$book['id']}: {$coverData['file_url']}");
-                        } else {
-                            $errors++;
-                            error_log("[Cover Sync] Cover download returned empty for book ID {$book['id']}");
-                        }
-                    } catch (\Throwable $e) {
-                        $errors++;
-                        error_log("[Cover Sync] Cover download failed for book ID {$book['id']}: " . $e->getMessage());
-                    }
-                } else {
-                    $errors++;
-                    error_log("[Cover Sync] No cover found for book ID {$book['id']}, ISBN: $isbn");
-                }
-
-                // Rate limiting: wait 2 seconds between requests
-                sleep(2);
-
+                $settings->set('cover_sync', 'cursor', (string) ($next ?? 0));
             } catch (\Throwable $e) {
-                $errors++;
-                error_log("[Cover Sync] Error scraping book ID {$book['id']}: " . $e->getMessage());
+                // Losing the position only means the next call starts earlier.
+                \App\Support\SecureLogger::warning('Could not store the cover sync cursor', ['error' => $e->getMessage()]);
             }
         }
 
@@ -4068,20 +4278,11 @@ class LibriController
             'synced' => $synced,
             'skipped' => $skipped,
             'errors' => $errors,
-            'total' => count($books)
-        ]));
+            'total' => $attempts,
+            'next_after' => $next,
+        ], JSON_THROW_ON_ERROR));
 
         return $response->withHeader('Content-Type', 'application/json');
-    }
-
-    /**
-     * Scrape book cover from online services
-     * Uses centralized scraping service with hooks system
-     */
-    private function scrapeBookCover(string $isbn): array
-    {
-        // Use centralized scraping service for cover only
-        return \App\Support\ScrapingService::scrapeBookCover($isbn, 3);
     }
 
     /**

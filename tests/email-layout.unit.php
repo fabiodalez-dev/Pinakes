@@ -18,6 +18,17 @@ $check = static function (bool $condition, string $label) use (&$passed, &$faile
     echo "  FAIL {$label}\n";
 };
 
+// Generate the actual MIME headers without opening a mail transport.
+$mail = new \PHPMailer\PHPMailer\PHPMailer(true);
+$mail->CharSet = 'UTF-8';
+$mail->setFrom('library@example.org');
+$mail->addAddress('reader@example.org');
+$mail->Subject = str_repeat('返却期限 📚 ', 12);
+$mail->Body = 'Reminder';
+$mail->preSend();
+$headers = iconv_mime_decode_headers($mail->getSentMIMEMessage(), ICONV_MIME_DECODE_CONTINUE_ON_ERROR, 'UTF-8');
+$check(($headers['Subject'] ?? '') === $mail->Subject, 'PHPMailer preserves long multilingual notification subjects');
+
 $fragment = '<h2>Prestito approvato</h2>'
     . '<div style="background-color:#ecfdf5;border-left:4px solid #10b981;padding:15px">Il libro è pronto.</div>'
     . '<p><a href="https://example.test/book/1" style="background-color:#3b82f6;color:white;padding:10px 20px">Apri</a></p>';

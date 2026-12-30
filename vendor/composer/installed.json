@@ -1373,17 +1373,17 @@
         },
         {
             "name": "masterminds/html5",
-            "version": "2.13.0",
-            "version_normalized": "2.13.0.0",
+            "version": "2.14.0",
+            "version_normalized": "2.14.0.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/Masterminds/html5-php.git",
-                "reference": "a0d4fa584963d60c6abef6606e1f11ad91df07fd"
+                "reference": "c5f3b76a93ceee2344b916078e0eda8e2f1118ff"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/Masterminds/html5-php/zipball/a0d4fa584963d60c6abef6606e1f11ad91df07fd",
-                "reference": "a0d4fa584963d60c6abef6606e1f11ad91df07fd",
+                "url": "https://api.github.com/repos/Masterminds/html5-php/zipball/c5f3b76a93ceee2344b916078e0eda8e2f1118ff",
+                "reference": "c5f3b76a93ceee2344b916078e0eda8e2f1118ff",
                 "shasum": ""
             },
             "require": {
@@ -1394,7 +1394,7 @@
             "require-dev": {
                 "phpunit/phpunit": "^6 || ^7 || ^8 || ^9 || ^10"
             },
-            "time": "2026-12-08T21:56:46+00:00",
+            "time": "2026-12-28T16:04:39+00:00",
             "type": "library",
             "extra": {
                 "branch-alias": {
@@ -1438,7 +1438,7 @@
             ],
             "support": {
                 "issues": "https://github.com/Masterminds/html5-php/issues",
-                "source": "https://github.com/Masterminds/html5-php/tree/2.13.0"
+                "source": "https://github.com/Masterminds/html5-php/tree/2.14.0"
             },
             "install-path": "../masterminds/html5"
         },
@@ -1842,17 +1842,17 @@
         },
         {
             "name": "phpmailer/phpmailer",
-            "version": "v7.4.1",
-            "version_normalized": "7.4.1.0",
+            "version": "v7.5.3",
+            "version_normalized": "7.5.3.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/PHPMailer/PHPMailer.git",
-                "reference": "4ddb1d8485a4216f8a97beaf185361669c619dc2"
+                "reference": "8329e383f55ed60ac0b877fcc8d319ac0c7ceb44"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/PHPMailer/PHPMailer/zipball/4ddb1d8485a4216f8a97beaf185361669c619dc2",
-                "reference": "4ddb1d8485a4216f8a97beaf185361669c619dc2",
+                "url": "https://api.github.com/repos/PHPMailer/PHPMailer/zipball/8329e383f55ed60ac0b877fcc8d319ac0c7ceb44",
+                "reference": "8329e383f55ed60ac0b877fcc8d319ac0c7ceb44",
                 "shasum": ""
             },
             "require": {
@@ -1883,7 +1883,8 @@
                 "symfony/polyfill-mbstring": "To support UTF-8 if the Mbstring PHP extension is not enabled (^1.2)",
                 "thenetworg/oauth2-azure": "Needed for Microsoft XOAUTH2 authentication"
             },
-            "time": "2026-12-04T10:35:10+00:00",
+            "time": "2026-12-29T17:40:06+00:00",
+            "published-time": "2026-12-29T18:45:43+00:00",
             "type": "library",
             "installation-source": "dist",
             "autoload": {
@@ -1915,7 +1916,7 @@
             "description": "PHPMailer is a full-featured email creation and transfer class for PHP",
             "support": {
                 "issues": "https://github.com/PHPMailer/PHPMailer/issues",
-                "source": "https://github.com/PHPMailer/PHPMailer/tree/v7.4.1"
+                "source": "https://github.com/PHPMailer/PHPMailer/tree/v7.5.3"
             },
             "funding": [
                 {

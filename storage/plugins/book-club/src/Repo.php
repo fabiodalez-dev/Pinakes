@@ -1507,18 +1507,18 @@ class Repo
     {
         $like = '%' . str_replace(['%', '_'], ['\\%', '\\_'], $q) . '%';
         return $this->rows(
-            "SELECT l.id, l.titolo, l.anno_pubblicazione, l.copertina_url,
+            "SELECT l.id, l.titolo, l.numero_serie, l.anno_pubblicazione, l.copertina_url,
                     (SELECT GROUP_CONCAT(" . \App\Support\AuthorName::DISPLAY_SQL_A . " SEPARATOR ', ')
                        FROM libri_autori la JOIN autori a ON a.id = la.autore_id
                       WHERE la.libro_id = l.id
                         AND la.ruolo IN ('principale', 'co-autore')) AS autori
                FROM libri l
               WHERE l.deleted_at IS NULL
-                AND (l.titolo LIKE ? OR l.isbn13 LIKE ? OR l.isbn10 LIKE ?)
+                AND (l.titolo LIKE ? OR l.isbn13 LIKE ? OR l.isbn10 LIKE ? OR " . \App\Support\SharedIsbn::column($this->db) . " LIKE ?)
               ORDER BY l.titolo ASC
               LIMIT ?",
-            'sssi',
-            [$like, $like, $like, max(1, min(25, $limit))]
+            'ssssi',
+            [$like, $like, $like, $like, max(1, min(25, $limit))]
         );
     }
 

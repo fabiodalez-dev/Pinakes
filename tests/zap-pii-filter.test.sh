@@ -136,7 +136,11 @@ for routes_file in "$ROOT_DIR"/locale/routes_*.json; do
     routes_matrix+="${routes_matrix:+$'\n'}$rows"
 done
 
-expected_routes=$((5 * ${#ROUTE_KEYS[@]}))
+shipped_locales=(it_IT en_US de_DE fr_FR da_DK ru_RU)
+for shipped_locale in "${shipped_locales[@]}"; do
+    [[ -s "$ROOT_DIR/locale/routes_${shipped_locale}.json" ]] || { echo "Missing routes for $shipped_locale" >&2; exit 1; }
+done
+expected_routes=$((${#shipped_locales[@]} * ${#ROUTE_KEYS[@]}))
 actual_routes=$(wc -l <<<"$routes_matrix" | tr -d ' ')
 if [[ "$actual_routes" != "$expected_routes" ]]; then
     echo "FAIL: expected $expected_routes localized route rows, got $actual_routes" >&2
@@ -163,7 +167,9 @@ while IFS=$'\t' read -r locale key route; do
     fi
 done <<<"$routes_matrix"
 
-assert_allowed 'BIBFRAME book API' "$(make_alert 'http://localhost:8081/api/bibframe/book/123')"
+assert_blocked 'Russian catalogue unknown identifier' "$(make_alert 'http://localhost:8081/ru/katalog-knig' '9781234567897')"
+assert_blocked 'Russian admin' "$(make_alert 'http://localhost:8081/ru/admin/users')"
+assert_allowed 'BIBFRAME book API'  "$(make_alert 'http://localhost:8081/api/bibframe/book/123')"
 assert_allowed 'localized BIBFRAME book API' "$(make_alert 'http://localhost:8081/da/api/bibframe/book/123')"
 assert_allowed 'BIBFRAME Work API' "$(make_alert 'http://localhost:8081/api/bibframe/book/123/work')"
 assert_allowed 'BIBFRAME Instance API' "$(make_alert 'http://localhost:8081/api/bibframe/book/123/instance')"

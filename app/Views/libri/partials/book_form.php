@@ -16,6 +16,8 @@ $articleHintState = $articleHintState ?? \App\Support\PeriodicalArticlesHint::AB
 $scaffali = $scaffali ?? [];
 $mensole = $mensole ?? [];
 $libraryThingInstalled = $libraryThingInstalled ?? false;
+// Off until the migration has added the column: what is typed could not be saved.
+$setIsbnAvailable = $setIsbnAvailable ?? true;
 
 $initialAuthors = array_map(static function ($author) {
     return [
@@ -236,6 +238,11 @@ $selectedSeriesType = \App\Support\SeriesLabels::canonical($book['tipo_collana']
               <label for="luogo_pubblicazione" class="form-label"><?= __("Luogo di pubblicazione") ?></label>
               <input id="luogo_pubblicazione" name="luogo_pubblicazione" type="text" maxlength="255" class="form-input" placeholder="<?= htmlspecialchars(__('es. Milano'), ENT_QUOTES, 'UTF-8') ?>" value="<?php echo HtmlHelper::e($book['luogo_pubblicazione'] ?? ''); ?>" />
               <p class="text-xs text-gray-500 mt-1"><?= __("La città indicata sul frontespizio; compare nelle citazioni Chicago e Harvard") ?></p>
+            </div>
+            <div>
+              <label for="isbn_set" class="form-label"><?= __("ISBN dell'opera completa") ?></label>
+              <input id="isbn_set" name="isbn_set" type="text" maxlength="40" class="form-input" value="<?php echo htmlspecialchars((string) ($book['isbn_set'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>"<?= $setIsbnAvailable ? '' : ' disabled' ?> aria-describedby="isbn_set_help" />
+              <p id="isbn_set_help" class="text-xs text-gray-500 mt-1"><?= __("Solo per opere in più volumi vendute con un unico ISBN: scrivilo qui in ogni volume. Lascia vuoto per tutti gli altri libri.") ?></p>
             </div>
           </div>
 
@@ -589,6 +596,7 @@ $selectedSeriesType = \App\Support\SeriesLabels::canonical($book['tipo_collana']
       // in the form (and posted) when hidden so switching type loses nothing.
       $isFilmRecord = \App\Support\MediaLabels::resolveTipoMedia($book['formato'] ?? null, $book['tipo_media'] ?? null) === 'dvd';
       ?>
+      <?php if (!empty($showDetails)) { require __DIR__ . '/media-details.php'; } ?>
       <!-- Film / Video Section -->
       <div class="card" id="film-details" <?= $isFilmRecord ? '' : 'hidden' ?>>
         <div class="card-header">
@@ -780,7 +788,7 @@ $selectedSeriesType = \App\Support\SeriesLabels::canonical($book['tipo_collana']
                 <?php // A cover whose file is gone shows no empty frame, but keeps "Rimuovi": it is the only way to clear the dead path. ?>
                 <div class="inline-flex flex-col items-start space-y-2" data-current-cover>
                   <div class="relative group">
-                    <img src="<?php echo htmlspecialchars(url($currentCover), ENT_QUOTES, 'UTF-8'); ?>" alt="Copertina attuale" class="max-h-48 object-contain border border-gray-200 rounded-lg shadow-sm" data-current-cover-img />
+                    <img src="<?php echo htmlspecialchars(url($currentCover), ENT_QUOTES, 'UTF-8'); ?>" alt="<?= htmlspecialchars(__('Copertina attuale'), ENT_QUOTES, 'UTF-8') ?>" class="max-h-48 object-contain border border-gray-200 rounded-lg shadow-sm" data-current-cover-img />
                   </div>
                   <div class="flex items-center gap-2">
                     <span class="text-xs text-gray-500" data-cover-caption><?= __("Copertina attuale") ?></span>
@@ -875,6 +883,7 @@ $selectedSeriesType = \App\Support\SeriesLabels::canonical($book['tipo_collana']
               <label for="posizione_progressiva_input" class="form-label"><?= __("Posizione progressiva") ?></label>
               <div class="flex flex-col gap-2">
                 <input type="number" min="1" name="posizione_progressiva" id="posizione_progressiva_input" class="form-input" value="<?php echo $initialPosizioneProgressiva ?: ''; ?>" placeholder="<?= htmlspecialchars(__('Auto'), ENT_QUOTES, 'UTF-8') ?>" />
+                <input type="hidden" name="posizione_auto" id="posizione_auto" value="0" />
                 <button type="button" id="btnAutoPosition" class="btn-outline w-full sm:w-auto"><i class="fas fa-sync mr-2"></i><?= __("Genera automaticamente") ?></button>
                 <p class="text-xs text-gray-500"><?= __("Lascia vuoto o usa \"Genera\" per assegnare automaticamente la prossima posizione disponibile.") ?></p>
               </div>
@@ -926,7 +935,7 @@ $selectedSeriesType = \App\Support\SeriesLabels::canonical($book['tipo_collana']
                   <option value=""><?= __("Nessuna valutazione") ?></option>
                   <?php for ($i = 1; $i <= 5; $i++): ?>
                     <option value="<?= $i ?>" <?= isset($book['rating']) && (int)$book['rating'] === $i ? 'selected' : '' ?>>
-                      <?= $i ?> <?= $i === 1 ? __('stella') : __('stelle') ?>
+                      <?= $i ?> <?= __n('stella', 'stelle', $i) ?>
                     </option>
                   <?php endfor; ?>
                 </select>
@@ -1220,6 +1229,13 @@ $selectedSeriesType = \App\Support\SeriesLabels::canonical($book['tipo_collana']
 const FORM_MODE = <?php echo json_encode($mode, JSON_HEX_TAG); ?>;
 const INITIAL_BOOK = <?php echo $initialDataJsonRaw; ?>;
 const CSRF_TOKEN = <?php echo json_encode($csrfToken, JSON_HEX_TAG); ?>;
+
+// Choices.js writes "Remove item" by itself: the first text goes in as HTML, the second in an attribute.
+const choicesRemoveLabel = <?= json_encode(__('Rimuovi'), JSON_HEX_TAG) ?>;
+const choicesRemoveTexts = {
+    removeItemIconText: <?= json_encode(htmlspecialchars(__('Rimuovi'), ENT_QUOTES, 'UTF-8'), JSON_HEX_TAG) ?>,
+    removeItemLabelText: (value, raw, item) => `${choicesRemoveLabel}: ${item?.label?.raw ?? item?.label ?? raw}`
+};
 
 // i18n translations for JavaScript - Inject PHP translations into JS
 // Merge global translations (from layout) with local fallbacks; global wins if defined
@@ -1574,6 +1590,7 @@ function initializeChoicesJS() {
             // results" until the next keystroke.
             searchChoices: false,
             removeItemButton: true,
+            ...choicesRemoveTexts,
             addItems: true,
             duplicateItemsAllowed: false,
             placeholder: true,
@@ -2135,6 +2152,7 @@ function initContributorPicker(roleKey) {
             // hide fresh results as "no results".
             searchChoices: false,
             removeItemButton: true,
+            ...choicesRemoveTexts,
             addItems: true,
             duplicateItemsAllowed: false,
             placeholder: true,
@@ -2293,6 +2311,7 @@ function initializePublishersChoices() {
             // hide fresh results as "no results".
             searchChoices: false,
             removeItemButton: true,
+            ...choicesRemoveTexts,
             addItems: true,
             duplicateItemsAllowed: false,
             placeholder: true,
@@ -2576,8 +2595,13 @@ function initializeGeneriDropdowns() {
     }
   } catch (e) { console.error('Failed to load genre roots:', e); } })();
 
+  // Ignore responses for a previous selection, including A → B → A.
+  let rootRequest = 0;
+  let genreRequest = 0;
   // 2) Cambio radice => carica generi (figli della radice)
   radiceSelect.addEventListener('change', async function() {
+    const requestId = ++rootRequest;
+    ++genreRequest;
     const rootId = parseInt(this.value || '0', 10);
     resetGenere(__('Seleziona prima una radice...'));
     resetSottogenere(__('Seleziona prima un genere...'));
@@ -2586,6 +2610,7 @@ function initializeGeneriDropdowns() {
         const res = await fetch(`${window.BASE_PATH}/api/generi/sottogeneri?parent_id=${encodeURIComponent(rootId)}`);
         if (!res.ok) throw new Error('Network error');
         const data = await res.json();
+        if (requestId !== rootRequest) return;
         genereSelect.innerHTML = `<option value="0">${escapeHtml(__("Seleziona genere..."))}</option>`;
         data.forEach(g => {
           const opt = document.createElement('option');
@@ -2593,9 +2618,9 @@ function initializeGeneriDropdowns() {
           opt.textContent = g.nome;
           genereSelect.appendChild(opt);
         });
-        genereSelect.disabled = false;
+        genereSelect.disabled = data.length === 0;
         updatePath();
-        if (!genereApplied && initialGenere > 0) {
+        if (!genereApplied && initialGenere > 0 && rootId === initialRadice) {
           genereSelect.value = String(initialGenere);
           genereApplied = true;
           syncHidden();
@@ -2614,6 +2639,7 @@ function initializeGeneriDropdowns() {
 
   // 3) Cambio genere => carica sottogeneri
   genereSelect.addEventListener('change', async function() {
+    const requestId = ++genreRequest;
     const parentId = parseInt(this.value || '0', 10);
     resetSottogenere(__('Seleziona prima un genere...'));
     if (parentId > 0) {
@@ -2621,6 +2647,7 @@ function initializeGeneriDropdowns() {
         const res = await fetch(`${window.BASE_PATH}/api/generi/sottogeneri?parent_id=${encodeURIComponent(parentId)}`);
         if (!res.ok) throw new Error('Network error');
         const data = await res.json();
+        if (requestId !== genreRequest) return;
         sottogenereSelect.innerHTML = `<option value="0">${escapeHtml(bookFormI18n.noSubgenre)}</option>`;
         data.forEach(sg => {
           const opt = document.createElement('option');
@@ -2628,8 +2655,8 @@ function initializeGeneriDropdowns() {
           opt.textContent = sg.nome;
           sottogenereSelect.appendChild(opt);
         });
-        sottogenereSelect.disabled = false;
-        if (!sottogenereApplied && initialSottogenere > 0) {
+        sottogenereSelect.disabled = data.length === 0;
+        if (!sottogenereApplied && initialSottogenere > 0 && parentId === initialGenere) {
           sottogenereSelect.value = String(initialSottogenere);
           sottogenereApplied = true;
         }
@@ -2662,8 +2689,10 @@ function initializeSuggestCollocazione() {
   btn.addEventListener('click', async () => {
     const gid = parseInt(document.getElementById('genere_select')?.value || '0', 10) || 0;
     const sid = parseInt(document.getElementById('sottogenere_select')?.value || '0', 10) || 0;
+    const bookId = parseInt(INITIAL_BOOK.id || '0', 10) || 0;
+    const bookParam = bookId ? `&book_id=${bookId}` : '';
     try {
-      const res = await fetch(`${window.BASE_PATH}/api/collocazione/suggerisci?genere_id=${gid}&sottogenere_id=${sid}`);
+      const res = await fetch(`${window.BASE_PATH}/api/collocazione/suggerisci?genere_id=${gid}&sottogenere_id=${sid}${bookParam}`);
       if (!res.ok) throw new Error('Network error');
       const data = await res.json();
       if (data && data.scaffale_id) {
@@ -2735,7 +2764,17 @@ function initializeCollocationFilters() {
     }
   }
 
-  async function updateAutoPosition(force = false) {
+  // Tells the server a number filled in here from one typed by hand (#602).
+  const autoFlag = document.getElementById('posizione_auto');
+  function fillPosition(value) {
+    posizioneInput.value = value;
+    if (autoFlag) autoFlag.value = value === '' ? '0' : '1';
+  }
+
+  let positionRequest = 0;
+
+  async function updateAutoPosition() {
+    const ticket = ++positionRequest;
     const sid = normalizeNumber(scaffaleSel.value);
     const mid = normalizeNumber(mensolaSel.value);
     if (sid > 0 && mid > 0) {
@@ -2749,12 +2788,13 @@ function initializeCollocationFilters() {
         const res = await fetch(`${window.BASE_PATH}/api/collocazione/next?${params.toString()}`);
         if (!res.ok) return;
         const data = await res.json();
+        // The shelf changed again while this answer was on its way.
+        if (ticket !== positionRequest) return;
         if (data.scaffale_code) lastScaffaleCode = data.scaffale_code;
         if (data.mensola_level) lastMensolaLevel = data.mensola_level;
-        if (!posizioneInput.dataset.manual || force) {
-          posizioneInput.value = data.next_position ?? '';
-        }
-        if (!posizioneInput.dataset.manual || force) {
+        // A number typed, or the stored one put back, in the meantime stays.
+        if (!posizioneInput.dataset.manual) {
+          fillPosition(String(data.next_position ?? ''));
           if (data.collocazione) {
             collocazionePreview.value = data.collocazione;
           }
@@ -2765,8 +2805,8 @@ function initializeCollocationFilters() {
         console.error(<?= json_encode(__("Impossibile aggiornare la posizione automatica"), JSON_HEX_TAG) ?>, error);
       }
     } else {
-      if (!posizioneInput.dataset.manual || force) {
-        posizioneInput.value = '';
+      if (!posizioneInput.dataset.manual) {
+        fillPosition('');
       }
       collocazionePreview.value = '';
       lastScaffaleCode = '';
@@ -2775,6 +2815,7 @@ function initializeCollocationFilters() {
   }
 
   posizioneInput.addEventListener('input', () => {
+    if (autoFlag) autoFlag.value = '0';
     if (posizioneInput.value === '' || Number.parseInt(posizioneInput.value, 10) <= 0) {
       delete posizioneInput.dataset.manual;
     } else {
@@ -2803,7 +2844,7 @@ function initializeCollocationFilters() {
       autoBtn.innerHTML = `<i class="fas fa-spinner fa-spin mr-2"></i>${escapeHtml(__("Generazione..."))}`;
 
       delete posizioneInput.dataset.manual;
-      await updateAutoPosition(true);
+      await updateAutoPosition();
 
       // Restore button state
       autoBtn.disabled = false;
@@ -2831,12 +2872,12 @@ function initializeCollocationFilters() {
       mensolaSel.setAttribute('disabled', 'disabled');
     }
     delete posizioneInput.dataset.manual;
-    updateAutoPosition(true);
+    updateAutoPosition();
   });
 
   mensolaSel.addEventListener('change', () => {
     delete posizioneInput.dataset.manual;
-    updateAutoPosition(true);
+    updateAutoPosition();
   });
 
   if (FORM_MODE === 'edit') {
@@ -2859,19 +2900,21 @@ function initializeCollocationFilters() {
           mensolaSel.value = String(initialMensola);
           mensolaSel.dispatchEvent(new Event('change'));
           if (initialPosizione) {
-            posizioneInput.value = String(initialPosizione);
+            fillPosition(String(initialPosizione));
+            if (autoFlag) autoFlag.value = '0';
             posizioneInput.dataset.manual = '1';
-            updateAutoPosition(false);
+            updateAutoPosition();
           }
         }, 0);
       }
     } else if (initialPosizione) {
-      posizioneInput.value = String(initialPosizione);
+      fillPosition(String(initialPosizione));
+      if (autoFlag) autoFlag.value = '0';
       posizioneInput.dataset.manual = '1';
-      updateAutoPosition(false);
+      updateAutoPosition();
     }
   } else {
-    updateAutoPosition(false);
+    updateAutoPosition();
   }
 }
 
@@ -3117,21 +3160,40 @@ function setupEnhancedAutocomplete(inputId, suggestId, fetchUrl, onSelect, onEmp
 
 // Handle duplicate book detection
 async function handleDuplicateBook(existingBook) {
+    // Volumes sold with one ISBN (#427): the record found may be another volume
+    // of the same set, not this book.
+    const setOffer = existingBook.set_offer || null;
+    let asVolume = false;
     const result = await Swal.fire({
         icon: 'warning',
         title: escapeHtml(__('Libro Già Esistente')),
         html: `
-            <p class="mb-4">${escapeHtml(__('Esiste già un libro con lo stesso identificatore (ISBN/EAN).'))}</p>
+            <p class="mb-4">${escapeHtml(existingBook.by_set ? __("Questo codice è l'ISBN di un'opera in più volumi già in catalogo.") : __('Esiste già un libro con lo stesso identificatore (ISBN/EAN).'))}</p>
             <div class="bg-gray-100 p-4 rounded-lg mb-4 text-left">
                 <p class="font-semibold mb-2"><i class="fas fa-book mr-2"></i>${escapeHtml(__('Libro Esistente:'))}</p>
                 <p class="text-gray-700 mb-1"><strong>${escapeHtml(__('ID:'))}</strong> #${existingBook.id}</p>
                 <p class="text-gray-700 mb-1"><strong>${escapeHtml(__('Titolo:'))}</strong> ${escapeHtml(existingBook.title)}</p>
+                ${existingBook.series_number ? `<p class="text-gray-700 mb-1"><strong>${escapeHtml(__('Numero Serie'))}:</strong> ${escapeHtml(existingBook.series_number)}</p>` : ''}
                 ${existingBook.isbn13 ? `<p class="text-gray-700 mb-1"><strong>${escapeHtml(__('ISBN-13:'))}</strong> ${escapeHtml(existingBook.isbn13)}</p>` : ''}
                 ${existingBook.ean ? `<p class="text-gray-700 mb-1"><strong>${escapeHtml(__('EAN:'))}</strong> ${escapeHtml(existingBook.ean)}</p>` : ''}
+                ${existingBook.isbn_set ? `<p class="text-gray-700 mb-1"><strong>${escapeHtml(__("ISBN dell'opera completa"))}:</strong> ${escapeHtml(existingBook.isbn_set)}</p>` : ''}
                 ${existingBook.location ? `<p class="text-gray-700 mb-1"><strong>${escapeHtml(__('Collocazione:'))}</strong> <span class="inline-flex items-center px-2 py-1 bg-blue-100 text-blue-800 rounded-md text-sm"><i class="fas fa-map-marker-alt mr-1"></i>${escapeHtml(existingBook.location)}</span></p>` : `<p class="text-gray-700 mb-1"><strong>${escapeHtml(__('Collocazione:'))}</strong> <span class="text-gray-400">${escapeHtml(__('Non specificata'))}</span></p>`}
             </div>
             <p class="text-sm text-gray-600">${escapeHtml(__('Vuoi aumentare il numero di copie di questo libro?'))}</p>
+            ${setOffer ? `<div class="mt-4 pt-4 border-t border-gray-200">
+                <p class="text-sm text-gray-600 mb-2">${escapeHtml(__("Oppure è un volume diverso, venduto con lo stesso ISBN? Avrà una scheda, copie e prestiti suoi."))}</p>
+                <button type="button" id="duplicateAsVolume" class="btn-secondary"><i class="fas fa-layer-group mr-2"></i>${escapeHtml(__("È un altro volume della stessa opera"))}</button>
+            </div>` : ''}
         `,
+        didOpen: () => {
+            const volumeButton = document.getElementById('duplicateAsVolume');
+            if (volumeButton) {
+                volumeButton.addEventListener('click', () => {
+                    asVolume = true;
+                    Swal.close();
+                });
+            }
+        },
         showCancelButton: true,
         showDenyButton: true,
         confirmButtonText: '<i class="fas fa-plus mr-2"></i>' + escapeHtml(__('Aumenta Copie')),
@@ -3142,7 +3204,16 @@ async function handleDuplicateBook(existingBook) {
         reverseButtons: true
     });
 
-    if (result.isConfirmed) {
+    if (asVolume) {
+        const form = document.getElementById('bookForm');
+        form.querySelector('input[name="isbn_set"]').value = setOffer.isbn_set;
+        // The code names the set from now on: it cannot also be this volume's own.
+        setOffer.clear.forEach((name) => {
+            const field = form.querySelector(`input[name="${name}"]`);
+            if (field) field.value = '';
+        });
+        await submitBookForm(form);
+    } else if (result.isConfirmed) {
         // Show dialog to increase copies
         await increaseCopies(existingBook);
     } else if (result.isDenied) {
@@ -3253,6 +3324,62 @@ async function increaseCopies(book) {
     }
 }
 
+// Send the book form and handle the answer
+async function submitBookForm(form) {
+    // Show loading
+    Swal.fire({
+        title: FORM_MODE === 'edit' ? __('Aggiornamento in corso...') : __('Salvataggio in corso...'),
+        text: __('Attendere prego'),
+        allowOutsideClick: false,
+        showConfirmButton: false,
+        willOpen: () => {
+            Swal.showLoading();
+        }
+    });
+
+    // Submit via fetch to handle duplicate detection
+    try {
+        const formData = new FormData(form);
+        const response = await fetch(form.action, {
+            method: form.method || 'POST',
+            credentials: 'same-origin',
+            // fetch follows the redirect to the record page itself; this
+            // header (kept on the same-origin redirect) tells the layout
+            // not to show and drop the flash messages on that hidden
+            // load, so they appear on the page the browser opens next.
+            headers: { 'X-Pinakes-Fetch-Submit': '1' },
+            body: formData
+        });
+
+        if (response.status === 409) {
+            // Duplicate book found
+            const data = await response.json();
+            await handleDuplicateBook(data.existing_book);
+        } else if (response.ok || response.redirected) {
+            // Success - follow redirect or reload
+            if (response.redirected) {
+                window.location.href = response.url;
+            } else {
+                window.location.href = window.BASE_PATH + '/admin/books';
+            }
+        } else {
+            let message = __('Si è verificato un errore durante il salvataggio.');
+            if (response.status === 400 && response.headers.get('Content-Type')?.includes('application/json')) {
+                const error = await response.json();
+                if (error.error === 'validation' && typeof error.message === 'string') message = error.message;
+            }
+            Swal.fire({ icon: 'error', title: __('Errore'), text: message });
+        }
+    } catch (error) {
+        console.error('Form submission error:', error);
+        Swal.fire({
+            icon: 'error',
+            title: __('Errore'),
+            text: __('Si è verificato un errore di rete.')
+        });
+    }
+}
+
 // Initialize Form Validation
 function initializeFormValidation() {
 
@@ -3291,6 +3418,16 @@ function initializeFormValidation() {
                 icon: 'error',
                 title: __('ISBN13 Non Valido'),
                 text: __('ISBN13 deve contenere esattamente 13 cifre.')
+            });
+            return;
+        }
+
+        const isbnSet = form.querySelector('input[name="isbn_set"]').value.replace(/^\s*ISBN(?:-?1[03](?=[:\s]|(?:[^\dX]*[\dX]){10}(?:(?:\D*\d){3})?[^\dX]*$))?\s*:?/i, '').replace(/[\p{Pd}\s.\u00AD]/gu, '').toUpperCase();
+        if (isbnSet && !/^(\d{9}[\dX]|\d{8}|\d{12,14})$/.test(isbnSet)) {
+            Swal.fire({
+                icon: 'error',
+                title: __("ISBN dell'opera completa"),
+                text: __("ISBN dell'opera completa non valido: servono 10 o 13 cifre, oppure le cifre del codice a barre.")
             });
             return;
         }
@@ -3385,58 +3522,7 @@ function initializeFormValidation() {
         });
 
         if (result.isConfirmed) {
-            // Show loading
-            Swal.fire({
-                title: FORM_MODE === 'edit' ? __('Aggiornamento in corso...') : __('Salvataggio in corso...'),
-                text: __('Attendere prego'),
-                allowOutsideClick: false,
-                showConfirmButton: false,
-                willOpen: () => {
-                    Swal.showLoading();
-                }
-            });
-
-            // Submit via fetch to handle duplicate detection
-            try {
-                const formData = new FormData(form);
-                const response = await fetch(form.action, {
-                    method: form.method || 'POST',
-                    credentials: 'same-origin',
-                    // fetch follows the redirect to the record page itself; this
-                    // header (kept on the same-origin redirect) tells the layout
-                    // not to show and drop the flash messages on that hidden
-                    // load, so they appear on the page the browser opens next.
-                    headers: { 'X-Pinakes-Fetch-Submit': '1' },
-                    body: formData
-                });
-
-                if (response.status === 409) {
-                    // Duplicate book found
-                    const data = await response.json();
-                    await handleDuplicateBook(data.existing_book);
-                } else if (response.ok || response.redirected) {
-                    // Success - follow redirect or reload
-                    if (response.redirected) {
-                        window.location.href = response.url;
-                    } else {
-                        window.location.href = window.BASE_PATH + '/admin/books';
-                    }
-                } else {
-                    let message = __('Si è verificato un errore durante il salvataggio.');
-                    if (response.status === 400 && response.headers.get('Content-Type')?.includes('application/json')) {
-                        const error = await response.json();
-                        if (error.error === 'validation' && typeof error.message === 'string') message = error.message;
-                    }
-                    Swal.fire({ icon: 'error', title: __('Errore'), text: message });
-                }
-            } catch (error) {
-                console.error('Form submission error:', error);
-                Swal.fire({
-                    icon: 'error',
-                    title: __('Errore'),
-                    text: __('Si è verificato un errore di rete.')
-                });
-            }
+            await submitBookForm(form);
         }
     });
 
@@ -4357,6 +4443,17 @@ function initializeIsbnImport() {
             } catch (err) {
             }
 
+            // Only fill empty controls. The label and profile belong to the form.
+            const facts = {soggetti: data.subjects, generi: data.genres, ...data.specialist};
+            document.querySelectorAll('#media-details textarea:not(:disabled)').forEach(function (input) {
+                const key = input.id.slice('detail-'.length);
+                if (key === 'seriale') return;
+                const value = facts[key];
+                const text = Array.isArray(value) ? value.filter(v => typeof v === 'string').join(', ') : value;
+                if (!input.value.trim() && (typeof text === 'string' || typeof text === 'number')
+                    && String(text).length <= input.maxLength) input.value = String(text).trim();
+            });
+
             // Summary of fields populated
             const fieldsPopulated = [];
             if (data.title) fieldsPopulated.push('title');
@@ -4654,6 +4751,7 @@ function initBookTinyMCE() {
         convert_urls: false,
         base_url: TINYMCE_BASE,
         suffix: '.min',
+        language: <?= json_encode(tinymce_language(), JSON_HEX_TAG) ?>,
         model: 'dom',
         license_key: 'gpl',
         height: 360,

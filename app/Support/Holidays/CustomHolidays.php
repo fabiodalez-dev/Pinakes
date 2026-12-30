@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace App\Support\Holidays;
 
 use App\Support\DateHelper;
+use App\Support\I18n;
 
 /**
  * Holidays the library defines itself (table festivita_personalizzate): a
@@ -411,6 +412,10 @@ final class CustomHolidays
                 5 => __('La quinta'),
                 default => __('L’ultima'),
             };
+        }
+        // Russian: Wednesday, Friday and Saturday are feminine.
+        if (I18n::getLocale() === 'ru_RU' && in_array($weekday, [3, 5, 6], true)) {
+            return [1 => 'Первая', 'Вторая', 'Третья', 'Четвертая', 'Пятая'][$nth] ?? 'Последняя';
         }
         return match ($nth) {
             1 => __('Il primo'),

@@ -289,7 +289,7 @@ if (!empty($triggerWarnings)):
         <?= __("Grazie per aver scelto Pinakes!") ?>
     </p>
     <p style="color: #a0aec0; font-size: 14px;">
-        <?= __("Versione Installer:") ?> 1.0 | Data: <?= date('Y-m-d') ?>
+        <?= __("Versione Installer:") ?> 1.0 | <?= __("Data:") ?> <?= date('Y-m-d') ?>
     </p>
 </div>
 

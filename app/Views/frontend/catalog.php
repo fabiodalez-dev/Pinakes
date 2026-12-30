@@ -109,7 +109,7 @@ ob_start();
 <!-- Catalog Header -->
 <section class="catalog-header pk-catalog-head">
     <div class="pk-wrap">
-        <nav aria-label="breadcrumb">
+        <nav aria-label="<?= htmlspecialchars(__('Percorso di navigazione'), ENT_QUOTES, 'UTF-8') ?>">
             <ol class="breadcrumb pk-crumbs">
                 <li class="breadcrumb-item"><a href="<?= htmlspecialchars(url('/'), ENT_QUOTES, 'UTF-8') ?>"><?= __("Home") ?></a></li>
                 <li class="pk-crumbs__sep" aria-hidden="true">/</li>
@@ -125,12 +125,40 @@ ob_start();
                 <p class="catalog-subtitle pk-lead"><?= htmlspecialchars($catalogHeader['subtitle'], ENT_QUOTES, 'UTF-8') ?></p>
                 <?php endif; ?>
             </div>
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px">
+            <?php if (!empty($hasPaths)): ?>
+                <a class="pk-btn pk-btn--ghost" href="<?= htmlspecialchars(url(route_path('catalog')) . '?browse=paths', ENT_QUOTES, 'UTF-8') ?>"><?= __('Percorsi tematici') ?></a>
+            <?php endif ?>
+            <?php foreach (\App\Services\CatalogDirectory::labels() as $key => $label): ?>
+                <a class="pk-btn pk-btn--ghost" href="<?= htmlspecialchars(url(route_path('catalog')) . '?browse=' . $key, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?></a>
+            <?php endforeach; ?>
             <?php if (in_array('dvd', array_column($facetMediaTypes, 'value'), true)): ?>
             <a class="pk-btn pk-btn--ghost" href="<?= htmlspecialchars(route_path('films'), ENT_QUOTES, 'UTF-8') ?>"><i class="fas fa-film" aria-hidden="true"></i> <?= htmlspecialchars(__('Esplora i film'), ENT_QUOTES, 'UTF-8') ?></a>
             <?php endif; ?>
+            </div>
         </div>
     </div>
 </section>
+
+<?php if (!empty($_SESSION['user']['id'])): ?>
+<div class="pk-wrap">
+  <details class="pk-save-query">
+    <summary><?= __('Salva ricerca') ?></summary>
+    <form method="post" action="<?= htmlspecialchars(url('/api/user/reader-items'), ENT_QUOTES, 'UTF-8') ?>">
+      <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(\App\Support\Csrf::ensureToken(), ENT_QUOTES, 'UTF-8') ?>">
+      <input type="hidden" name="kind" value="search">
+      <input type="hidden" name="value">
+      <input type="text" name="label" aria-label="<?= htmlspecialchars(__('Nome [cosa]'), ENT_QUOTES, 'UTF-8') ?>" maxlength="160" required placeholder="<?= htmlspecialchars(__('Nome [cosa]'), ENT_QUOTES, 'UTF-8') ?>">
+      <button class="pk-btn pk-btn--ghost" type="submit"><?= __('Salva') ?></button>
+    </form>
+  </details>
+</div>
+<script<?= csp_nonce_attr() ?>>
+document.querySelector('.pk-save-query form').addEventListener('submit', function () {
+  this.elements.value.value = location.search.slice(1) || 'sort=recent';
+});
+</script>
+<?php endif; ?>
 
 <!-- Main Content -->
 <section class="pk-catalog">
@@ -253,6 +281,7 @@ ob_start();
                                 <path fill="currentColor" d="M416 208c0 45.9-14.9 88.3-40 122.7L502.6 457.4c12.5 12.5 12.5 32.8 0 45.3s-32.8 12.5-45.3 0L330.7 376C296.3 401.1 253.9 416 208 416 93.1 416 0 322.9 0 208S93.1 0 208 0 416 93.1 416 208zM208 352a144 144 0 1 0 0-288 144 144 0 1 0 0 288z"></path>
                             </svg>
                         </div>
+                        <p class="search-hint"><?= htmlspecialchars(__('Prova collana:Oscar, ruolo:traduttore o sede:Centrale.'), ENT_QUOTES, 'UTF-8') ?></p>
                         <p class="search-hint" id="search-hint"><?= htmlspecialchars(__('Usa le virgolette per la grafia esatta: "Häffner" trova solo Häffner, non Haffner.'), ENT_QUOTES, 'UTF-8') ?></p>
                     </div>
 
@@ -448,7 +477,7 @@ ob_start();
                 <div class="results-header">
                     <div class="results-info">
                         <strong id="total-count"><?= number_format($total_books) ?></strong>
-                        <span id="results-text"><?= ($total_articles ?? 0) > 0 ? __('Risultati') : ($total_books == 1 ? __('libro trovato') : __('libri trovati')) ?></span>
+                        <span id="results-text"><?= ($total_articles ?? 0) > 0 ? __('Risultati') : __n('libro trovato', 'libri trovati', (int) $total_books) ?></span>
                     </div>
                     <div class="pk-results__tools">
                         <button class="clear-filters-top-btn" data-pk-action="catalog-clear" title="<?= htmlspecialchars(__("Rimuovi tutti i filtri"), ENT_QUOTES, 'UTF-8') ?>">
@@ -467,7 +496,16 @@ ob_start();
                         <div class="pk-view" role="group" aria-label="<?= htmlspecialchars(__("Visualizzazione"), ENT_QUOTES, 'UTF-8') ?>">
                             <button type="button" class="pk-view__btn is-active" data-pk-view="grid" aria-pressed="true"><?= __("Griglia") ?></button>
                             <button type="button" class="pk-view__btn" data-pk-view="list" aria-pressed="false"><?= __("Lista") ?></button>
+                            <button type="button" class="pk-view__btn" data-pk-view="shelf" aria-pressed="false"><?= __("Scaffale") ?></button>
                         </div>
+                        <label class="pk-density" hidden>
+                            <span><?= __("Colonne") ?></span>
+                            <select id="pk-columns" aria-controls="books-grid">
+                                <?php foreach (range(4, 8) as $columns): ?>
+                                    <option value="<?= $columns ?>"<?= $columns === 6 ? ' selected' : '' ?>><?= $columns ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </label>
                     </div>
                 </div>
 
@@ -581,8 +619,7 @@ $i18nTranslations = [
     'torna_categoria_superiore' => __('Torna alla categoria superiore'),
 
     // Plurals
-    'libro_trovato' => __('libro trovato'),
-    'libri_trovati' => __('libri trovati'),
+    'libri_trovati' => plural_forms('libro trovato', 'libri trovati'),
     'risultati' => __('Risultati'),
 
     // Errors
@@ -599,11 +636,13 @@ $mediaTypesJson = json_encode($facetMediaTypes, $facetJsonFlags) ?: '[]';
 $editoriJson = json_encode(array_values($filter_options['editori'] ?? []), $facetJsonFlags) ?: '[]';
 $suppressJson = json_encode($facetSuppress, $facetJsonFlags) ?: '{}';
 
+$localeJs = json_encode(str_replace('_', '-', \App\Support\I18n::getLocale()), JSON_HEX_TAG);
 $cspNonceAttr = csp_nonce_attr();
 $additional_js = <<<JS
 <script{$cspNonceAttr}>
 // Translations object (PHP-rendered for JavaScript)
 const i18n = {$i18nJson};
+const bookPlurals = new Intl.PluralRules({$localeJs});
 const CATALOG_ROUTE = {$catalogRouteJs};
 const API_CATALOG_ROUTE = {$apiCatalogRouteJs};
 
@@ -961,7 +1000,7 @@ function loadBooks() {
             const resultsText = document.getElementById('results-text');
             if (totalCount && resultsText && data.pagination) {
                 totalCount.textContent = data.pagination.total_books.toLocaleString();
-                resultsText.textContent = data.pagination.total_articles > 0 ? i18n.risultati : (data.pagination.total_books === 1 ? i18n.libro_trovato : i18n.libri_trovati);
+                resultsText.textContent = data.pagination.total_articles > 0 ? i18n.risultati : i18n.libri_trovati[bookPlurals.select(data.pagination.total_books)];
             }
 
             // Update filter options if provided

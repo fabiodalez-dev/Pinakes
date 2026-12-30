@@ -213,6 +213,25 @@ jobs:
           RESULT_FILE: test-results/setup-${{ matrix.shard }}.json
         run: node scripts/ci-audit-playwright-results.js "$RESULT_FILE"
 
+      # A real identity provider for tests/oidc-keycloak.spec.js, only in the
+      # shard that runs it. The spec creates its own realm.
+      - name: Start Keycloak
+        env:
+          SHARD: ${{ matrix.shard }}
+          KEYCLOAK_IMAGE: quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165
+        run: |
+          node scripts/ci-playwright-policy.js shard "$SHARD" 4 | grep -q oidc-keycloak || exit 0
+          docker run -d --name keycloak -p 127.0.0.1:8294:8080 \
+            -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin \
+            "$KEYCLOAK_IMAGE" start-dev
+          echo "OIDC_KEYCLOAK_URL=http://127.0.0.1:8294" >> "$GITHUB_ENV"
+          for _ in $(seq 1 90); do
+            curl -sf -o /dev/null http://127.0.0.1:8294/realms/master/.well-known/openid-configuration && exit 0
+            sleep 2
+          done
+          docker logs --tail 50 keycloak
+          exit 1
+
       - name: Run every deep-regression spec in shard ${{ matrix.shard }}
         id: deep-regression
         env:
@@ -260,7 +279,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        locale: [it_IT, en_US, de_DE, fr_FR, da_DK]
+        locale: [it_IT, en_US, de_DE, fr_FR, da_DK, ru_RU]
 
     services:
       mysql:

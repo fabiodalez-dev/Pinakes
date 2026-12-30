@@ -172,7 +172,7 @@ test.describe.serial('Catalogue cards (schede catalografiche)', () => {
         // with the top pager, the one a librarian can actually reach.
         if (pageNo < 3) {
           const topPager = page.locator('.dt-container').filter({ has: page.locator('#libri-table') }).locator('.dt-paging').first();
-          await topPager.getByRole('link', { name: 'Next' }).click();
+          await topPager.getByRole('link', { name: 'Successiva', exact: true }).click();
           await expect(page.locator('.dt-info, .dataTables_info').first()).toContainText(`${pageNo * 100 + 1}`, { timeout: 15000 });
         }
       }

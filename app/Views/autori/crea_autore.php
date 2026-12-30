@@ -30,7 +30,7 @@ ob_start();
 
         <li>
           <a href="<?= htmlspecialchars(url('/admin/authors'), ENT_QUOTES, 'UTF-8') ?>">
-            Autori
+            <?= __("Autori") ?>
           </a>
         </li>
 

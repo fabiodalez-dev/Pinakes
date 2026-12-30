@@ -18,6 +18,8 @@ class BulkEnrichController
     {
         $service = new BulkEnrichmentService($db);
         $stats = $service->getStats();
+        $counts = $service->pendingCounts();
+        $checkpoints = BulkEnrichmentService::checkpoints($db, (int) ($_SESSION['user']['id'] ?? 0));
         $enabled = $service->isEnabled();
 
         $pageTitle = __('Arricchimento Massivo');
@@ -52,15 +54,30 @@ class BulkEnrichController
             session_write_close();
         }
 
-        $service = new BulkEnrichmentService($db);
+        $params = (array) $request->getParsedBody();
+        $field = $params['field'] ?? 'standard';
+        $after = isset($params['after']) ? filter_var($params['after'], FILTER_VALIDATE_INT) : null;
+        if ($after === false || ($after !== null && $after < 0)
+            || !is_string($field) || !isset(BulkEnrichmentService::TARGETS[$field])) {
+            $response->getBody()->write('{"success":false}');
+            return $response->withHeader('Content-Type', 'application/json')->withStatus(422);
+        }
 
         try {
-            $results = $service->enrichBatch(20);
+            $service = new BulkEnrichmentService($db, null, null, $field);
+            $results = $service->enrichBatch(20, null, $after, (int) ($_SESSION['user']['id'] ?? 0));
+            $results['pending'] = $service->pendingCounts();
 
             $response->getBody()->write(json_encode([
                 'success' => true,
                 'results' => $results,
             ], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG));
+        } catch (\App\Services\EnrichmentBusy) {
+            $response->getBody()->write(json_encode([
+                'success' => false,
+                'error' => __('È già in corso un arricchimento. Riprova tra poco.'),
+            ], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG));
+            return $response->withHeader('Content-Type', 'application/json')->withStatus(409);
         } catch (\Throwable $e) {
             // Log full details server-side; never leak raw exception messages
             // (may contain DB schema hints, paths, credentials, stack traces).

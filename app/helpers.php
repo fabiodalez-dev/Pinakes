@@ -48,6 +48,34 @@ if (!function_exists('__n')) {
     }
 }
 
+if (!function_exists('tinymce_language')) {
+    /** The TinyMCE language pack for the current locale; 'en' is built in. */
+    function tinymce_language(): string
+    {
+        return match (App\Support\I18n::getLocale()) {
+            'it_IT' => 'it',
+            'de_DE' => 'de',
+            'fr_FR' => 'fr-FR',
+            'da_DK' => 'da',
+            'ru_RU' => 'ru',
+            default => 'en',
+        };
+    }
+}
+
+if (!function_exists('plural_forms')) {
+    /**
+     * The forms of a counted word for JavaScript, under the names
+     * Intl.PluralRules.select() answers with.
+     *
+     * @return array{one: string, few: string, many: string, other: string}
+     */
+    function plural_forms(string $singular, string $plural): array
+    {
+        return ['one' => __n($singular, $plural, 1), 'few' => __n($singular, $plural, 2), 'many' => __n($singular, $plural, 5), 'other' => __n($singular, $plural, 5)];
+    }
+}
+
 if (!function_exists('url')) {
     /**
      * Generate a path-only URL with base path prepended.

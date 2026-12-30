@@ -34,7 +34,7 @@ ini_set('error_log', (string) $errorLog);
 I18n::setLocale('it_IT');
 
 $sandbox = flowsSandbox('users', [
-    'utenti', 'user_sessions', 'prestiti', 'movimenti_lettore', 'feedback', 'languages', 'system_settings',
+    'utenti', 'user_sessions', 'prestiti', 'movimenti_lettore', 'feedback', 'languages', 'system_settings', 'plugins', 'plugin_hooks',
     'email_templates', 'email_delivery_outbox', 'registrazione_campi', 'utenti_campi_valori', 'ruoli', 'tipologie_lettore', 'libri', 'import_logs',
 ]);
 $db = $sandbox['db'];

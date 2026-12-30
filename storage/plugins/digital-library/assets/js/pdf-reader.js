@@ -16,6 +16,15 @@
             return candidate.contentWindow === source;
         });
         if (!frame || !source.PDFViewerApplicationOptions) return;
+        var journal = frame.closest('dialog').querySelector('[data-journal-pdf]');
+        if (journal) {
+            journal.hidden = false;
+            journal.onclick = function () {
+                var field = source.document.getElementById('pageNumber');
+                var page = field ? Number(field.value) : 0;
+                journal.hash = Number.isInteger(page) && page > 0 ? 'reader-journal-pages-' + page : 'reader-journal';
+            };
+        }
         var options = source.PDFViewerApplicationOptions;
         options.set('disablePreferences', true);
         options.set('viewerCssTheme', 1);

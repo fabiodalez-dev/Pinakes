@@ -114,6 +114,7 @@ final class ActivityLog
         'isbn10' => 'ISBN 10',
         'isbn13' => 'ISBN 13',
         'ean' => 'EAN/UPC',
+        'isbn_set' => "ISBN dell'opera completa",
         'issn' => 'ISSN',
         'editore_id' => 'Editore',
         'genere_id' => 'Genere',
@@ -492,6 +493,19 @@ final class ActivityLog
                 default => null,
             };
         }
+        if ($field === 'tipo_media') {
+            return MediaLabels::allTypes()[$value]['label'] ?? null;
+        }
+        if ($field === 'tipo_acquisizione') {
+            // Free text since 0.7.25: only the usual values have a label.
+            return match ($value) {
+                'acquisto' => 'Acquisto',
+                'donazione' => 'Donazione',
+                'dono' => 'Dono',
+                'scambio' => 'Scambio',
+                default => null,
+            };
+        }
         return null;
     }
 
@@ -518,7 +532,7 @@ final class ActivityLog
     public static function bookSnapshot(array $book): array
     {
         $fields = [
-            'titolo', 'sottotitolo', 'isbn10', 'isbn13', 'ean', 'issn',
+            'titolo', 'sottotitolo', 'isbn10', 'isbn13', 'ean', 'isbn_set', 'issn',
             'editore_id', 'genere_id', 'sottogenere_id', 'descrizione',
             'copertina_url', 'parole_chiave', 'formato', 'tipo_media', 'lingua',
             'anno_pubblicazione', 'data_pubblicazione', 'edizione', 'numero_pagine',

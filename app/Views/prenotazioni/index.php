@@ -47,7 +47,7 @@ unset($workspaceHeader);
         </div>
         <div class="flex gap-2">
           <button class="btn-primary"><i class="fas fa-search mr-2"></i><?= __('Cerca') ?></button>
-          <a href="<?= htmlspecialchars(url('/admin/reservations'), ENT_QUOTES, 'UTF-8') ?>" class="btn-secondary" id="btn-reset"><i class="fas fa-times mr-2"></i>Reset</a>
+          <a href="<?= htmlspecialchars(url('/admin/reservations'), ENT_QUOTES, 'UTF-8') ?>" class="btn-secondary" id="btn-reset"><i class="fas fa-times mr-2"></i><?= __('Reset') ?></a>
         </div>
       </form>
     </div>

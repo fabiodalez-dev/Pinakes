@@ -75,15 +75,15 @@ use App\Support\HtmlHelper;
                 <td class="px-6 py-4 whitespace-nowrap">
                   <?php if ($message['is_archived']): ?>
                   <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800">
-                    <i class="fas fa-archive mr-1"></i> Archiviato
+                    <i class="fas fa-archive mr-1"></i> <?= __("Archiviato") ?>
                   </span>
                   <?php elseif ($message['is_read']): ?>
                   <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
-                    <i class="fas fa-check mr-1"></i> Letto
+                    <i class="fas fa-check mr-1"></i> <?= __("Letto") ?>
                   </span>
                   <?php else: ?>
                   <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800">
-                    <i class="fas fa-envelope mr-1"></i> Non letto
+                    <i class="fas fa-envelope mr-1"></i> <?= __("Non letto") ?>
                   </span>
                   <?php endif; ?>
                 </td>

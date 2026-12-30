@@ -134,6 +134,8 @@ try {
             $summary['errors']
         ), $logFile);
     }
+} catch (\App\Services\EnrichmentBusy) {
+    logMessage('Another enrichment batch is running. Skipping this cycle.', $logFile);
 } catch (\Throwable $e) {
     // Non-zero exit so cron + monitoring record the run as FAILED, not success.
     logMessage('FATAL ERROR: ' . $e->getMessage(), $logFile);

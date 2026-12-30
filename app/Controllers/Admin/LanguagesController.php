@@ -461,9 +461,10 @@ class LanguagesController
         }
 
         if (empty($errors)) {
-            $_SESSION['flash_success'] = __("Statistiche aggiornate per") . " $updated " . __("lingue");
+            $_SESSION['flash_success'] = __n('Statistiche aggiornate per %d lingua', 'Statistiche aggiornate per %d lingue', $updated);
         } else {
-            $_SESSION['flash_warning'] = __("Statistiche aggiornate per") . " $updated " . __("lingue. Errori:") . " " . implode(', ', $errors);
+            $_SESSION['flash_warning'] = __n('Statistiche aggiornate per %d lingua', 'Statistiche aggiornate per %d lingue', $updated)
+                . '. ' . __('Errori:') . ' ' . implode(', ', $errors);
         }
 
         return $response

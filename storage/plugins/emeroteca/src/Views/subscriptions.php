@@ -56,7 +56,7 @@ ob_start();
             ) ?>
           </p>
           <span class="status-badge bg-gray-100 text-gray-700 mt-3">
-            <?= $e(sprintf($total === 1 ? __('%d risultato') : __('%d risultati'), $total)) ?>
+            <?= $e(__n('%d risultato', '%d risultati', $total)) ?>
           </span>
 
 

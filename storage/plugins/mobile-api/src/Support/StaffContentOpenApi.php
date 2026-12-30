@@ -123,8 +123,14 @@ final class StaffContentOpenApi
                     'delete' => O::op($t, 'staffSeriesRemoveBook', 'Remove a book from this series (idempotent)', ['200' => $detail] + O::notFound(), $seriesBook),
                 ],
                 '/staff/series/{id}/parent-work' => ['post' => O::op($t, 'staffSeriesParentWork', 'Create the multi-volume parent work linking every book of the series', [
-                    '201' => O::ok('Created.', O::object(['book_id' => ['type' => 'integer'], 'title' => ['type' => 'string']])),
-                ] + O::notFound() + O::invalid() + O::conflict('`conflict`, meta.reason = empty_series.'), $seriesId + [
+                    '201' => O::ok('Created.', O::object([
+                        'book_id' => ['type' => 'integer'],
+                        'title' => ['type' => 'string'],
+                        'renumbered' => ['type' => 'array', 'description' => 'Books whose number in the series is not a whole number from 1 to 65535 and that got a free volume number instead. Empty when there are none.', 'items' => O::object([
+                            'book_id' => ['type' => 'integer'], 'series_number' => ['type' => 'string'], 'volume_number' => ['type' => 'integer'],
+                        ])],
+                    ])),
+                ] + O::notFound() + O::invalid() + O::conflict('`conflict`: meta.reason = empty_series, or no reason when every book of the series is already a volume of another work, or when the series has no volume number left (message = the text).'), $seriesId + [
                     'requestBody' => O::inlineBody(['title' => ['type' => 'string', 'maxLength' => 255]], ['title']),
                 ])],
             ],
@@ -218,9 +224,10 @@ final class StaffContentOpenApi
                     ])),
                     '502' => O::err('`cover_download_failed`: a source answered but the image could not be fetched.'),
                 ] + O::notFound(), ['parameters' => [O::path('id', 'Book id')]])],
-                '/staff/covers/sync' => ['post' => O::op($t, 'staffSyncCovers', 'Fetch every missing cover (synchronous, up to 10 minutes; 1 per 2 minutes)', [
-                    '200' => O::ok('Totals.', O::object(['synced' => ['type' => 'integer'], 'skipped' => ['type' => 'integer'], 'errors' => ['type' => 'integer'], 'total' => ['type' => 'integer']])),
-                ])],
+                '/staff/covers/sync' => ['post' => O::op($t, 'staffSyncCovers', 'Sync up to five missing covers per call (10 per minute)', [
+                    '200' => O::ok('Batch totals. Continue with next_after until null, even when total is zero.', O::object(['synced' => ['type' => 'integer'], 'skipped' => ['type' => 'integer'], 'errors' => ['type' => 'integer'], 'total' => ['type' => 'integer'], 'next_after' => O::nullable('integer')])),
+                    '422' => O::err('Invalid cursor.'),
+                ], ['parameters' => [O::query('after', 'integer', 'Last scanned book ID, initially zero. When omitted, the call goes on from where the previous call without it stopped.')]])],
                 '/staff/enrich' => ['get' => O::op($t, 'staffEnrich', 'Bulk enrichment statistics and the cron switch', [
                     '200' => O::ok('Overview.', O::object([
                         'stats' => O::object(['total_with_isbn' => ['type' => 'integer'], 'missing_cover' => ['type' => 'integer'], 'missing_description' => ['type' => 'integer'], 'pending' => ['type' => 'integer']]),
@@ -228,6 +235,7 @@ final class StaffContentOpenApi
                     ])),
                 ])],
                 '/staff/enrich/batch' => ['post' => O::op($t, 'staffEnrichBatch', 'Enrich the next 20 titles now (synchronous; 1 per 2 minutes)', [
+                    '409' => O::err('`conflict` when another enrichment batch is running.'),
                     '200' => O::ok('Batch result.', O::object([
                         'processed' => ['type' => 'integer'], 'enriched' => ['type' => 'integer'], 'not_found' => ['type' => 'integer'],
                         'skipped' => ['type' => 'integer'], 'errors' => ['type' => 'integer'],

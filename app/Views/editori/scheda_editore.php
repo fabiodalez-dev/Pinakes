@@ -211,7 +211,7 @@ unset($workspaceHeader);
         <dl class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-4 text-sm">
           <?php if (!empty($editore['referente_nome'])): ?>
             <div>
-              <dt class="text-gray-500 uppercase tracking-wide text-xs"><?= __("Nome") ?></dt>
+              <dt class="text-gray-500 uppercase tracking-wide text-xs"><?= __('Nome [cosa]') ?></dt>
               <dd class="mt-1 text-gray-900 font-medium"><?php echo HtmlHelper::e($editore['referente_nome']); ?></dd>
             </div>
           <?php endif; ?>
@@ -301,7 +301,7 @@ unset($workspaceHeader);
               <article class="group bg-white border border-gray-200 rounded-lg overflow-hidden hover:border-gray-300 hover:shadow-md transition-all duration-200">
                 <div class="relative h-52 bg-gray-100 overflow-hidden">
                   <img src="<?php echo htmlspecialchars($cover, ENT_QUOTES, 'UTF-8'); ?>"
-                       alt="Copertina <?php echo HtmlHelper::e($libro['titolo'] ?? ''); ?>"
+                       alt="<?= htmlspecialchars(__('Copertina'), ENT_QUOTES, 'UTF-8') ?> <?php echo HtmlHelper::e($libro['titolo'] ?? ''); ?>"
                        class="w-full h-full object-contain transition-transform duration-300"
                        data-pk-fallback-src="<?= htmlspecialchars(url('/uploads/copertine/placeholder.jpg'), ENT_QUOTES, 'UTF-8') ?>">
                 </div>

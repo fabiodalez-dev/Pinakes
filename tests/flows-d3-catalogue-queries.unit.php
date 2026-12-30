@@ -157,6 +157,76 @@ $t->check($row['deleted_at'] !== null && $row['posizione_id'] === null, 'single 
 $row = $bookRow($bulk);
 $t->check($row['deleted_at'] !== null && $row['posizione_id'] === null, 'bulk delete clears posizione_id', var_export($row['posizione_id'], true));
 
+// ── #598 suggestion on a shelf with a free position ──────────────────────────
+// The shelf level was read with a statement left open, so the next query on the
+// connection was refused as soon as the shelf had a free row in `posizioni`.
+$t->section('#598 placement suggestion when the shelf has a free position');
+$r = $call(static fn () => $controller->suggest(
+    $factory->createServerRequest('GET', '/api/collocazione/suggerisci')->withQueryParams(['genere_id' => $prosaChild]),
+    new SlimResponse(),
+    $db
+));
+$t->check($r['threw'] === null && $r['status'] === 200, 'the endpoint answers instead of throwing', (string) $r['threw']);
+$t->check(
+    ($r['json']['scaffale_id'] ?? null) === $shelfB && ($r['json']['mensola_id'] ?? null) === $mensola && ($r['json']['posizione_id'] ?? null) === $posizione,
+    'it suggests the free position of the shelf',
+    json_encode($r['json'])
+);
+$t->check(($r['json']['collocazione'] ?? null) === "Z{$code}B-1-01", 'and names bookcase, level and position', json_encode($r['json']));
+
+// ── #600 suggested number = number the form fills in ─────────────────────────
+// The text took its number from `posizioni.ordine`, the field from the next
+// free number on the shelf: one click could show 01 and fill in 6.
+$t->section('#600 the suggestion and the position field show the same number');
+$suggest = static fn (array $query): array => $call(static fn () => $controller->suggest(
+    $factory->createServerRequest('GET', '/api/collocazione/suggerisci')->withQueryParams($query),
+    new SlimResponse(),
+    $db
+));
+$next = static fn (array $query): array => $call(static fn () => $controller->nextPosition(
+    $factory->createServerRequest('GET', '/api/collocazione/next')->withQueryParams($query),
+    new SlimResponse(),
+    $db
+));
+$placed = $mkBook('PlacedAtFive', ['scaffale_id' => $shelfB, 'mensola_id' => $mensola, 'posizione_progressiva' => 5]);
+$s = $suggest(['genere_id' => $prosaChild]);
+$n = $next(['scaffale_id' => $shelfB, 'mensola_id' => $mensola]);
+$t->check(($n['json']['next_position'] ?? null) === 6, 'the field gets the number after the highest one', $n['threw'] ?? json_encode($n['json']));
+$t->check(($s['json']['collocazione'] ?? null) === "Z{$code}B-1-06" && $s['json']['collocazione'] === $n['json']['collocazione'], 'a new book: the suggestion names the same number', $s['threw'] ?? json_encode($s['json']));
+$s = $suggest(['genere_id' => $prosaChild, 'book_id' => $placed]);
+$n = $next(['scaffale_id' => $shelfB, 'mensola_id' => $mensola, 'book_id' => $placed]);
+$t->check(($n['json']['next_position'] ?? null) === 5 && ($s['json']['collocazione'] ?? null) === "Z{$code}B-1-05", 'a book already on that shelf keeps its number in both', json_encode([$s['json'], $n['json']]));
+// The same number on two books of one shelf: neither endpoint may offer it again.
+$mkBook('AlsoAtFive', ['scaffale_id' => $shelfB, 'mensola_id' => $mensola, 'posizione_progressiva' => 5]);
+$s = $suggest(['genere_id' => $prosaChild, 'book_id' => $placed]);
+$n = $next(['scaffale_id' => $shelfB, 'mensola_id' => $mensola, 'book_id' => $placed]);
+$t->check(($n['json']['next_position'] ?? null) === 6 && ($s['json']['collocazione'] ?? null) === "Z{$code}B-1-06", 'a number another book also has is replaced by the next free one in both', json_encode([$s['json'], $n['json']]));
+// Another operator takes the number right after it was computed.
+$racing = new class ($db) extends CollocationRepository {
+    /** @var (callable(int): void)|null */
+    public $afterFirstCount = null;
+
+    public function computeNextProgressiva(int $scaffaleId, int $mensolaId, ?int $excludeBookId = null): int
+    {
+        $position = parent::computeNextProgressiva($scaffaleId, $mensolaId, $excludeBookId);
+        $hook = $this->afterFirstCount;
+        $this->afterFirstCount = null;
+        if ($hook !== null) {
+            $hook($position);
+        }
+        return $position;
+    }
+};
+$taken = 0;
+$racing->afterFirstCount = static function (int $position) use ($mkBook, $shelfB, $mensola, &$taken): void {
+    $taken = $position;
+    $mkBook('TakenMeanwhile', ['scaffale_id' => $shelfB, 'mensola_id' => $mensola, 'posizione_progressiva' => $position]);
+};
+$position = $racing->progressivaForBook($shelfB, $mensola);
+$t->check($taken === 6 && $position === 7, 'a number taken while it was being computed is not offered', "taken {$taken}, offered {$position}");
+$s = $suggest(['genere_id' => $teatroChild]);
+$t->check(($s['json']['scaffale_id'] ?? null) === $shelfT && ($s['json']['collocazione'] ?? null) === "Z{$code}T", 'a bookcase without shelves is still suggested by its code', $s['threw'] ?? json_encode($s['json']));
+
 // ── M1 unguarded UPDATE libri ────────────────────────────────────────────────
 $t->section('M1 cover / LibraryThing writers leave an archived book alone');
 $libri = new LibriController();

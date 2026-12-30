@@ -91,6 +91,8 @@ final class StaffBookReader
             'isbn10'           => self::nullable($row['isbn10'] ?? null),
             'isbn13'           => self::nullable($row['isbn13'] ?? null),
             'ean'              => self::nullable($row['ean'] ?? null),
+            // Only for a volume of a set: every other book has the keys it always had.
+            ...(self::nullable($row['isbn_set'] ?? null) !== null ? ['isbn_set' => self::nullable($row['isbn_set'])] : []),
             'issn'             => self::nullable($row['issn'] ?? null),
             'year'             => isset($row['anno_pubblicazione']) ? (int) $row['anno_pubblicazione'] : null,
             'pub_date'         => self::nullable($row['data_pubblicazione'] ?? null),
@@ -261,6 +263,26 @@ final class StaffBookReader
             'copies_total' => (int) ($row['copie_totali'] ?? 0),
             'location'     => self::locationLabel($row),
         ];
+    }
+
+    /**
+     * The multi-volume set one of these codes is the shared ISBN of, with its
+     * volumes (#427); null for the ISBN of a single book.
+     *
+     * @param list<string> $codes
+     * @return array{isbn_set: string, volumes: list<array{id: int, title: string, series_number: string|null}>}|null
+     */
+    public function setByIdentifiers(array $codes): ?array
+    {
+        $code = \App\Support\SharedIsbn::firstSetCode($this->db, $codes);
+        if ($code === null) {
+            return null;
+        }
+        return ['isbn_set' => $code, 'volumes' => array_map(static fn (array $volume): array => [
+            'id'            => (int) $volume['id'],
+            'title'         => (string) $volume['titolo'],
+            'series_number' => self::nullable($volume['numero_serie'] ?? null),
+        ], \App\Support\SharedIsbn::volumes($this->db, $code))];
     }
 
     /**

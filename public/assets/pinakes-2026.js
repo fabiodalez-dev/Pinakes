@@ -223,6 +223,9 @@
     var grid = document.getElementById('books-grid');
     if (!grid) return;
     grid.classList.toggle('is-list', view === 'list');
+    grid.classList.toggle('is-shelf', view === 'shelf');
+    var density = document.querySelector('.pk-density');
+    if (density) density.hidden = view !== 'shelf';
     document.querySelectorAll('[data-pk-view]').forEach(function (b) {
       var on = b.getAttribute('data-pk-view') === view;
       b.classList.toggle('is-active', on);
@@ -240,7 +243,40 @@
   function restore() {
     var view = 'grid';
     try { view = localStorage.getItem(KEY) || 'grid'; } catch (e) { /* private mode */ }
-    if (view === 'list') setView('list');
+    var columns = document.getElementById('pk-columns');
+    var grid = document.getElementById('books-grid');
+    if (columns && grid) {
+      function applyColumns() {
+        grid.dataset.columns = columns.value;
+        grid.dispatchEvent(new Event('pinakes:catalog-view-changed', { bubbles: true }));
+      }
+      try {
+        var count = localStorage.getItem(KEY + '-columns');
+        if (/^[4-8]$/.test(count)) columns.value = count;
+      } catch (e) { /* storage disabled */ }
+      applyColumns();
+      columns.addEventListener('change', function () {
+        applyColumns();
+        try { localStorage.setItem(KEY + '-columns', columns.value); } catch (e) { /* storage disabled */ }
+      });
+      grid.addEventListener('click', function (event) {
+        var card = event.target.closest('a[href]') && event.target.closest('[data-book-id]');
+        if (!card || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        history.replaceState(Object.assign({}, history.state, { pkBook: card.dataset.bookId, pkY: window.scrollY }), '');
+      });
+      window.addEventListener('pageshow', function (event) {
+        var state = history.state;
+        var nav = performance.getEntriesByType('navigation')[0];
+        if (!event.persisted && (!nav || nav.type !== 'back_forward')) return;
+        if (!state || !/^\d+$/.test(state.pkBook)) return;
+        var link = grid.querySelector('[data-book-id="' + state.pkBook + '"] a[href]:not([tabindex="-1"])');
+        if (link) {
+          link.focus({ preventScroll: true });
+          window.scrollTo({ top: state.pkY, behavior: 'instant' });
+        }
+      });
+    }
+    if (view === 'list' || view === 'shelf') setView(view);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', restore); else restore();
 })();

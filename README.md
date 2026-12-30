@@ -5,7 +5,7 @@
 # Pinakes
 
 > **Open-Source Integrated Library System**
-> License: GPL-3  |  Languages: Italian, English, French, German
+> License: GPL-3  |  Languages: Italian, English, French, German, Danish, Russian
 
 Pinakes is a self-hosted, full-featured ILS for schools, municipalities, and private collections. It focuses on automation, extensibility, and a usable public catalog without requiring a web team.
 
@@ -25,11 +25,13 @@ Pinakes is a self-hosted, full-featured ILS for schools, municipalities, and pri
 [![Documentation](https://img.shields.io/badge/Documentazione-Docsify-4285f4?style=for-the-badge&logo=readthedocs&logoColor=white)](https://fabiodalez-dev.github.io/Pinakes/)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/fabiodalez)
 
-## What's New in v0.9.9
+## What's New in v1.0.0
 
-**The books list filters reach the Android app.** The staff area of the app filters the book list by status, by wanted titles and by supplier, like the admin books list, through Mobile API 1.13.0 ([#567](https://github.com/fabiodalez-dev/Pinakes/pull/567)). Each row shows the status of the book. Pinakes Android 1.16.0 uses the new filters; older app versions keep working as before.
+**Browse the shelves and keep a private reading journal.** Search by series, role or branch. Save a search, group titles in lists and keep quotations with your reading history. Mark a page even when the book has no page count.
 
-**Before you update.** No migration and no new setting. The full list is in [CHANGELOG.md](CHANGELOG.md).
+**For staff.** Catalogue a set with a shared ISBN, compare a series with Open Library and resume an interrupted metadata pass. Preview editable loan presets, find copies by shelf and compare possible duplicates. Loan statistics count handovers and show all twelve months. Readers can sign in through an OpenID Connect provider if you set one up.
+
+**Before you update.** Back up the database and uploaded files. The updater runs `migrate_1.0.0.sql`. See the [upgrade notes](CHANGELOG.md#100) for language and provider requirements.
 
 ---
 
@@ -40,6 +42,16 @@ Explore **[Biblioteca delle idee libere](https://biblioteca.fabiodalez.it/)**: r
 The showcase contains 50 catalogue books, 8 desiderata, 3 periodicals with 10 issues, 22 articles, 11 PDFs and 2 audiobooks across 12 tracks. Holdings and activities are illustrative. [Sources, screenshots and verification notes](docs/demo/README.md).
 
 ---
+
+## Catalogue and languages
+
+The shelf view keeps each cover in proportion. Its preferred width is six columns and it adapts to smaller screens. A signed-in reader can open a private reading journal from a title, record pages, minutes or a percentage and start a new reading after finishing or stopping. The journal needs the 1.0.0 database update, which the updater applies.
+
+Russian is an optional language. The initial vocabulary, genre names, home page and CMS translations are adapted from [perchik08’s GPL-3.0 contribution](https://github.com/perchik08/Pinakes/tree/bf6e21983c4261ce7ef12f77b68f4b4320a0dca8). The rest was translated with an AI model and has not been reviewed by a native speaker: corrections are welcome. Select Russian in the installer or activate it under Languages. The upgrade registers Russian as inactive and preserves existing language choices and custom dictionary paths. Installing a language leaves existing CMS content and reader records intact.
+
+In the staff book editor, **Specialist metadata** adapts to the chosen profile. Comics use the book circulation type. Board games and video games use the other circulation type. The public page shows populated fields for the current profile, keeping object serial numbers private. An API Book Scraper endpoint can return a `specialist` object keyed by the identifiers in [MediaDetails](app/Support/MediaDetails.php). The form suggests values in empty fields and leaves populated controls alone.
+
+For catalogue sources see [QNAP and SRU](storage/plugins/z39-server/README.md) and [Danish library access](storage/plugins/api-book-scraper/README.md).
 
 ## Requirements
 
@@ -55,13 +67,13 @@ The showcase contains 50 catalogue books, 8 desiderata, 3 periodicals with 10 is
 
 Highlights of the two releases before the current one are below; the README never lists more than the last three versions. The full version-by-version history lives in **[CHANGELOG.md](CHANGELOG.md)**.
 
+### v0.9.9
+
+**Staff book filters on Android.** Mobile API 1.13.0 adds status and wanted-title filters and returns the status of each book. Pinakes Android 1.16.0 uses them alongside the supplier filter ([#567](https://github.com/fabiodalez-dev/Pinakes/pull/567)). No migration.
+
 ### v0.9.8
 
 **Security updates, and a books list you can shape.** Guzzle, Slim and four other libraries fix the December advisories ([#563](https://github.com/fabiodalez-dev/Pinakes/pull/563)), receipts no longer let TCPDF fetch a remote logo itself, wanted titles get a badge and a filter in the admin books list with a Columns menu ([#558](https://github.com/fabiodalez-dev/Pinakes/issues/558)), and events on MariaDB save without a time ([#564](https://github.com/fabiodalez-dev/Pinakes/pull/564)). No migration; details in **[CHANGELOG.md](CHANGELOG.md)**.
-
-### v0.9.7
-
-**A review of every application flow, end to end** ([#552](https://github.com/fabiodalez-dev/Pinakes/pull/552)): private mode no longer reveals a book's title, suspending an account signs it out everywhere, loan limits hold under concurrent requests and a failed update rolls back plugins too. New "Loans on own account" permission ([#555](https://github.com/fabiodalez-dev/Pinakes/issues/555)), a pager above the admin lists ([#544](https://github.com/fabiodalez-dev/Pinakes/issues/544)), safer CSV and LibraryThing imports. Migrations `migrate_0.9.7-beta.2.sql` and `migrate_0.9.7-beta.3.sql`; upgrade notes in **[CHANGELOG.md](CHANGELOG.md)**.
 
 Older releases are in **[CHANGELOG.md](CHANGELOG.md)**.
 
@@ -70,7 +82,7 @@ Older releases are in **[CHANGELOG.md](CHANGELOG.md)**.
 1. **Clone or download** this repository and upload all files to the root directory of your server.
 2. **Visit your site's root URL** in the browser — the guided installer starts automatically.
 3. **Provide database credentials** (database must be empty).
-4. **Select language** (Italian, English, French, or German).
+4. **Select language** (Italian, English, French, German, Danish or Russian).
 5. **Configure** organization name, logo, and email notifications.
 6. **Create admin account** and start cataloging.
 
@@ -643,6 +655,16 @@ The versioned REST/JSON API (`/api/v1`) behind the [Pinakes Android app](https:/
 - **Coverage**: discovery, per-device token authentication, catalogue search, loans and reservations, wishlist, profile, messages, periodicals, archives and desiderata
 - **Push notifications** through UnifiedPush, vendor-neutral
 - **Activation**: active on fresh installs; on upgrades it is shipped inactive and the administrator turns it on from **Admin → Plugins**
+
+### 22. External sign-in (`oidc-login`)
+
+Sign in through an **OpenID Connect** provider such as Authentik or Keycloak, next to the password ([#98](https://github.com/fabiodalez-dev/Pinakes/issues/98)).
+
+- **Off by default** — password sign-in always stays available, so a wrong setting locks nobody out
+- **Authorization code flow with PKCE** — signed ID tokens (RS256/384/512, ES256/384) checked against the provider's published keys
+- **Linking by the owner** — each user links their account from the profile; linking by verified email address and creating accounts are separate options, and administrators and staff are never linked by address
+- **Groups to user types** — only listed groups count; becoming administrator through a group must be turned on explicitly
+- **Setup** — see [`storage/plugins/oidc-login/README.md`](storage/plugins/oidc-login/README.md)
 
 ---
 

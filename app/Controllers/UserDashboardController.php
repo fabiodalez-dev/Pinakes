@@ -21,9 +21,9 @@ class UserDashboardController
         $ultimiArrivi = [];
         $prestitiAttivi = [];
 
+        $userId = (int) ($_SESSION['user']['id'] ?? 0);
         try {
             // Get user stats
-            $userId = (int)($_SESSION['user']['id'] ?? 0);
             
             // Count total books. This is a PATRON-facing figure, so it counts
             // holdings: a title the library is still looking for is not a book
@@ -102,6 +102,17 @@ class UserDashboardController
             error_log('UserDashboard error: ' . $e->getMessage());
         }
 
+        $selectedBook = (int) filter_var($request->getQueryParams()['reading'] ?? 0, FILTER_VALIDATE_INT);
+        $diary = new \App\Services\ReaderJournal($db, $userId);
+        $journal = $diary->entries($selectedBook);
+        $clubPositions = $diary->clubPositions($selectedBook);
+        $readerItems = (new \App\Services\ReaderItems($db, $userId))->entries();
+        $readerError = !empty($_SESSION['reader_item_error']);
+        unset($_SESSION['reader_item_error']);
+        $journalError = !empty($_SESSION['journal_error']);
+        $journalUnsaved = (array) ($_SESSION['journal_unsaved'] ?? []);
+        unset($_SESSION['journal_error'], $_SESSION['journal_unsaved']);
+
         // Render view
         ob_start();
         require __DIR__ . '/../Views/user_dashboard/index.php';
@@ -114,7 +125,33 @@ class UserDashboardController
         $html = ob_get_clean();
 
         $response->getBody()->write($html);
-        return $response;
+        return $response->withHeader('Cache-Control', 'private, no-store');
+    }
+
+    public function saveReaderItem(Request $request, Response $response, mysqli $db): Response
+    {
+        $items = new \App\Services\ReaderItems($db, (int) ($_SESSION['user']['id'] ?? 0));
+        $_SESSION['reader_item_error'] = !$items->submit((array) $request->getParsedBody());
+        return $response->withHeader('Cache-Control', 'private, no-store')
+            ->withHeader('Location', url(route_path('user_dashboard')) . '#reader-items')->withStatus(303);
+    }
+
+    public function saveReading(Request $request, Response $response, mysqli $db): Response
+    {
+        $params = (array) $request->getParsedBody();
+        $reader = (int) ($_SESSION['user']['id'] ?? 0);
+        $diary = new \App\Services\ReaderJournal($db, $reader);
+        $saved = $diary->save($params);
+        $id = (int) filter_var($params['book'] ?? 0, FILTER_VALIDATE_INT);
+        $_SESSION['journal_error'] = !$saved;
+        // The page is loaded again from the database: hand back what was typed.
+        $note = is_string($params['note'] ?? null) ? trim($params['note']) : '';
+        unset($_SESSION['journal_unsaved']);
+        if (!$saved) {
+            $_SESSION['journal_unsaved'] = ['book' => $id, 'conflict' => $diary->conflict, 'note' => mb_substr($note, 0, 20000)];
+        }
+        $url = url(route_path('user_dashboard')) . '?reading=' . $id . '#reader-journal';
+        return $response->withHeader('Cache-Control', 'private, no-store')->withHeader('Location', $url)->withStatus(303);
     }
 
     public function prenotazioni(Request $request, Response $response, mysqli $db, mixed $container = null): Response

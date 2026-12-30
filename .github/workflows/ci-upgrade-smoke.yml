@@ -641,6 +641,15 @@ jobs:
           else
             echo "  ↳ api_keys.key_hash and the film columns not expected before 0.9.6"
           fi
+          # v1.0.0 — the ISBN shared by the volumes of a set (#427).
+          EXPECT_100=$(TARGET_VERSION="$TARGET_VERSION" php -r '
+            echo version_compare((string) getenv("TARGET_VERSION"), "1.0.0", ">=") ? "yes" : "no";
+          ')
+          if [ "$BASELINE_SKIPPED" = "true" ] || [ "$EXPECT_100" = "yes" ]; then
+            check_col libri isbn_set
+          else
+            echo "  ↳ libri.isbn_set not expected before 1.0.0"
+          fi
 
           [ "$FAILED" -eq 0 ] || exit 1
 

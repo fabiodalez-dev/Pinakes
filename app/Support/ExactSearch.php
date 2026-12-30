@@ -142,6 +142,16 @@ final class ExactSearch
     }
 
     /**
+     * The text of a value that is one quoted group and nothing else, else null:
+     * `"978 0306"` is one phrase, `"0306" "4061"` is two conditions.
+     */
+    public static function singlePhrase(string $value): ?string
+    {
+        $terms = self::tokenize(trim(self::scrub($value)));
+        return count($terms) === 1 && $terms[0]['exact'] ? $terms[0]['term'] : null;
+    }
+
+    /**
      * WHERE fragment for "$expr is exactly $value": accents distinct, case
      * ignored. For lookups by a name taken from a link (author page, publisher
      * filter), where the collation would otherwise treat `Haffner` and

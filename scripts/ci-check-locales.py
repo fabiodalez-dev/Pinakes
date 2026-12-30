@@ -17,9 +17,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 LOCALE_DIR = ROOT / "locale"
-FULL_LOCALES = ("en_US", "de_DE", "fr_FR", "da_DK")
+FULL_LOCALES = ("en_US", "de_DE", "fr_FR", "da_DK", "ru_RU")
 PLACEHOLDER_LOCALES = FULL_LOCALES
-ROUTE_LOCALES = ("routes_en_US", "routes_de_DE", "routes_fr_FR", "routes_da_DK")
+ROUTE_LOCALES = ("routes_en_US", "routes_de_DE", "routes_fr_FR", "routes_da_DK", "routes_ru_RU")
 PLACEHOLDER = re.compile(r"%(?:\d+\$)?[sd]")
 
 # Sources scanned for translatable literals.

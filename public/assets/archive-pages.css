@@ -220,3 +220,16 @@
   .archive-books-grid .book-image { transition: none; }
   .archive-books-grid .book-card:hover .book-image { transform: none; }
 }
+.archive-identity:has(.publisher-logo) { grid-template-columns: auto minmax(0, 1fr); }
+.archive-avatar:has(.publisher-logo) { width: clamp(5rem, 19vw, 11rem); aspect-ratio: 1.65; }
+.archive-books-grid .book-image-container > a { position: relative; display: block; width: 100%; height: 100%; }
+.archive-books-grid .book-image-container img.book-image { object-fit: contain; }
+.archive-cover-type { display: none; }
+.archive-books-grid img[src*="/placeholder.jpg"] + .archive-cover-type {
+  position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center;
+  padding: 10%; background: linear-gradient(110deg, #193733, #295654); color: #fff3da;
+  border-left: 5px double #ffffff52; text-align: center; gap: .75rem; overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.archive-cover-type strong { font: 600 clamp(.9rem, 1.45vw, 1.45rem)/1.2 Georgia, serif; }
+.archive-cover-type span { font-size: .75rem; }

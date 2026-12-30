@@ -395,7 +395,7 @@
             if ($stato === 'sospeso') $badgeClass = 'badge-suspended';
             if ($stato === 'scaduto') $badgeClass = 'badge-expired';
           ?>
-          <span class="status-badge <?php echo $badgeClass; ?>"><?php echo ucfirst($stato); ?></span>
+          <span class="status-badge <?php echo $badgeClass; ?>"><?= App\Support\HtmlHelper::e(['attivo' => __('Attivo'), 'sospeso' => __('Sospeso'), 'scaduto' => __('Scaduto')][$stato] ?? ucfirst($stato)) ?></span>
         </dd>
       </div>
       <div class="info-item">
@@ -582,6 +582,11 @@
     </form>
   </div>
 
+  <?php
+  // Plugin hook: more cards about the security of the account
+  \App\Support\Hooks::do('profile.security.sections', [(int) ($_SESSION['user']['id'] ?? 0)]);
+  ?>
+
   <!-- Sessioni attive: ogni accesso registra una riga, non solo quelli con 'Ricordami' -->
   <div class="card">
     <h2 class="card-title">
@@ -616,7 +621,7 @@
     confirmRevokeAll: <?= json_encode(__("Vuoi disconnettere tutti i dispositivi? Dovrai effettuare nuovamente l'accesso su ogni dispositivo."), JSON_HEX_TAG) ?>,
     error: <?= json_encode(__("Si è verificato un errore. Riprova."), JSON_HEX_TAG) ?>,
     unknown: <?= json_encode(__("Dispositivo sconosciuto"), JSON_HEX_TAG) ?>,
-    activeSessions: <?= json_encode(__("sessioni attive"), JSON_HEX_TAG) ?>,
+    activeSessions: <?= json_encode(plural_forms('sessione attiva', 'sessioni attive'), JSON_HEX_TAG) ?>,
     timeout: <?= json_encode(__("La richiesta ha impiegato troppo tempo. Riprova."), JSON_HEX_TAG) ?>
   };
 
@@ -644,7 +649,7 @@
         }
 
         let html = '<div class="sessions-header">';
-        html += '<span style="font-size: 0.875rem; color: #6b7280;">' + data.sessions.length + ' ' + translations.activeSessions + '</span>';
+        html += '<span style="font-size: 0.875rem; color: #6b7280;">' + data.sessions.length + ' ' + translations.activeSessions[new Intl.PluralRules(<?= json_encode(str_replace('_', '-', \App\Support\I18n::getLocale()), JSON_HEX_TAG) ?>).select(data.sessions.length)] + '</span>';
         if (data.sessions.length > 1) {
           html += '<button type="button" class="ui-button btn-danger btn-secondary" data-pk-action="profile-revoke-all-sessions">';
           html += '<i class="fas fa-sign-out-alt"></i> ' + translations.revokeAll + '</button>';

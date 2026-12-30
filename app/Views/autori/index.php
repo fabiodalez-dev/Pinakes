@@ -195,7 +195,6 @@ unset($workspaceHeader);
 
 <script<?= csp_nonce_attr() ?>>
 window.i18nLocale = <?= json_encode(\App\Support\I18n::getLocale(), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
-window.__ = function(key) { return key; };
 
 document.addEventListener('DOMContentLoaded', function() {
   if (typeof DataTable === 'undefined') {
@@ -248,7 +247,9 @@ document.addEventListener('DOMContentLoaded', function() {
         return d;
       },
       dataSrc: function(json) {
-        document.getElementById('total-badge').textContent = (json.recordsFiltered || 0).toLocaleString() + ' ' + <?= json_encode(__("autori"), JSON_HEX_TAG) ?>;
+        const total = json.recordsFiltered || 0;
+        const forms = <?= json_encode(plural_forms('autore', 'autori'), JSON_HEX_TAG) ?>;
+        document.getElementById('total-badge').textContent = total.toLocaleString() + ' ' + forms[new Intl.PluralRules(<?= json_encode(str_replace('_', '-', \App\Support\I18n::getLocale()), JSON_HEX_TAG) ?>).select(total)];
         return json.data;
       }
     },

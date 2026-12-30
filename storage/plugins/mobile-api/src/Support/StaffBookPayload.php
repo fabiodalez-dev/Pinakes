@@ -141,6 +141,17 @@ final class StaffBookPayload
             }
         }
 
+        if (($json['isbn_set'] ?? null) !== null) {
+            if (!is_scalar($json['isbn_set']) || is_bool($json['isbn_set'])) {
+                return self::fail('isbn_set', __('Valore non valido.'));
+            }
+            try {
+                \App\Support\SharedIsbn::normalize((string) $json['isbn_set']);
+            } catch (\InvalidArgumentException $e) {
+                return self::fail('isbn_set', $e->getMessage());
+            }
+        }
+
         foreach (['year' => [-9999, 9999], 'pages' => [1, 1000000]] as $key => [$min, $max]) {
             if (!array_key_exists($key, $json) || $json[$key] === null || $json[$key] === '') {
                 continue;
@@ -388,6 +399,10 @@ final class StaffBookPayload
             if (array_key_exists($key, $json)) {
                 $post[$key] = $json[$key] === null ? '' : self::cleanCode((string) $json[$key]);
             }
+        }
+        // Absent, the update keeps the stored value by itself.
+        if (array_key_exists('isbn_set', $json)) {
+            $post['isbn_set'] = trim((string) $json['isbn_set']);
         }
         $numeric = [
             'year'             => 'anno_pubblicazione',

@@ -25,7 +25,7 @@ ob_start();
 ?>
       <div>
 
-        <p class="text-sm text-gray-600 mt-2"><?= __("Panoramica generale di Pinakes") ?></p>
+        <a class="pk-desk-open" href="<?= htmlspecialchars(url('/admin/desk'), ENT_QUOTES, 'UTF-8') ?>"><i class="fas fa-barcode" aria-hidden="true"></i> <?= __("Banco e catalogo") ?> <span aria-hidden="true">→</span></a>
       </div>
     <?php
 $workspaceHeader['context'] = (string) ob_get_clean();
@@ -960,6 +960,7 @@ document.addEventListener('DOMContentLoaded', function() {
         const calendar = new FullCalendar.Calendar(calendarEl, {
             initialView: isMobile ? 'listWeek' : 'dayGridMonth',
             locale: '<?= strtolower(substr(\App\Support\I18n::getLocale(), 0, 2)) ?>',
+            firstDay: <?= str_starts_with(\App\Support\I18n::getLocale(), 'en') ? 0 : 1 ?>,
             // Responsive toolbar: simpler on mobile
             headerToolbar: isMobile ? {
                 left: 'prev,next',

@@ -644,6 +644,7 @@ document.addEventListener('DOMContentLoaded', function() {
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
 
+  const STATUS_LABELS = <?= json_encode(array_map('__', ['disponibile' => 'Disponibile', 'prestato' => 'Prestato', 'prenotato' => 'Riservato', 'perso' => 'Perso', 'danneggiato' => 'Danneggiato', 'non_disponibile' => 'Non disponibile']), JSON_HEX_TAG) ?>;
   const getStatusMeta = (statoRaw) => {
     const stato = String(statoRaw || '').trim().toLowerCase();
     if (stato === 'disponibile') return { cls: 'bg-green-500', icon: 'fa-check-circle' };
@@ -836,7 +837,9 @@ document.addEventListener('DOMContentLoaded', function() {
         };
       },
       dataSrc: function(json) {
-        document.getElementById('total-count').textContent = (json.recordsTotal || 0).toLocaleString() + ' ' + window.__('libri');
+        const total = json.recordsTotal || 0;
+        const forms = <?= json_encode(plural_forms('libro', 'libri'), JSON_HEX_TAG) ?>;
+        document.getElementById('total-count').textContent = total.toLocaleString() + ' ' + forms[new Intl.PluralRules(<?= json_encode(str_replace('_', '-', \App\Support\I18n::getLocale()), JSON_HEX_TAG) ?>).select(total)];
         // Filter out any null/undefined rows to prevent render errors
         const rows = Array.isArray(json?.data) ? json.data : [];
         const safeData = rows.filter(row => row != null);
@@ -872,7 +875,7 @@ document.addEventListener('DOMContentLoaded', function() {
           if (!row) return '<span class="text-gray-400">-</span>';
           const statusMeta = getStatusMeta(row.stato);
 
-          let tooltip = escapeHtml(row.stato || <?= json_encode(__("Sconosciuto"), JSON_HEX_TAG) ?>);
+          let tooltip = escapeHtml(STATUS_LABELS[row.stato] || row.stato || <?= json_encode(__("Sconosciuto"), JSON_HEX_TAG) ?>);
           if (row.prestito_info) {
             const utente = escapeHtml(row.prestito_info.utente);
             const scadenza = escapeHtml(row.prestito_info.scadenza);
@@ -952,6 +955,8 @@ document.addEventListener('DOMContentLoaded', function() {
           let isbnHtml = '';
           if (row.isbn13 || row.isbn10) {
             isbnHtml = `<div class="text-xs text-gray-500 mt-0.5 font-mono">${escapeHtml(row.isbn13 || row.isbn10)}</div>`;
+          } else if (row.isbn_set) {
+            isbnHtml = `<div class="text-xs text-gray-500 mt-0.5 font-mono" title="${escapeHtml(window.__('ISBN dell\'opera completa'))}">${escapeHtml(row.isbn_set)}</div>`;
           }
 
           const safeId = parseInt(row.id, 10);
@@ -1165,8 +1170,8 @@ document.addEventListener('DOMContentLoaded', function() {
       filters.push({ key: 'desiderata_filter', label: desiderataSel.options[desiderataSel.selectedIndex].text, icon: 'fa-hand-holding-heart' });
     }
 
-    const tipoMedia = document.getElementById('tipo_media_filter').value;
-    if (tipoMedia) filters.push({ key: 'tipo_media_filter', label: `${<?= json_encode(__("Tipo Media"), JSON_HEX_TAG) ?>}: ${tipoMedia}`, icon: 'fa-compact-disc' });
+    const tipoMediaSel = document.getElementById('tipo_media_filter');
+    if (tipoMediaSel.value) filters.push({ key: 'tipo_media_filter', label: `${<?= json_encode(__("Tipo Media"), JSON_HEX_TAG) ?>}: ${tipoMediaSel.options[tipoMediaSel.selectedIndex].text}`, icon: 'fa-compact-disc' });
 
     const fornitoreSel = document.getElementById('fornitore_filter');
     if (fornitoreSel && fornitoreSel.value) {

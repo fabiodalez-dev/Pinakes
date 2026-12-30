@@ -593,10 +593,10 @@ return function (App $app): void {
         return $controller->reset($request, $response, $db);
     };
     $registerRouteIfUnique('GET', '/reset-password', $resetPasswordGetHandler); // English fallback
-    $registerRouteIfUnique('POST', '/reset-password', $resetPasswordPostHandler, [new \App\Middleware\RateLimitMiddleware(5, 300, 'reset_password', \App\Middleware\RateLimitMiddleware::SAME_PAGE), new CsrfMiddleware()]); // English fallback
+    $registerRouteIfUnique('POST', '/reset-password', $resetPasswordPostHandler, [new \App\Middleware\RateLimitMiddleware(5, 300, 'reset_password', \App\Middleware\RateLimitMiddleware::SAME_PAGE, ['close_access']), new CsrfMiddleware()]); // English fallback
     foreach ($supportedLocales as $locale) {
         $registerRouteIfUnique('GET', RouteTranslator::getRouteForLocale('reset_password', $locale), $resetPasswordGetHandler);
-        $registerRouteIfUnique('POST', RouteTranslator::getRouteForLocale('reset_password', $locale), $resetPasswordPostHandler, [new \App\Middleware\RateLimitMiddleware(5, 300, 'reset_password', \App\Middleware\RateLimitMiddleware::SAME_PAGE), new CsrfMiddleware()]);
+        $registerRouteIfUnique('POST', RouteTranslator::getRouteForLocale('reset_password', $locale), $resetPasswordPostHandler, [new \App\Middleware\RateLimitMiddleware(5, 300, 'reset_password', \App\Middleware\RateLimitMiddleware::SAME_PAGE, ['close_access']), new CsrfMiddleware()]);
     }
 
     // Frontend user actions: loan/reserve
@@ -645,6 +645,14 @@ return function (App $app): void {
         $controller = new UserActionsController();
         return $controller->reservationsCount($request, $response, $db);
     });
+
+    $app->post('/api/user/reader-items', function ($request, $response) use ($app) {
+        return (new UserDashboardController())->saveReaderItem($request, $response, $app->getContainer()->get('db'));
+    })->add(new CsrfMiddleware())->add(new AuthMiddleware(['admin', 'staff', 'standard', 'premium']));
+
+    $app->post('/api/user/reading', function ($request, $response) use ($app) {
+        return (new UserDashboardController())->saveReading($request, $response, $app->getContainer()->get('db'));
+    })->add(new CsrfMiddleware())->add(new AuthMiddleware(['admin', 'staff', 'standard', 'premium']));
 
     // Wishlist API (AJAX)
     $app->get('/api/user/wishlist/status', function ($request, $response) use ($app) {
@@ -1334,6 +1342,19 @@ return function (App $app): void {
         return (new \App\Controllers\RolesController())->save($request, $response, $app->getContainer()->get('db'));
     })->add(new CsrfMiddleware())->add(new AuthMiddleware(['admin']));
 
+    // Exact card codes travel in the request body, never in the URL or history.
+    $desk = function ($request, $response) use ($app) {
+        return (new DashboardController())->desk($request, $response, $app->getContainer()->get('db'));
+    };
+    $app->get('/admin/desk', $desk)->add(new AdminAuthMiddleware());
+    $app->post('/admin/desk', $desk)->add(new CsrfMiddleware())->add(new AdminAuthMiddleware());
+
+    $paths = function ($request, $response) use ($app) {
+        return (new \App\Controllers\CuratedPathsController())->manage($request, $response, $app->getContainer()->get('db'));
+    };
+    $app->get('/admin/books/paths', $paths)->add(new AdminAuthMiddleware());
+    $app->post('/admin/books/paths', $paths)->add(new CsrfMiddleware())->add(new AdminAuthMiddleware());
+
     // Dashboard (protected admin)
     $app->get('/admin/dashboard', function ($request, $response) use ($app) {
         $db = $app->getContainer()->get('db');
@@ -1883,7 +1904,7 @@ return function (App $app): void {
         $db = $app->getContainer()->get('db');
         return $controller->syncCovers($request->withAttribute('session.release_lock', true), $response, $db);
     })
-        ->add(new \App\Middleware\RateLimitMiddleware(1, 120)) // 1 req / 120s
+        ->add(new \App\Middleware\RateLimitMiddleware(10, 60)) // short batches, sent one after the other
         ->add(new CsrfMiddleware())
         ->add(new AdminAuthMiddleware());
 
@@ -1894,15 +1915,16 @@ return function (App $app): void {
         return $controller->index($request, $response, $db);
     })->add(new AdminAuthMiddleware());
 
-    // Bulk enrich start: up to 20 external scrapes per request. Rate-limit
-    // prevents double-clicks + retries from overlapping batches and burning
+    // Bulk enrich start: up to 20 external scrapes per request. A database lock
+    // keeps batches from overlapping; the limit leaves room for a pass over the
+    // whole catalogue, one batch after the other, without burning the
     // upstream quota (Discogs / Google Books / Open Library have per-minute
     // limits). Same shape as sync-covers above.
     $app->post('/admin/books/bulk-enrich/start', function ($request, $response) use ($app) {
         $db = $app->getContainer()->get('db');
         $controller = new \App\Controllers\BulkEnrichController();
         return $controller->start($request->withAttribute('session.release_lock', true), $response, $db);
-    })->add(new \App\Middleware\RateLimitMiddleware(1, 120)) // 1 req / 2 min
+    })->add(new \App\Middleware\RateLimitMiddleware(10, 60)) // short batches, sent one after the other
       ->add(new CsrfMiddleware())
       ->add(new AdminAuthMiddleware());
 
@@ -1967,6 +1989,11 @@ return function (App $app): void {
         $db = $app->getContainer()->get('db');
         return $controller->show($request, $response, $db);
     })->add(new AdminAuthMiddleware());
+
+    $app->post('/admin/series/detail', function ($request, $response) use ($app) {
+        $controller = new \App\Controllers\CollaneController();
+        return $controller->show($request, $response, $app->getContainer()->get('db'));
+    })->add(new CsrfMiddleware())->add(new AdminAuthMiddleware());
 
     $app->post('/admin/series/create', function ($request, $response) use ($app) {
         $controller = new \App\Controllers\CollaneController();
@@ -2574,9 +2601,9 @@ return function (App $app): void {
         $db = $app->getContainer()->get('db');
         return $controller->show($request, $response, $db, (int) $args['id']);
     })->add(new AdminAuthMiddleware()); // back office: same audience as the global BackendPermissionsMiddleware
-    $app->get('/admin/publishers/create', function ($request, $response) {
+    $app->get('/admin/publishers/create', function ($request, $response) use ($app) {
         $controller = new \App\Controllers\EditorsController();
-        return $controller->createForm($request, $response);
+        return $controller->createForm($request, $response, $app->getContainer()->get('db'));
     })->add(new \App\Middleware\RateLimitMiddleware(30, 60))->add(new AdminAuthMiddleware()); // 30 requests per minute
     $app->post('/admin/publishers/create', function ($request, $response) use ($app) {
         $controller = new \App\Controllers\EditorsController();

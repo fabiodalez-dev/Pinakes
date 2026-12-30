@@ -243,7 +243,8 @@ class CollocazioneController
         $genere_id = (int) ($q['genere_id'] ?? 0);
         $sottogenere_id = (int) ($q['sottogenere_id'] ?? 0);
         $repo = new \App\Models\CollocationRepository($db);
-        $sug = $repo->suggestByGenre($genere_id, $sottogenere_id);
+        $bookId = isset($q['book_id']) ? (int) $q['book_id'] : null;
+        $sug = $repo->suggestByGenre($genere_id, $sottogenere_id, $bookId);
         $response->getBody()->write(json_encode($sug, JSON_UNESCAPED_UNICODE));
         return $response->withHeader('Content-Type', 'application/json');
     }
@@ -264,32 +265,7 @@ class CollocazioneController
 
         $repo = new \App\Models\CollocationRepository($db);
 
-        $existingPosition = null;
-        if ($bookId) {
-            $stmt = $db->prepare('SELECT scaffale_id, mensola_id, posizione_progressiva FROM libri WHERE id=? AND deleted_at IS NULL LIMIT 1');
-            if ($stmt) {
-                $stmt->bind_param('i', $bookId);
-                $stmt->execute();
-                $res = $stmt->get_result();
-                $existingPosition = $res ? $res->fetch_assoc() : null;
-            }
-        }
-
-        $position = null;
-        // Check if existing position matches current scaffale/mensola
-        $matchesScaffale = $existingPosition && (int) ($existingPosition['scaffale_id'] ?? 0) === $scaffaleId;
-        $matchesMensola = $existingPosition && (int) ($existingPosition['mensola_id'] ?? 0) === $mensolaId;
-        if ($matchesScaffale && $matchesMensola) {
-            $position = (int) ($existingPosition['posizione_progressiva'] ?? 0);
-        }
-
-        if (!$position || $position <= 0) {
-            $position = $repo->computeNextProgressiva($scaffaleId, $mensolaId, $bookId);
-        }
-
-        if ($repo->isProgressivaOccupied($scaffaleId, $mensolaId, $position, $bookId)) {
-            $position = $repo->computeNextProgressiva($scaffaleId, $mensolaId, $bookId);
-        }
+        $position = $repo->progressivaForBook($scaffaleId, $mensolaId, $bookId);
 
         $collocazione = $repo->buildCollocazioneString($scaffaleId, $mensolaId, $position);
         $level = $repo->getMensolaLevel($mensolaId);

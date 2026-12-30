@@ -153,7 +153,7 @@ $token = \App\Support\Csrf::ensureToken();
               </div>
               <div class="px-5 pb-5 mt-auto">
                 <a href="<?= $e(url('/admin/desiderata') . '#donation-offers') ?>" class="inline-flex items-center justify-center w-full bg-gray-800 hover:bg-gray-700 text-white font-medium py-2.5 px-4 rounded-lg transition-colors">
-                  <i class="fas fa-clipboard-check mr-2"></i><?= __("Valuta") ?>
+                  <i class="fas fa-clipboard-check mr-2"></i><?= __("Valuta proposta") ?>
                 </a>
               </div>
               <div class="px-5 py-3 bg-gray-50 border-t border-gray-100 text-xs text-gray-500 flex items-center">

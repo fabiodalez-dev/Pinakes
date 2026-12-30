@@ -6,6 +6,7 @@ import { english } from 'flatpickr/dist/l10n/default.js';
 import { German } from 'flatpickr/dist/l10n/de.js';
 import { French } from 'flatpickr/dist/l10n/fr.js';
 import { Danish } from 'flatpickr/dist/l10n/da.js';
+import { Russian } from 'flatpickr/dist/l10n/ru.js';
 import 'sweetalert2/dist/sweetalert2.min.css';
 
 // Uppy - file upload library (all self-hosted, no CDN)
@@ -86,8 +87,19 @@ window.flatpickrLocales = {
   en: english,
   de: German,
   fr: French,
-  da: Danish
+  da: Danish,
+  ru: Russian
 };
+// The library's own files leave these labels in English.
+Object.entries({
+  it: ['Mese', 'Anno', 'Ora', 'Minuti'],
+  de: ['Monat', 'Jahr', 'Stunde', 'Minute'],
+  fr: ['Mois', 'Année', 'Heure', 'Minute'],
+  da: ['Måned', 'År', 'Time', 'Minut'],
+  ru: ['Месяц', 'Год', 'Часы', 'Минуты']
+}).forEach(([code, [monthAriaLabel, yearAriaLabel, hourAriaLabel, minuteAriaLabel]]) => {
+  Object.assign(window.flatpickrLocales[code], { monthAriaLabel, yearAriaLabel, hourAriaLabel, minuteAriaLabel });
+});
 flatpickr.localize(english); // Neutral default; flatpickr-init.js sets the real locale per input from the app UI language
 
 // DataTables global setup
@@ -131,8 +143,10 @@ window.DT_LANG_IT = {
   zeroRecords: "Nessuna corrispondenza trovata",
   paginate: { first: "Prima", last: "Ultima", next: "Successiva", previous: "Precedente" },
   aria: {
-    sortAscending: ": attiva per ordinare la colonna in ordine crescente",
-    sortDescending: ": attiva per ordinare la colonna in ordine decrescente"
+    orderable: ": attiva per ordinare",
+    orderableReverse: ": attiva per invertire l'ordinamento",
+    orderableRemove: ": attiva per togliere l'ordinamento",
+    paginate: { first: "Prima", last: "Ultima", next: "Successiva", previous: "Precedente" }
   },
   buttons: { copy: "Copia", colvis: "Visibilità colonne", excel: "Excel", pdf: "PDF", print: "Stampa", collection: "Collezione" },
   select: { rows: { _: "%d righe selezionate", 1: "1 riga selezionata" } }
@@ -153,8 +167,10 @@ window.DT_LANG_EN = {
   zeroRecords: "No matching records found",
   paginate: { first: "First", last: "Last", next: "Next", previous: "Previous" },
   aria: {
-    sortAscending: ": activate to sort column ascending",
-    sortDescending: ": activate to sort column descending"
+    orderable: ": activate to sort",
+    orderableReverse: ": activate to reverse the sorting",
+    orderableRemove: ": activate to remove the sorting",
+    paginate: { first: "First", last: "Last", next: "Next", previous: "Previous" }
   },
   buttons: { copy: "Copy", colvis: "Column visibility", excel: "Excel", pdf: "PDF", print: "Print", collection: "Collection" },
   select: { rows: { _: "%d rows selected", 1: "1 row selected" } }
@@ -175,18 +191,95 @@ window.DT_LANG_DE = {
   zeroRecords: "Keine passenden Einträge gefunden",
   paginate: { first: "Erste", last: "Letzte", next: "Nächste", previous: "Vorherige" },
   aria: {
-    sortAscending: ": aktivieren, um Spalte aufsteigend zu sortieren",
-    sortDescending: ": aktivieren, um Spalte absteigend zu sortieren"
+    orderable: ": aktivieren, um zu sortieren",
+    orderableReverse: ": aktivieren, um die Sortierung umzukehren",
+    orderableRemove: ": aktivieren, um die Sortierung aufzuheben",
+    paginate: { first: "Erste", last: "Letzte", next: "Nächste", previous: "Vorherige" }
   },
   buttons: { copy: "Kopieren", colvis: "Spalten", excel: "Excel", pdf: "PDF", print: "Drucken", collection: "Sammlung" },
   select: { rows: { _: "%d Zeilen ausgewählt", 1: "1 Zeile ausgewählt" } }
+};
+
+// French translations for DataTables
+window.DT_LANG_FR = {
+  decimal: ",",
+  thousands: " ",
+  emptyTable: "Aucune donnée disponible dans le tableau",
+  info: "Affichage de _START_ à _END_ sur _TOTAL_ éléments",
+  infoEmpty: "Aucun élément disponible",
+  infoFiltered: "(filtrés parmi _MAX_ éléments au total)",
+  lengthMenu: "Afficher _MENU_ éléments",
+  loadingRecords: "Chargement...",
+  processing: "Traitement...",
+  search: "Rechercher :",
+  zeroRecords: "Aucun élément correspondant trouvé",
+  paginate: { first: "Première", last: "Dernière", next: "Suivante", previous: "Précédente" },
+  aria: {
+    orderable: " : activer pour trier",
+    orderableReverse: " : activer pour inverser le tri",
+    orderableRemove: " : activer pour supprimer le tri",
+    paginate: { first: "Première", last: "Dernière", next: "Suivante", previous: "Précédente" }
+  },
+  buttons: { copy: "Copier", colvis: "Visibilité des colonnes", excel: "Excel", pdf: "PDF", print: "Imprimer", collection: "Collection" },
+  select: { rows: { _: "%d lignes sélectionnées", 1: "1 ligne sélectionnée" } }
+};
+
+// Danish translations for DataTables
+window.DT_LANG_DA = {
+  decimal: ",",
+  thousands: ".",
+  emptyTable: "Ingen data i tabellen",
+  info: "Viser _START_ til _END_ af _TOTAL_ poster",
+  infoEmpty: "Ingen poster",
+  infoFiltered: "(filtreret fra _MAX_ poster i alt)",
+  lengthMenu: "Vis _MENU_ poster",
+  loadingRecords: "Indlæser...",
+  processing: "Behandler...",
+  search: "Søg:",
+  zeroRecords: "Ingen matchende poster fundet",
+  paginate: { first: "Første", last: "Sidste", next: "Næste", previous: "Forrige" },
+  aria: {
+    orderable: ": aktivér for at sortere",
+    orderableReverse: ": aktivér for at vende sorteringen",
+    orderableRemove: ": aktivér for at fjerne sorteringen",
+    paginate: { first: "Første", last: "Sidste", next: "Næste", previous: "Forrige" }
+  },
+  buttons: { copy: "Kopiér", colvis: "Vis kolonner", excel: "Excel", pdf: "PDF", print: "Udskriv", collection: "Samling" },
+  select: { rows: { _: "%d rækker valgt", 1: "1 række valgt" } }
+};
+
+// Russian translations for DataTables (worded so that no count needs a plural form)
+window.DT_LANG_RU = {
+  decimal: ",",
+  thousands: " ",
+  emptyTable: "В таблице нет данных",
+  info: "Записи с _START_ по _END_ из _TOTAL_",
+  infoEmpty: "Записей нет",
+  infoFiltered: "(отобрано из _MAX_)",
+  lengthMenu: "Показывать по _MENU_",
+  loadingRecords: "Загрузка...",
+  processing: "Обработка...",
+  search: "Поиск:",
+  zeroRecords: "Подходящих записей не найдено",
+  paginate: { first: "Первая", last: "Последняя", next: "Следующая", previous: "Предыдущая" },
+  aria: {
+    orderable: ": включить сортировку",
+    orderableReverse: ": изменить порядок сортировки на обратный",
+    orderableRemove: ": отменить сортировку",
+    paginate: { first: "Первая", last: "Последняя", next: "Следующая", previous: "Предыдущая" }
+  },
+  buttons: { copy: "Копировать", colvis: "Видимость столбцов", excel: "Excel", pdf: "PDF", print: "Печать", collection: "Набор" },
+  select: { rows: { _: "Выбрано строк: %d", 1: "Выбрана 1 строка" } }
 };
 
 // Locale-to-DataTables-language mapping (fallback: English)
 window.DT_LANG = {
   'it_IT': window.DT_LANG_IT,
   'en_US': window.DT_LANG_EN,
-  'de_DE': window.DT_LANG_DE
+  'de_DE': window.DT_LANG_DE,
+  'fr_FR': window.DT_LANG_FR,
+  'da_DK': window.DT_LANG_DA,
+  'ru_RU': window.DT_LANG_RU
 };
 window.getDtLanguage = function() {
   return window.DT_LANG[window.i18nLocale] || window.DT_LANG_EN;

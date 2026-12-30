@@ -565,8 +565,6 @@ $exceptions = [
         'FullCalendar renders moreLinkText as a text node'],
     ['app/Views/settings/advanced-tab.php', 'window.SwalApp.error(undefined, <?= json_encode(__("Errore nella copia:")',
         'SwalApp.error() shows it as text'],
-    ['app/Views/utenti/index.php', '$(\'#total-count\').text(',
-        'jQuery .text() sets text'],
     ['storage/plugins/dewey-editor/views/editor.php', 'text: `${<?= json_encode(__(\'Vuoi eliminare\')',
         'Swal text option: plain text'],
 ];

@@ -68,7 +68,7 @@ if ($pdfSize > 0) {
     $sizeLocale = \App\Support\I18n::getLocale();
     [$decSep, $thouSep] = match (substr($sizeLocale, 0, 2)) {
         'it', 'de', 'da' => [',', '.'],
-        'fr' => [',', ' '],
+        'fr', 'ru' => [',', ' '],
         default => ['.', ','],
     };
     $formattedMb = false;

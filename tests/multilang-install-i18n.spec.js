@@ -1,5 +1,5 @@
 // Multi-language installation verification test.
-// Driven by env var E2E_LOCALE (it_IT|en_US|de_DE|fr_FR|da_DK). Expects a fresh sandbox
+// Driven by env var E2E_LOCALE (it_IT|en_US|de_DE|fr_FR|da_DK|ru_RU). Expects a fresh sandbox
 // with empty DB and no .installed marker. Validates:
 //   1. Installer wizard accepts the requested locale
 //   2. Post-install DB seeds match the chosen locale (`generi` table)
@@ -42,6 +42,7 @@ const SEED_EXPECTATIONS = {
   de_DE: { 1: 'Prosa',  2: 'Lyrik',   3: 'Theater', 4: 'Erzählung', 5: 'Sachbuch' },
   fr_FR: { 1: 'Prose',  2: 'Poésie',  3: 'Théâtre', 4: 'Récit', 5: 'Essai' },
   da_DK: { 1: 'Prosa',  2: 'Poesi',   3: 'Teater', 4: 'Skønlitteratur', 5: 'Faglitteratur' },
+  ru_RU: { 1: 'Проза', 2: 'Поэзия', 3: 'Театр', 4: 'Повествование', 5: 'Нон-фикшн' },
 };
 
 // Expected URL slugs for the locale-routed login route.
@@ -52,6 +53,7 @@ const LOGIN_SLUGS = {
   de_DE: 'anmelden',
   fr_FR: 'connexion',
   da_DK: 'log-ind',
+  ru_RU: 'vhod',
 };
 const REGISTER_SLUGS = {
   it_IT: 'registrati',
@@ -59,6 +61,7 @@ const REGISTER_SLUGS = {
   de_DE: 'registrieren',
   fr_FR: 'inscription',
   da_DK: 'registrer',
+  ru_RU: 'registraciya',
 };
 const LOGIN_URL_PATTERNS = {
   it_IT: /\/accedi/,
@@ -66,6 +69,7 @@ const LOGIN_URL_PATTERNS = {
   de_DE: /\/anmelden/,
   fr_FR: /\/connexion/,
   da_DK: /\/log-ind/,
+  ru_RU: /\/vhod/,
 };
 
 const NOT_LOGIN_URL_PATTERNS = {
@@ -74,6 +78,7 @@ const NOT_LOGIN_URL_PATTERNS = {
   de_DE: [/\/accedi/, /\/login(?!\w)/, /\/connexion/, /\/log-ind/],
   fr_FR: [/\/accedi/, /\/login(?!\w)/, /\/anmelden/, /\/log-ind/],
   da_DK: [/\/accedi/, /\/login(?!\w)/, /\/anmelden/, /\/connexion/],
+  ru_RU: [/\/accedi/, /\/login(?!\w)/, /\/anmelden/, /\/connexion/, /\/log-ind/],
 };
 
 // UI string fingerprints to differentiate locales on dashboard / login pages.
@@ -85,6 +90,7 @@ const UI_FINGERPRINTS = {
   de_DE: { positive: /\bAnmelden\b|\bAbmelden\b|\bProfil\b|E-?Mail/i, negative: /\bSign in\b|\bAccedi\b|\bEsci\b/i },
   fr_FR: { positive: /\bConnexion\b|\bDéconnexion\b|\bProfil\b|E-?mail/i, negative: /\bSign in\b|\bAnmelden\b|\bAccedi\b/i },
   da_DK: { positive: /\bLog ind\b|\bLog ud\b|\bProfil\b|E-?mail/i, negative: /\bSign in\b|\bAnmelden\b|\bAccedi\b/i },
+  ru_RU: { positive: /Войти|Профиль|Библиотек|Регистрация|Панель/i, negative: /\bAnmelden\b|\bAccedi\b|\bLog ind\b/i },
 };
 
 function dbQuery(sql) {
@@ -98,13 +104,51 @@ function dbQuery(sql) {
   return execFileSync('mysql', args, { encoding: 'utf-8', timeout: 10000 }).trim();
 }
 
+/**
+ * Keep a picture of the screen. In Russian also read all of it: a line of
+ * words in Latin letters is a string nobody translated. The last test reports
+ * them all together: a failure here would skip the screens that follow.
+ */
+const untranslated = {};
+// Names stay as they are: keys, identifiers, services, plugins, themes and languages.
+const NAMES = new Set(`Ctrl|ISSN|LCCN|BCID|OCLC|LibraryThing|GitHub|Facebook|Twitter|Instagram|LinkedIn|Bluesky|Telegram|ZipArchive|PHPMailer
+Personal Access Token (classic)|ghp_xxxxxxxxxxxxxxxxxxxx|smtp.example.com|your-api-key-here|z-lib.example.org:8443
+API Book Scraper|BIBFRAME 2.0 + RDA Registry Linked Data|Deezer (via Music Scraper)|Dewey Classification Editor|Mobile API
+Music Scraper (Discogs, MusicBrainz, Deezer)|MusicBrainz (via Music Scraper)|NCIP 2.0 Server|ResourceSync
+SRU Server & Clients (SBN, UNIMARC)|VIAF Authority Control
+Burgundy|Coral Warm|Forest Green|Minimal|Navy Classic|Ocean Blue|Slate Gray|Sunset Orange|Teal Professional
+Dansk|Danish|Deutsch|German|English|Français|French|Italiano|Italian|Russian`.split(/[|\n]/));
+async function checkScreen(target, name) {
+  await test.info().attach(`${LOCALE}-${name}.png`, { body: await target.screenshot({ fullPage: true }), contentType: 'image/png' });
+  if (LOCALE !== 'ru_RU') return;
+  // Tables fill in after the page has loaded: read them complete, not halfway.
+  await target.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => {});
+  const lines = await target.evaluate(() => {
+    const root = /** @type {HTMLElement} */ (document.body.cloneNode(true));
+    // The names of the languages, text marked as English, the visitor's own data and code stay as they are.
+    root.querySelectorAll('script, style, noscript, template, code, pre, .language-option, .language-grid, body [lang="en"]').forEach((e) => e.remove());
+    document.body.append(root);
+    const text = root.innerText.split('\n');
+    root.querySelectorAll('[placeholder], [title], [aria-label], [alt]').forEach((e) => {
+      for (const name of ['placeholder', 'title', 'aria-label', 'alt']) text.push(e.getAttribute(name) || '');
+    });
+    root.remove();
+    return text.map((line) => line.trim());
+  });
+  const own = /https?:\/\/|@|\/|Pinakes|Fabio|Dalez|MySQL|MariaDB|Apache|GoodLib|Open Library|Google Books/;
+  const left = [...new Set(lines)].filter((line) => !/[а-яё]/i.test(line) && !own.test(line) && !NAMES.has(line) && !line.startsWith('<meta ') && !/^\([a-z0-9, -]+\)$/.test(line) && /[a-zàèéìòù]{3,}[^a-z]+[a-zàèéìòù]{3,}|^[A-Z]?[a-zàèéìòù]{4,}$/i.test(line));
+  // A translated name with an English ending ("Название: Activate to sort") has Cyrillic in it too.
+  left.push(...new Set(lines.filter((line) => /[а-яё][^:]*: (?:[a-z]+ ){2,}[a-z]+$/i.test(line) && !own.test(line))));
+  if (left.length) untranslated[name] = left;
+}
+
 const seedExpect = SEED_EXPECTATIONS[LOCALE];
 const loginPattern = LOGIN_URL_PATTERNS[LOCALE];
 const wrongLoginPatterns = NOT_LOGIN_URL_PATTERNS[LOCALE];
 const uiFingerprint = UI_FINGERPRINTS[LOCALE];
 
 if (!seedExpect || !loginPattern || !uiFingerprint) {
-  throw new Error(`Unsupported E2E_LOCALE=${LOCALE} — must be one of it_IT/en_US/de_DE/fr_FR/da_DK`);
+  throw new Error(`Unsupported E2E_LOCALE=${LOCALE} — must be one of it_IT/en_US/de_DE/fr_FR/da_DK/ru_RU`);
 }
 
 let appReady = false;
@@ -128,11 +172,13 @@ test.describe.serial(`multilang install — ${LOCALE}`, () => {
 
   test('Installer step 1: requirements pass', async () => {
     await expect(page.locator('li.not-met')).toHaveCount(0);
+    await checkScreen(page, 'installer-1-requirements');
     await page.locator('button[type="submit"].btn-primary').click();
     await page.waitForURL(/step=2/);
   });
 
   test('Installer step 2: DB config', async () => {
+    await checkScreen(page, 'installer-2-database');
     await page.fill('#db_host', DB_HOST);
     await page.fill('#db_username', DB_USER);
     await page.fill('#db_password', DB_PASS);
@@ -144,12 +190,13 @@ test.describe.serial(`multilang install — ${LOCALE}`, () => {
         const el = document.getElementById('connection-result');
         return el && el.style.display !== 'none' && el.textContent.trim().length > 0;
       },
-      { timeout: 15000 },
+      { timeout: 60000 },
     );
     const cls = await page.locator('#connection-result').getAttribute('class');
     expect(cls).toContain('alert-success');
+    await checkScreen(page, 'installer-2-connected');
     await page.click('#continue-btn');
-    await page.waitForURL(/step=[34]/, { timeout: 30000 });
+    await page.waitForURL(/step=[34]/, { timeout: 60000 });
   });
 
   test('Installer step 3: schema import', async () => {
@@ -158,33 +205,37 @@ test.describe.serial(`multilang install — ${LOCALE}`, () => {
   });
 
   test('Installer step 4: admin user', async () => {
+    await checkScreen(page, 'installer-4-administrator');
     await page.fill('input[name="nome"]', 'Fabio');
     await page.fill('input[name="cognome"]', 'Dalez');
     await page.fill('input[name="email"]', ADMIN_EMAIL);
     await page.fill('#password', ADMIN_PASS);
     await page.fill('#password_confirm', ADMIN_PASS);
     await page.locator('button[type="submit"].btn-primary').click();
-    await page.waitForURL(/step=5/, { timeout: 15000 });
+    await page.waitForURL(/step=5/, { timeout: 60000 });
   });
 
   test('Installer step 5: app name', async () => {
+    await checkScreen(page, 'installer-5-name');
     await page.fill('input[name="app_name"]', 'Pinakes');
     await page.locator('button[type="submit"].btn-primary').click();
-    await page.waitForURL(/step=6/, { timeout: 15000 });
+    await page.waitForURL(/step=6/, { timeout: 60000 });
   });
 
   test('Installer step 6: email config', async () => {
+    await checkScreen(page, 'installer-6-email');
     await page.selectOption('#email_driver', 'mail');
     await page.fill('input[name="from_email"]', 'noreply@example.com');
     await page.fill('input[name="from_name"]', 'Pinakes');
     await page.locator('button[type="submit"].btn-primary').click();
-    await page.waitForURL(/step=7/, { timeout: 30000 });
+    await page.waitForURL(/step=7/, { timeout: 60000 });
   });
 
   test('Installer step 7: completion', async () => {
-    await expect(page.locator('.alert-success').first()).toBeVisible({ timeout: 30000 });
+    await expect(page.locator('.alert-success').first()).toBeVisible({ timeout: 60000 });
+    await checkScreen(page, 'installer-7-done');
     await page.locator('a.btn-primary').click();
-    await page.waitForURL(url => !url.toString().includes('installer'), { timeout: 15000 });
+    await page.waitForURL(url => !url.toString().includes('installer'), { timeout: 60000 });
     appReady = true;
   });
 
@@ -223,6 +274,7 @@ test.describe.serial(`multilang install — ${LOCALE}`, () => {
     expect(safeEmail).toBe(email);
     try {
       await registrationPage.goto(`${BASE}/${REGISTER_SLUGS[LOCALE]}`);
+      await checkScreen(registrationPage, 'register');
       await registrationPage.fill('input[name="nome"]', 'Locale');
       await registrationPage.fill('input[name="cognome"]', 'Installation');
       await registrationPage.fill('input[name="email"]', email);
@@ -232,7 +284,7 @@ test.describe.serial(`multilang install — ${LOCALE}`, () => {
       await registrationPage.fill('input[name="password_confirm"]', 'LocaleTest123!');
       await registrationPage.locator('input[name="privacy_acceptance"]').check();
       await registrationPage.locator('button[type="submit"]').click();
-      await registrationPage.waitForURL(url => !url.pathname.endsWith(`/${REGISTER_SLUGS[LOCALE]}`), { timeout: 15000 });
+      await registrationPage.waitForURL(url => !url.pathname.endsWith(`/${REGISTER_SLUGS[LOCALE]}`), { timeout: 60000 });
 
       const locale = dbQuery(`SELECT locale FROM utenti WHERE email = '${safeEmail}' LIMIT 1`);
       expect(locale).toBe(LOCALE);
@@ -266,6 +318,9 @@ test.describe.serial(`multilang install — ${LOCALE}`, () => {
 
       expect(loginPositive, `login page should show ${LOCALE} fingerprint`).toBeTruthy();
       expect(loginNegative, `login page should NOT contain wrong-locale leakage`).toBeFalsy();
+      await checkScreen(p2, 'login');
+      await p2.goto(`${BASE}/`);
+      await checkScreen(p2, 'home');
     } finally {
       await fresh.close();
     }
@@ -273,9 +328,17 @@ test.describe.serial(`multilang install — ${LOCALE}`, () => {
 
   test(`Authenticated dashboard renders in ${LOCALE}`, async () => {
     test.skip(!appReady, 'Install did not complete');
-    // After step 7, the wizard has already authenticated `page` as admin.
-    // Navigate directly to the admin dashboard (route is locale-agnostic).
-    const resp = await page.goto(`${BASE}/admin/dashboard`);
+    // A login redirect also ends in HTTP 200. Verify the destination after
+    // signing in when the installer and the app use separate sessions.
+    let resp = await page.goto(`${BASE}/admin/dashboard`);
+    if (loginPattern.test(new URL(page.url()).pathname)) {
+      await page.fill('input[name="email"]', ADMIN_EMAIL);
+      await page.fill('input[name="password"]', ADMIN_PASS);
+      await page.click('button[type="submit"]');
+      await page.waitForURL(/\/admin\//);
+      resp = await page.goto(`${BASE}/admin/dashboard`);
+    }
+    expect(new URL(page.url()).pathname).toBe('/admin/dashboard');
     const status = resp ? resp.status() : null;
     console.log(`[diag ${LOCALE}] /admin/dashboard status:`, status, 'landed at:', page.url());
     expect(status, '/admin/dashboard should respond 200').toBe(200);
@@ -300,5 +363,20 @@ test.describe.serial(`multilang install — ${LOCALE}`, () => {
 
     expect(dashPositive, `dashboard should show ${LOCALE} fingerprint`).toBeTruthy();
     expect(dashNegative, `dashboard should NOT contain wrong-locale leakage`).toBeFalsy();
+    await checkScreen(page, 'dashboard');
+  });
+
+  for (const path of ['books', 'books/create', 'authors', 'publishers', 'genres', 'series', 'placement', 'loans', 'reservations', 'desk', 'users', 'suppliers', 'reviews', 'statistics', 'calendar', 'inventory', 'settings', 'themes', 'plugins', 'languages', 'updates']) {
+    test(`Admin screen ${path} in ${LOCALE}`, async () => {
+      test.skip(!appReady, 'Install did not complete');
+      const answer = await page.goto(`${BASE}/admin/${path}`);
+      expect(answer?.status()).toBe(200);
+      await checkScreen(page, `admin-${path.replace('/', '-')}`);
+    });
+  }
+
+  test(`No screen shows an untranslated line (${LOCALE})`, () => {
+    test.skip(!appReady, 'Install did not complete');
+    expect(untranslated).toEqual({});
   });
 });

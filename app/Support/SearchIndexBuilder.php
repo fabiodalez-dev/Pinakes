@@ -24,6 +24,45 @@ namespace App\Support;
  */
 final class SearchIndexBuilder
 {
+    /** @return array{string,string}|null */
+    public static function catalogueFilter(string $query): ?array
+    {
+        if (!preg_match('/^(series|serie|collana|role|ruolo|branch|sede):\s*(\S.*)$/iuD', trim($query), $parts)) {
+            return null;
+        }
+        $kind = match (strtolower($parts[1])) {
+            'series', 'serie', 'collana' => 'series',
+            'role', 'ruolo' => 'role',
+            default => 'branch',
+        };
+        return [$kind, $parts[2]];
+    }
+
+    /** @return array{sql:string,params:array<int,string>,types:string} */
+    private static function includeIdentifiers(\mysqli $db, string $column, string $query, array $parts, array $params, string $types): array
+    {
+        $dot = strpos($column, '.');
+        $prefix = $dot === false ? '' : substr($column, 0, $dot + 1);
+        $sql = '(' . implode(' AND ', $parts) . ')';
+        // A newly imported row may already have an ISBN while its text index
+        // is pending. Match either edition code, including pasted ISBNs.
+        $isbn = IsbnFormatter::typedIsbn(ExactSearch::singlePhrase($query) ?? $query);
+        if ($isbn !== null) {
+            $codes = IsbnFormatter::bookVariants($isbn);
+            $sql = "($sql OR {$prefix}isbn13 = ? OR {$prefix}ean = ?";
+            $params[] = $codes['isbn13'];
+            $params[] = $codes['isbn13'];
+            $types .= 'ss';
+            if (isset($codes['isbn10'])) {
+                $sql .= " OR {$prefix}isbn10 = ?";
+                $params[] = $codes['isbn10'];
+                $types .= 's';
+            }
+            $sql .= ')';
+        }
+        return SharedIsbn::orVolumes($db, ['sql' => $sql, 'params' => $params, 'types' => $types], $isbn ?? $query, $prefix);
+    }
+
     private function __construct()
     {
     }
@@ -199,6 +238,9 @@ final class SearchIndexBuilder
             }
 
             $hasJunction = SchemaInfo::hasLibriEditori($db);
+            $setIsbnField = SharedIsbn::available($db)
+                ? 'l.isbn_set, ' . SharedIsbn::isbn10Sql('l.isbn_set') . ','
+                : '';
 
             // ONE UPDATE per chunk (not per book): renaming/merging a prolific
             // author/publisher with thousands of linked books would otherwise fire
@@ -240,7 +282,7 @@ final class SearchIndexBuilder
                     SET l.search_index = REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(
                             CONCAT_WS(' ',
                                 l.titolo, l.sottotitolo, ax.autori, e.nome, {$junctionField}
-                                l.isbn10, l.isbn13, l.ean, l.parole_chiave,
+                                l.isbn10, l.isbn13, l.ean, {$setIsbnField} l.parole_chiave,
                                 COALESCE(l.descrizione_plain, l.descrizione))
                         , '&#039;', ''''), '&#39;', ''''), '&quot;', '\"'), '&lt;', '<'), '&gt;', '>'), '&nbsp;', ' '), '&amp;', '&')
                     WHERE l.id IN ({$ph}) AND l.deleted_at IS NULL";
@@ -309,6 +351,30 @@ final class SearchIndexBuilder
             return null;
         }
 
+        $filter = self::catalogueFilter($searchQuery);
+        if ($filter !== null && preg_match('/^(?:([a-zA-Z_][a-zA-Z_0-9]*)\.)?search_index$/D', $column, $alias)) {
+            [$kind, $value] = $filter;
+            $prefix = ($alias[1] ?? 'libri') . '.';
+            $params = [$value];
+            if ($kind === 'series') {
+                $sql = "{$prefix}collana = ?";
+                if (SchemaInfo::hasTable($db, 'libri_collane') && SchemaInfo::hasTable($db, 'collane')) {
+                    $sql .= " OR EXISTS (SELECT 1 FROM libri_collane sf JOIN collane sn ON sn.id = sf.collana_id
+                        WHERE sf.libro_id = {$prefix}id AND sn.nome = ?)";
+                    $params[] = $value;
+                }
+            } elseif ($kind === 'role') {
+                $sql = "EXISTS (SELECT 1 FROM libri_autori rf WHERE rf.libro_id = {$prefix}id AND rf.ruolo = ?)";
+            } elseif (SchemaInfo::hasTable($db, 'sedi')) {
+                $sql = "EXISTS (SELECT 1 FROM copie bf JOIN sedi bn ON bn.id = bf.sede_id
+                    WHERE bf.libro_id = {$prefix}id AND bn.is_active = 1 AND (bn.nome = ? OR bn.codice = ?))";
+                $params[] = $value;
+            } else {
+                return ['sql' => '0 = 1', 'types' => '', 'params' => []];
+            }
+            return ['sql' => '(' . $sql . ')', 'types' => str_repeat('s', count($params)), 'params' => $params];
+        }
+
         // Pre-migration: the denormalized FULLTEXT column is not there yet.
         // Match on the real columns instead so search does not 500.
         if (!self::columnExists($db)) {
@@ -359,11 +425,7 @@ final class SearchIndexBuilder
             return null;
         }
 
-        return [
-            'sql' => '(' . implode(' AND ', $parts) . ')',
-            'params' => $params,
-            'types' => $types,
-        ];
+        return self::includeIdentifiers($db, $column, $searchQuery, $parts, $params, $types);
     }
 
     /**
@@ -389,6 +451,7 @@ final class SearchIndexBuilder
         $types = '';
 
         $hasJunction = SchemaInfo::hasLibriEditori($db);
+        $hasSetIsbn = SharedIsbn::available($db);
 
         foreach (self::searchTerms($searchQuery) as ['term' => $wordBase, 'exact' => $exact]) {
             $like = self::likePattern($wordBase);
@@ -415,6 +478,7 @@ final class SearchIndexBuilder
                 . ' OR ' . $m("{$prefix}isbn10")
                 . ' OR ' . $m("{$prefix}isbn13")
                 . ' OR ' . $m("{$prefix}ean")
+                . ($hasSetIsbn ? ' OR ' . $m("{$prefix}isbn_set") : '')
                 . " OR EXISTS (SELECT 1 FROM libri_autori la JOIN autori a ON la.autore_id = a.id WHERE la.libro_id = {$bookIdExpr} AND " . $m("CONCAT_WS(' ', a.nome, a.pseudonimo)") . ')'
                 . " OR EXISTS (SELECT 1 FROM editori e WHERE e.id = {$publisherIdExpr} AND " . $m('e.nome') . ')'
                 . ($hasJunction
@@ -435,11 +499,7 @@ final class SearchIndexBuilder
             return null;
         }
 
-        return [
-            'sql' => '(' . implode(' AND ', $parts) . ')',
-            'params' => $params,
-            'types' => $types,
-        ];
+        return self::includeIdentifiers($db, $column, $searchQuery, $parts, $params, $types);
     }
 
     /**
@@ -484,6 +544,8 @@ final class SearchIndexBuilder
         $keywordsExpr = self::decodedSearchExpr("{$prefix}parole_chiave");
         $descExpr = self::decodedSearchExpr(self::descriptionExpr($db, $prefix));
         $hasJunction = SchemaInfo::hasLibriEditori($db);
+        $hasSetIsbn = SharedIsbn::available($db);
+        $volumes = SharedIsbn::volumeIds($db, [$searchQuery]);
         $terms = [];
         $params = [];
         $types = '';
@@ -496,11 +558,12 @@ final class SearchIndexBuilder
 
             $terms[] = '(CASE WHEN (' . $m("{$prefix}isbn10")
                 . ' OR ' . $m("{$prefix}isbn13")
-                . ' OR ' . $m("{$prefix}ean") . ') THEN 120 ELSE 0 END)';
-            $params[] = $like;
-            $params[] = $like;
-            $params[] = $like;
-            $types .= 'sss';
+                . ' OR ' . $m("{$prefix}ean")
+                . ($hasSetIsbn ? ' OR ' . $m("{$prefix}isbn_set") : '')
+                . ($volumes !== [] ? " OR {$prefix}id IN (" . implode(',', $volumes) . ')' : '') . ') THEN 120 ELSE 0 END)';
+            $codes = $hasSetIsbn ? 4 : 3;
+            array_push($params, ...array_fill(0, $codes, $like));
+            $types .= str_repeat('s', $codes);
 
             $terms[] = "(CASE WHEN " . $m($titleExpr) . " THEN 100 ELSE 0 END)";
             $params[] = $like;

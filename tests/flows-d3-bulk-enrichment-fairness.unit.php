@@ -96,6 +96,26 @@ foreach ($longRequests as $label => $call) {
     }
 }
 $_SESSION = [];
+
+$other = hardeningSandboxConnect($sandbox['name']);
+$lock = App\Services\BulkEnrichmentService::lockName($other);
+try {
+    $acquired = $other->query("SELECT GET_LOCK('{$lock}', 0)")->fetch_row()[0];
+    $check((int) $acquired === 1, 'a concurrent worker acquired the batch lock');
+    $request = $factory->createServerRequest('POST', '/x');
+    $busy = $longRequests['bulk enrichment batch']($request);
+    $payload = json_decode((string) $busy->getBody(), true);
+    $check($busy->getStatusCode() === 409 && ($payload['success'] ?? null) === false && !empty($payload['error']),
+        'the operator gets a conflict while another worker is running');
+} finally {
+    // A client disconnect can return before the server processes QUIT.
+    // Wait for the same explicit release that the production worker uses.
+    $released = $other->query("SELECT RELEASE_LOCK('{$lock}')")->fetch_row()[0];
+    $other->close();
+}
+$check((int) $released === 1, 'the worker released the batch lock before retry');
+$check($longRequests['bulk enrichment batch']($request)->getStatusCode() === 200, 'the operator can retry after the worker finishes');
+
 // The endpoints above arm their own set_time_limit(); it must not cut this
 // script short. Sessions are done: stop buffering the output.
 set_time_limit(0);
@@ -225,6 +245,16 @@ try {
     $service->enrichBook($other);
     $check((string) ($book($other)['numero_serie'] ?? '') === '', 'nor is one added to a series of one\'s own');
 
+    $complete = $mkBook('Missing pages only', ['isbn13' => '9780000000156', 'copertina_url' => '/mine.jpg', 'descrizione' => 'Mine']);
+    $pages = new BulkEnrichmentService($db, null, $scraperFor(['title' => 'T', 'pages' => 256, 'description' => 'D', 'series' => 'Foreign']), 'pages');
+    $count = $pages->pendingCounts()['pages'];
+    $check(in_array($complete, array_column($pages->findPending(100), 'id')), 'page queue includes books with artwork and description');
+    $pages->enrichBook($complete);
+    $check($pages->pendingCounts()['pages'] === $count - 1, 'page count updates');
+    $row = $book($complete);
+    $check(empty($row['collana']) && $row['descrizione'] === 'Mine', 'a targeted batch only fills its selected field');
+    $check($pages->enrichBook($complete)['status'] === 'skipped', 'a second pass skips populated pages');
+
     // (d) The sources take seconds to answer, and a cataloguer may save the
     // book meanwhile: what they typed stays, the rest is still filled in.
     $typedMeanwhile = static function (string $title, string $isbn, string $set, array $extra = []) use ($db, $mkBook, $answer, $writingDownloader): array {
@@ -235,6 +265,8 @@ try {
         });
         return [$id, $service->enrichBook($id)];
     };
+    [$changed, $outcome] = $typedMeanwhile('Changed edition', '9780000000163', "isbn13 = '9780000000170'");
+    $check($outcome['status'] === 'skipped' && empty($book($changed)['descrizione']), 'discard an answer for a previous identifier');
     [$raced] = $typedMeanwhile('Number typed meanwhile', '9780000000118', "numero_serie = '7'");
     $check($number($raced) === ['7', '7'], 'a number typed while the sources answered is kept', json_encode($number($raced)));
     $check((string) ($book($raced)['descrizione'] ?? '') === 'D', 'and the empty fields are still filled');
@@ -253,6 +285,30 @@ try {
         @unlink($f);
     }
 }
+
+// The synchronous cover API must advance past failed lookups, and a
+// librarian's change between lookup and write must win.
+$last = (int) $db->query('SELECT MAX(id) FROM libri WHERE deleted_at IS NULL')->fetch_row()[0];
+$ids = [];
+foreach (range(1, 6) as $i) {
+    $ids[] = $mkBook("Cover batch $i", ['isbn13' => '978999611001' . $i]);
+}
+$download = static function (string $isbn) use ($db, $ids): string {
+    if ($isbn === '9789996110011') {
+        $db->query("UPDATE libri SET copertina_url = 'manual.jpg' WHERE id = {$ids[0]} AND deleted_at IS NULL");
+        return 'stale.jpg';
+    }
+    return $isbn === '9789996110016' ? 'final.jpg' : '';
+};
+$sync = static fn ($value) => (new App\Controllers\LibriController())->syncCovers(
+    $request->withQueryParams(['after' => $value]), new Slim\Psr7\Response(), $db, $download
+);
+$check($sync(-1)->getStatusCode() === 422, 'negative cover cursor rejected');
+$first = json_decode((string) $sync($last)->getBody(), true);
+$check($first['total'] === 5 && $first['next_after'] === $ids[4], 'bounded cover batch advances past failed sources');
+$check($first['skipped'] === 1 && $book($ids[0])['copertina_url'] === 'manual.jpg', 'cover sync preserves a concurrent edit');
+$second = json_decode((string) $sync($first['next_after'])->getBody(), true);
+$check($second['total'] === 1 && $second['next_after'] === null && $book($ids[5])['copertina_url'] === 'final.jpg', 'resuming downloads the final cover exactly once');
 
 $sandbox['drop']();
 echo PHP_EOL . "{$passed} passed, {$failed} failed" . PHP_EOL;

@@ -660,9 +660,6 @@ unset($workspaceHeader);
                         <select id="z39PresetServers" data-pk-action="plugins-add-preset"
                             class="text-sm rounded-lg border-gray-300 focus:ring-indigo-500 focus:border-indigo-500 w-full sm:w-auto sm:flex-1 max-w-full">
                             <option value=""><?= __("+ Aggiungi da preset...") ?></option>
-                            <optgroup label="[IT] Italia">
-                                <option value="sbn_info" disabled>-- SBN: già integrato (vedi sopra) --</option>
-                            </optgroup>
                             <optgroup label="[DE] Deutschland">
                                 <option value="k10plus">* K10plus (GBV Germany)</option>
                                 <option value="dnb">* DNB - Deutsche Nationalbibliothek</option>

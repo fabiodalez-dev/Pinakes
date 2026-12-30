@@ -103,6 +103,14 @@ test.describe.serial('#544 admin list pagination', () => {
       before = await firstRowText(page, list.table);
       await pagers.last().locator('.dt-paging-button.next').click();
       await waitForNewPage(page, list.table, before);
+      // DataTables recreated both pagers. Their accessible names still
+      // need to include the visible translated caption after the redraw.
+      const captions = await pagers.locator('button.next, button.previous').evaluateAll(nodes =>
+        nodes.map(node => [node.textContent.trim(), node.getAttribute('aria-label')]));
+      expect(captions).toHaveLength(4);
+      for (const [caption, name] of captions) {
+        if (/\p{L}/u.test(caption)) expect(name).toBe(caption);
+      }
       // Wait for the scroll to finish, then check where it ended: the wrapper
       // top just below the window edge (and below a pinned header, if any).
       await settledScrollY(page);
@@ -246,8 +254,12 @@ test.describe.serial('#544 admin list pagination', () => {
     await expect.poll(() => page.evaluate(() => window.__pkPageAnswer), { timeout: 15000 }).toBe('failed');
     expect(failNext, 'the route answered the page request with the error').toBe(false);
 
-    // Later the user sorts by a column from where they are: the page must stay put.
+    // A sort can replace multi-line titles with shorter ones. At the bottom
+    // the browser must then clamp scrollY to the new document height. Sort
+    // from inside the table instead, still far enough down to detect a jump.
+    await wrapper.evaluate(el => window.scrollTo(0, window.scrollY + el.getBoundingClientRect().top + 120));
     const scrollBefore = await settledScrollY(page);
+    expect(await wrapperTop(page, table)).toBeLessThan(-60);
     // Wait for the sort's own redraw, not for the rows: DataTables keeps the old
     // rows on screen (its "processing" overlay sits apart) until the answer
     // arrives, so only the draw event says the pending scroll had its chance.

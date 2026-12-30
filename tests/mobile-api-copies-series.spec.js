@@ -263,9 +263,11 @@ test.describe('Series', () => {
         expect((await F.api(request, 'PUT', `/staff/series/${ctx.universe}/books/${ctx.vol2}`, { token: ctx.staff, body: { series_number: '9' } })).status).toBe(404);
         expect((await F.api(request, 'POST', `/staff/series/${ctx.saga}/books`, { token: ctx.staff, body: { book_ids: [999999999] } })).status).toBe(404);
 
+        expect((await F.api(request, 'PUT', `/staff/series/${ctx.saga}/books/${ctx.vol1}`, { token: ctx.staff, body: { series_number: 'Special' } })).status).toBe(200);
         const pw = await F.api(request, 'POST', `/staff/series/${ctx.saga}/parent-work`, { token: ctx.staff, body: { title: `Saga complete ${RUN}` } });
         expect(pw.status, pw.text.slice(0, 300)).toBe(201);
         ctx.books.push(pw.json.data.book_id);
+        expect(pw.json.data.renumbered).toEqual([{ book_id: ctx.vol1, series_number: 'Special', volume_number: 1 }]);
         expect(F.dbInt(`SELECT COUNT(*) FROM volumi WHERE opera_id=${pw.json.data.book_id}`)).toBe(2);
         const emptyParent = await F.api(request, 'POST', `/staff/series/${ctx.universe}/parent-work`, { token: ctx.staff, body: { title: `Nothing ${RUN}` } });
         expect(emptyParent.status).toBe(409);

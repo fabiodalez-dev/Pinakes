@@ -696,7 +696,7 @@ HTML,
             return [];
         }
         // Map short and full codes to the locale files we ship.
-        $map = ['en' => 'en_US', 'de' => 'de_DE', 'fr' => 'fr_FR', 'da' => 'da_DK', 'en_US' => 'en_US', 'de_DE' => 'de_DE', 'fr_FR' => 'fr_FR', 'da_DK' => 'da_DK'];
+        $map = ['en' => 'en_US', 'de' => 'de_DE', 'fr' => 'fr_FR', 'da' => 'da_DK', 'en_US' => 'en_US', 'de_DE' => 'de_DE', 'fr_FR' => 'fr_FR', 'da_DK' => 'da_DK', 'ru' => 'ru_RU', 'ru_RU' => 'ru_RU'];
         $key = $map[$locale] ?? ($map[substr($locale, 0, 2)] ?? null);
         if ($key === null) {
             return [];
@@ -790,7 +790,7 @@ HTML,
         if ($locale === '' || str_starts_with($locale, 'it')) {
             return null;
         }
-        $map = ['en' => 'en_US', 'de' => 'de_DE', 'fr' => 'fr_FR', 'da' => 'da_DK', 'en_US' => 'en_US', 'de_DE' => 'de_DE', 'fr_FR' => 'fr_FR', 'da_DK' => 'da_DK'];
+        $map = ['en' => 'en_US', 'de' => 'de_DE', 'fr' => 'fr_FR', 'da' => 'da_DK', 'en_US' => 'en_US', 'de_DE' => 'de_DE', 'fr_FR' => 'fr_FR', 'da_DK' => 'da_DK', 'ru' => 'ru_RU', 'ru_RU' => 'ru_RU'];
         return $map[$locale] ?? ($map[substr($locale, 0, 2)] ?? null);
     }
 
@@ -811,7 +811,7 @@ HTML,
         if (str_starts_with($locale, 'it')) {
             return true; // in-code Italian base
         }
-        $map = ['en' => 'en_US', 'de' => 'de_DE', 'fr' => 'fr_FR', 'da' => 'da_DK', 'en_US' => 'en_US', 'de_DE' => 'de_DE', 'fr_FR' => 'fr_FR', 'da_DK' => 'da_DK'];
+        $map = ['en' => 'en_US', 'de' => 'de_DE', 'fr' => 'fr_FR', 'da' => 'da_DK', 'en_US' => 'en_US', 'de_DE' => 'de_DE', 'fr_FR' => 'fr_FR', 'da_DK' => 'da_DK', 'ru' => 'ru_RU', 'ru_RU' => 'ru_RU'];
         $key = $map[$locale] ?? ($map[substr($locale, 0, 2)] ?? null);
         return $key !== null && is_file(__DIR__ . '/mail_templates/' . $key . '.php');
     }

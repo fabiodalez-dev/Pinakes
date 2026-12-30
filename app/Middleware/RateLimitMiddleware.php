@@ -19,6 +19,8 @@ class RateLimitMiddleware implements MiddlewareInterface
     private int $window; // in seconds
     private ?string $actionKey;
     private ?string $formRedirectRoute;
+    /** @var list<string> */
+    private array $keptFields;
 
     /**
      * @param string|null $formRedirectRoute Where a browser FORM over the
@@ -28,13 +30,16 @@ class RateLimitMiddleware implements MiddlewareInterface
      *        words error=rate_limit. Null, the default, answers the plain 429:
      *        most limited routes accept only POST, and a browser sent back to
      *        one of them lands on a "method not allowed" page.
+     * @param list<string> $keptFields Fields of the refused form, each a list
+     *        of names, that its page gets back in the query. Never a secret.
      */
-    public function __construct(int $maxAttempts = 10, int $window = 900, ?string $actionKey = null, ?string $formRedirectRoute = null) // 15 minutes default
+    public function __construct(int $maxAttempts = 10, int $window = 900, ?string $actionKey = null, ?string $formRedirectRoute = null, array $keptFields = []) // 15 minutes default
     {
         $this->maxAttempts = max(1, $maxAttempts);
         $this->window = max(1, $window);
         $this->actionKey = $actionKey;
         $this->formRedirectRoute = $formRedirectRoute;
+        $this->keptFields = $keptFields;
     }
 
     public function process(Request $request, RequestHandler $handler): Response
@@ -63,7 +68,7 @@ class RateLimitMiddleware implements MiddlewareInterface
         $identifier = RateLimiter::clientKey($ip) . ':' . $endpoint;
 
         if (RateLimiter::isLimited($identifier, $this->maxAttempts, $this->window)) {
-            return self::limitedResponse($request, $this->window, $this->formRedirectRoute);
+            return self::limitedResponse($request, $this->window, $this->formRedirectRoute, $this->keptFields);
         }
 
         return $handler->handle($request);
@@ -73,10 +78,12 @@ class RateLimitMiddleware implements MiddlewareInterface
      * The answer to a caller over a limit, in the shape that caller reads.
      * Public and static so a limit enforced elsewhere (the per-account login
      * limit in AuthController) answers exactly like this middleware.
+     *
+     * @param list<string> $keptFields
      */
-    public static function limitedResponse(Request $request, int $window, ?string $formRedirectRoute = null): Response
+    public static function limitedResponse(Request $request, int $window, ?string $formRedirectRoute = null, array $keptFields = []): Response
     {
-        $formRedirect = self::formRedirectTarget($request, $formRedirectRoute);
+        $formRedirect = self::formRedirectTarget($request, $formRedirectRoute, $keptFields);
         if ($formRedirect !== null) {
             // A browser submitting a form would be shown the raw JSON below as
             // a page. Send it back to the form, which words the error itself.
@@ -124,8 +131,11 @@ class RateLimitMiddleware implements MiddlewareInterface
      * The target is the page the route registration names, with error=rate_limit. If
      * the Referer is that same page its query string is kept, so the reset
      * form comes back with the token it needs; any other Referer is ignored.
+     * The kept fields are as this form had them, not as its page began.
+     *
+     * @param list<string> $keptFields
      */
-    private static function formRedirectTarget(Request $request, ?string $formRedirectRoute): ?string
+    private static function formRedirectTarget(Request $request, ?string $formRedirectRoute, array $keptFields): ?string
     {
         if ($formRedirectRoute === null) {
             return null;
@@ -158,6 +168,10 @@ class RateLimitMiddleware implements MiddlewareInterface
         }
         unset($query['error'], $query['success'], $query['sent']);
         $query['error'] = 'rate_limit';
+        $body = (array) ($request->getParsedBody() ?? []);
+        foreach ($keptFields as $field) {
+            $query[$field] = array_values(array_unique(array_filter((array) ($body[$field] ?? []), 'is_string')));
+        }
 
         return $path . '?' . http_build_query($query);
     }

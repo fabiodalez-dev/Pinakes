@@ -68,7 +68,7 @@ unset($workspaceHeader);
                         <p class="text-lg font-semibold text-gray-900 leading-tight">
                             <?= htmlspecialchars((string) ($prestito['utente'] ?? 'Utente sconosciuto'), ENT_QUOTES, 'UTF-8'); ?>
                         </p>
-                        <p class="text-sm text-gray-600 mt-1">ID utente: #<?= (int)($prestito['utente_id'] ?? 0); ?></p>
+                        <p class="text-sm text-gray-600 mt-1"><?= __("ID utente:") ?> #<?= (int)($prestito['utente_id'] ?? 0); ?></p>
                     </div>
                 </div>
             </div>
@@ -85,7 +85,7 @@ unset($workspaceHeader);
                                 <?= htmlspecialchars((string) ($prestito['libro'] ?? 'Libro non disponibile'), ENT_QUOTES, 'UTF-8'); ?>
                             </a>
                         </p>
-                        <p class="text-sm text-gray-600 mt-1">ID libro: #<?= (int)($prestito['libro_id'] ?? 0); ?></p>
+                        <p class="text-sm text-gray-600 mt-1"><?= __("ID libro:") ?> #<?= (int)($prestito['libro_id'] ?? 0); ?></p>
                     </div>
                 </div>
             </div>

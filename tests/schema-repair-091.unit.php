@@ -77,6 +77,12 @@ try {
     $fresh = SchemaRepair::repair($db, $root);
     $check($fresh === ['tables' => [], 'columns' => [], 'failed' => []], 'a complete database is left untouched');
 
+    $key = static fn (): array => $db->query("SHOW INDEX FROM libri WHERE Key_name = 'idx_libri_isbn_set'")->fetch_all(MYSQLI_ASSOC);
+    $keyBefore = $key();
+    $db->query('ALTER TABLE libri DROP COLUMN isbn_set') or throw new RuntimeException($db->error);
+    $repaired = SchemaRepair::repair($db, $root);
+    $check(count($keyBefore) === 1 && $repaired['columns'] === ['libri.isbn_set'] && $repaired['failed'] === [] && count($key()) === 1 && (int) $key()[0]['Non_unique'] === 1, 'libri.isbn_set comes back with its index');
+
     // The reference shape, then the damage.
     $libriBefore = $shape('libri');
     $utentiBefore = $shape('utenti');

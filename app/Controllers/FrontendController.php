@@ -324,6 +324,36 @@ class FrontendController
     public function catalog(Request $request, Response $response, mysqli $db): Response
     {
         $params = $request->getQueryParams();
+        $directory = $params['browse'] ?? null;
+        if ($directory === 'paths') {
+            $paths = new \App\Services\CuratedPaths($db);
+            $id = (int) filter_var($params['path'] ?? 0, FILTER_VALIDATE_INT);
+            $current = $id ? $paths->read($id) : null;
+            if (isset($params['path']) && !$current) {
+                return $response->withStatus(404)->withHeader('Cache-Control', 'no-store');
+            }
+            $all = $current ? [] : $paths->listing();
+            $container = $this->container;
+            ob_start();
+            include __DIR__ . '/../Views/frontend/paths.php';
+            $response->getBody()->write((string) ob_get_clean());
+            return $response->withHeader('Content-Type', 'text/html; charset=UTF-8')->withHeader('Cache-Control', 'no-store');
+        }
+        if (is_string($directory) && isset(\App\Services\CatalogDirectory::labels()[$directory])) {
+            $query = is_string($params['name'] ?? null) ? mb_substr(trim($params['name']), 0, 200) : '';
+            $initial = is_string($params['initial'] ?? null) && preg_match('/^\p{L}$/uD', $params['initial']) ? $params['initial'] : '';
+            $page = min(100000, max(1, (int) ($params['page'] ?? 1)));
+            $items = \App\Services\CatalogDirectory::page($db, $directory, $query, $initial, $page);
+            // Same rule as the archives: an empty page past the last one is not a page.
+            if ($page > 1 && $items === []) {
+                return $this->render404($response);
+            }
+            $container = $this->container;
+            ob_start();
+            include __DIR__ . '/../Views/frontend/directory.php';
+            $response->getBody()->write((string) ob_get_clean());
+            return $response->withHeader('Content-Type', 'text/html; charset=UTF-8');
+        }
 
         // Parametri di paginazione
         $limit = 12;
@@ -479,6 +509,7 @@ class FrontendController
         }
         ob_start();
         // Rendi disponibili tutte le variabili necessarie nel template
+        $hasPaths = \App\Support\SchemaInfo::hasTable($db, 'curated_paths') && $db->query('SELECT 1 FROM curated_paths WHERE published=1 LIMIT 1')->num_rows > 0;
         include __DIR__ . '/../Views/frontend/catalog.php';
         $content = ob_get_clean();
 
@@ -921,14 +952,16 @@ class FrontendController
         $book = $detail['book'];
         $authors = $detail['authors'];
         $seriesBooks = $detail['seriesBooks'];
+        // A page cached by the previous version has no such key.
+        $setBooks = $detail['setBooks'] ?? [];
         $related_books = $detail['related_books'];
 
-        // Series/collection name shown by the "Nella stessa collana" heading.
-        // buildBookDetailStatic() computes an identically-named local $collana
-        // for the sibling query but does not return it, so re-derive it here in
-        // the render scope from the (cached) book row — the field survives
-        // stripSharedCacheFields(), which preserves display metadata.
+        // Older cached entries carry only the primary series.
         $collana = trim((string) ($book['collana'] ?? ''));
+
+        $specialist = \App\Support\MediaDetails::read($db, $book_id, true, $book['tipo_media'] ?? null);
+        $journalAvailable = !empty($_SESSION['user']['id']) && \App\Support\SchemaInfo::hasTable($db, 'reader_journal');
+        $seriesGroups = $detail['seriesGroups'] ?? ($seriesBooks ? [$collana => $seriesBooks] : []);
 
         // Ensure canonical URL structure (author slug + book slug + ID)
         $canonicalPath = book_url([
@@ -1155,6 +1188,8 @@ class FrontendController
      *
      * @return array{book: array<string, mixed>, authors: array<int, array<string, mixed>>,
      *               seriesBooks: array<int, array<string, mixed>>,
+     *               seriesGroups?: array<array-key, array<int, array<string, mixed>>>,
+     *               setBooks?: list<array<string, mixed>>,
      *               related_books: array<int, array<string, mixed>>}|null
      */
     private function buildBookDetailStatic(mysqli $db, int $book_id): ?array
@@ -1251,32 +1286,22 @@ class FrontendController
         // Other volumes in the same series (collana)
         $seriesBooks = [];
         $collana = trim((string) ($book['collana'] ?? ''));
-        if ($collana !== '') {
-            $stmtSeries = $db->prepare("
-                SELECT l.id, l.titolo, l.numero_serie, l.copertina_url,
-                       (SELECT " . \App\Support\AuthorName::displaySql('a') . " FROM libri_autori la JOIN autori a ON la.autore_id = a.id
-                        WHERE la.libro_id = l.id AND la.ruolo = 'principale' LIMIT 1) AS autore_principale,
-                       (SELECT a.nome FROM libri_autori la JOIN autori a ON la.autore_id = a.id
-                        WHERE la.libro_id = l.id AND la.ruolo = 'principale' LIMIT 1) AS autore_principale_nome
-                FROM libri l
-                WHERE l.collana = ? AND l.id != ? AND l.deleted_at IS NULL AND " . \App\Support\BookVisibility::catalogue($db, 'l') . "
-                ORDER BY
-                    CASE WHEN TRIM(l.numero_serie) REGEXP '^[0-9]+$' THEN 0 ELSE 1 END,
-                    CAST(l.numero_serie AS UNSIGNED),
-                    l.titolo
-            ");
-            if ($stmtSeries) {
-                $stmtSeries->bind_param('si', $collana, $book_id);
-                $stmtSeries->execute();
-                $resSeries = $stmtSeries->get_result();
-                while ($row = $resSeries->fetch_assoc()) {
-                    $seriesBooks[] = $row;
-                }
-                $stmtSeries->close();
-            } else {
-                \App\Support\SecureLogger::warning('FrontendController: series query prepare failed', ['db_error' => $db->error]);
+        $repo = new \App\Models\SeriesRepository($db);
+        $seriesGroups = $repo->volumesBySeries($book_id, $collana);
+        foreach ($seriesGroups as $volumes) {
+            foreach ($volumes as $volume) {
+                $seriesBooks[$volume['id']] = $volume;
             }
         }
+        $seriesBooks = array_values($seriesBooks);
+
+        // Other volumes sold under the same ISBN (#427), without those the
+        // series section already lists
+        $inSeries = array_map('intval', array_column($seriesBooks, 'id'));
+        $setBooks = array_values(array_filter(
+            \App\Support\SharedIsbn::setOf($db, $book, true)['others'],
+            static fn (array $row): bool => !in_array((int) $row['id'], $inSeries, true)
+        ));
 
         // Get related books (pass seriesBooks to avoid duplicate collana query)
         $related_books = $this->getRelatedBooks($db, $book_id, $book, $authors, $seriesBooks);
@@ -1285,6 +1310,8 @@ class FrontendController
             'book' => $this->stripSharedCacheFields($book),
             'authors' => $authors,
             'seriesBooks' => $seriesBooks,
+            'seriesGroups' => $seriesGroups,
+            'setBooks' => $setBooks,
             'related_books' => array_map(
                 fn (array $row): array => $this->stripSharedCacheFields($row),
                 $related_books
@@ -2578,7 +2605,7 @@ private function computeFilterOptions(mysqli $db, array $filters = []): array
         return $this->renderAuthorArchive($request, $response, $db, $author, $authorIds);
     }
 
-    public function publisherArchive(Request $request, Response $response, mysqli $db, string $publisherName): Response
+    public function publisherArchive(Request $request, Response $response, mysqli $db, string $publisherName, ?int $requestedId = null): Response
     {
         $params = $request->getQueryParams();
         $limit = 12;
@@ -2610,7 +2637,6 @@ private function computeFilterOptions(mysqli $db, array $filters = []): array
         if ($publisherIds === []) {
             return $this->render404($response);
         }
-        $publisherId = $publisherIds[0];
 
         // issue #143: match the publisher whether it is the primary
         // (libri.editore_id) or a secondary one in the multi-publisher junction;
@@ -2682,7 +2708,17 @@ private function computeFilterOptions(mysqli $db, array $filters = []): array
         // shared with the author and genre archives (localized, name-based
         // canonical, CollectionPage + BreadcrumbList schema).
         $archive_type = 'editore';
-        $archive_info = $publisher;
+        // The page gathers namesakes: show the profile of the one asked for,
+        // else the first of them that has one.
+        $profile = [];
+        $candidates = $requestedId === null ? $publisherIds : array_unique(array_merge([$requestedId], $publisherIds));
+        foreach ($candidates as $candidateId) {
+            $profile = \App\Support\PublisherProfile::read($db, $candidateId);
+            if (($profile['public_description'] ?? '') !== '' || ($profile['logo_png'] ?? '') !== '') {
+                break;
+            }
+        }
+        $archive_info = array_merge($publisher, $profile);
         $container = $this->container;
         include __DIR__ . '/../Views/frontend/archive.php';
         $content = ob_get_clean();
@@ -2712,7 +2748,7 @@ private function computeFilterOptions(mysqli $db, array $filters = []): array
         }
 
         // publisherArchive() urldecode()s its argument, so hand it an encoded name.
-        return $this->publisherArchive($request, $response, $db, rawurlencode((string) $row['nome']));
+        return $this->publisherArchive($request, $response, $db, rawurlencode((string) $row['nome']), $publisherId);
     }
 
     public function bookDetailSEO(Request $request, Response $response, mysqli $db, int $id, string $slug = ''): Response

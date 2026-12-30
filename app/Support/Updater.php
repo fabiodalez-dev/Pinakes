@@ -220,7 +220,7 @@ class Updater
         // uncaught throw here costs the operator the very page that would tell
         // them what is wrong. checkFreeSpaceForUpdate() is the authority at
         // install time; this only records the shortfall for the panel to show.
-        $freeSpace = @disk_free_space($this->rootPath);
+        $freeSpace = function_exists('disk_free_space') ? @disk_free_space($this->rootPath) : false;
         if ($freeSpace !== false && $freeSpace < self::MIN_FREE_SPACE_BYTES) {
             $this->spaceWarning = sprintf(
                 __('Spazio su disco basso: %1$s disponibili, sotto il minimo di %2$s.'),
@@ -968,7 +968,7 @@ class Updater
             $errorData = json_decode($response, true);
             $errorMessage = $errorData['message'] ?? 'Unknown GitHub error';
 
-            throw new Exception("GitHub API error ({$statusCode}): {$errorMessage}");
+            throw new Exception(__('Impossibile connettersi a GitHub') . " ({$statusCode}): {$errorMessage}");
         }
 
         $data = json_decode($response, true);
@@ -2907,7 +2907,7 @@ class Updater
         foreach ($volumes as $volume) {
             $dir = $volume['path'];
             $needed = $volume['bytes'];
-            $free = @disk_free_space($dir);
+            $free = function_exists('disk_free_space') ? @disk_free_space($dir) : false;
             if (is_float($free) && $free < $needed) {
                 return sprintf(
                     __('Spazio su disco insufficiente per aggiornare: servono circa %1$s, disponibili %2$s. Libera spazio (i backup automatici in storage/backups sono i primi candidati) e riprova.'),
@@ -2971,7 +2971,7 @@ class Updater
         // Self-bounding: when the filesystem itself cannot hold the request
         // there is nothing to prove by writing, and trying would fill the
         // volume before it could answer.
-        $free = @disk_free_space($dir);
+        $free = function_exists('disk_free_space') ? @disk_free_space($dir) : false;
         if (is_float($free) && $free < $bytes) {
             return 'nospace';
         }
@@ -3788,7 +3788,7 @@ class Updater
         if (preg_match('#^locale/(?:routes_)?([a-z]{2}_[A-Z]{2})\.json$#', $path, $matches) !== 1) {
             return false;
         }
-        return !in_array($matches[1], ['it_IT', 'en_US', 'de_DE', 'fr_FR', 'da_DK'], true);
+        return !in_array($matches[1], ['it_IT', 'en_US', 'de_DE', 'fr_FR', 'da_DK', 'ru_RU'], true);
     }
 
     /**
@@ -5385,16 +5385,15 @@ class Updater
         // and the pre-update backup, all measured once the release is known, so
         // it can refuse an update this row shows as green. Saying "at least"
         // keeps the row honest instead of presenting the floor as the answer.
-        $freeSpace = @disk_free_space($this->rootPath);
-        if ($freeSpace === false) {
-            $freeSpace = 0;
-        }
+        $freeSpace = function_exists('disk_free_space') ? @disk_free_space($this->rootPath) : false;
         $minSpace = max(self::MIN_FREE_SPACE_BYTES, $this->cachedUpdateSpaceEstimate());
-        $spaceMet = $freeSpace >= $minSpace;
+        // Unknown is not "full": some hosts disable the function. The gate in
+        // installUpdate() proves the space by writing, so it still decides.
+        $spaceMet = $freeSpace === false || $freeSpace >= $minSpace;
         $requirements[] = [
             'name' => __('Spazio libero'),
             'required' => sprintf(__('almeno %s'), $this->formatBytes((float) $minSpace)),
-            'current' => $freeSpace > 0 ? $this->formatBytes($freeSpace) : __('Non disponibile'),
+            'current' => $freeSpace === false ? __('Non disponibile') : $this->formatBytes($freeSpace),
             'met' => $spaceMet
         ];
         if (!$spaceMet) $allMet = false;

@@ -173,11 +173,13 @@ final class SyncController
         $authorDisplaySql = \App\Support\AuthorName::displaySql('a');
         $liveCase = "CASE WHEN l.deleted_at IS NULL AND {$visible} THEN 'upsert' ELSE 'delete' END";
 
+        $isbnSet = \App\Support\SharedIsbn::select($this->db);
+
         // CI-SOFT-DELETE-EXEMPT: the tombstone arm deliberately reads soft-deleted rows (<= 30 days) to report deletions; live rows are gated by l.deleted_at IS NULL.
         $sql = "SELECT l.id, {$liveCase} AS change_kind,
                        DATE_FORMAT({$changeTs}, '%Y-%m-%d %H:%i:%s') AS change_ts,
                        l.titolo, l.sottotitolo, l.anno_pubblicazione, l.lingua, l.copertina_url,
-                       l.copie_totali, l.copie_disponibili, l.isbn13, l.isbn10, l.ean, l.tipo_media,
+                       l.copie_totali, l.copie_disponibili, l.isbn13, l.isbn10, l.ean, {$isbnSet}, l.tipo_media,
                        l.numero_pagine, l.descrizione, l.collocazione,
                        l.posizione_progressiva, l.updated_at,
                        s.codice AS shelf_code, m.numero_livello AS level_number,

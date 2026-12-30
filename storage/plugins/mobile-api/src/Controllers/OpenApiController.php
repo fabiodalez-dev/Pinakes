@@ -532,7 +532,17 @@ final class OpenApiController
                     'operationId' => 'getCatalogSearch',
                     'security'    => [['bearerAuth' => []]],
                     'parameters'  => [
-                        ['name' => 'q',         'in' => 'query', 'schema' => ['type' => 'string'], 'description' => 'Weighted full-text search (ISBN/EAN, title, author, subtitle, publisher, keywords, description)'],
+                        [
+                            'name' => 'q', 'in' => 'query', 'schema' => ['type' => 'string'],
+                            'description' => 'Weighted full-text search or one exact filter. series: includes secondary memberships. role: takes a stored contributor role. branch: matches an active branch by name or code. Keep the same filters when following the cursor.',
+                            'examples' => [
+                                'text' => ['value' => 'Italo Calvino'],
+                                'isbn' => ['value' => 'ISBN 978-0-306-40615-7'],
+                                'series' => ['value' => 'series:Super ET'],
+                                'role' => ['value' => 'role:traduttore'],
+                                'branch' => ['value' => 'branch:Centro'],
+                            ],
+                        ],
                         ['name' => 'author',    'in' => 'query', 'schema' => ['type' => 'string'], 'description' => 'Filter by author name'],
                         ['name' => 'publisher', 'in' => 'query', 'schema' => ['type' => 'string'], 'description' => 'Filter by publisher name'],
                         ['name' => 'genre',     'in' => 'query', 'schema' => ['type' => 'integer'], 'description' => 'Filter by genre ID (cascade: any level)'],
@@ -1325,6 +1335,7 @@ final class OpenApiController
                 'language'         => ['type' => 'string', 'nullable' => true],
                 'media_type'       => ['type' => 'string', 'nullable' => true],
                 'isbn13'           => ['type' => 'string', 'nullable' => true],
+                'isbn_set'         => ['type' => 'string', 'nullable' => true, 'description' => 'ISBN shared by the volumes of a multi-volume set; not an identifier of this record alone.'],
                 'cover_url'        => ['type' => 'string', 'format' => 'uri', 'nullable' => true, 'description' => 'Absolute URL.'],
                 'copies_total'     => ['type' => 'integer'],
                 'copies_available' => ['type' => 'integer'],

@@ -34,12 +34,14 @@ class Installer {
             $normalizedLocale = 'fr_FR';
         } elseif ($normalizedLocale === 'da' || $normalizedLocale === 'da_dk') {
             $normalizedLocale = 'da_DK';
+        } elseif ($normalizedLocale === 'ru' || $normalizedLocale === 'ru_ru') {
+            $normalizedLocale = 'ru_RU';
         } elseif ($normalizedLocale === 'it' || $normalizedLocale === 'it_it') {
             $normalizedLocale = 'it_IT';
         }
 
         // Fallback safety
-        if (!in_array($normalizedLocale, ['it_IT', 'en_US', 'de_DE', 'fr_FR', 'da_DK'], true)) {
+        if (!in_array($normalizedLocale, ['it_IT', 'en_US', 'de_DE', 'fr_FR', 'da_DK', 'ru_RU'], true)) {
             $normalizedLocale = 'it_IT';
         }
 
@@ -445,6 +447,7 @@ class Installer {
             'fr_fr' => 'fr_FR',
             'da' => 'da_DK',
             'da_dk' => 'da_DK',
+            'ru' => 'ru_RU', 'ru_ru' => 'ru_RU',
         ];
         $normalizedLocale = strtolower(str_replace('-', '_', $locale));
         $fullLocale = $localeMap[$normalizedLocale] ?? 'it_IT';
@@ -1093,6 +1096,7 @@ class Installer {
             'de' => 'de_DE', 'de_de' => 'de_DE',
             'fr' => 'fr_FR', 'fr_fr' => 'fr_FR',
             'da' => 'da_DK', 'da_dk' => 'da_DK',
+            'ru' => 'ru_RU', 'ru_ru' => 'ru_RU',
         ];
         $supportedLocales = array_values(array_unique(array_values($localeMap)));
         $normalized = strtolower(str_replace('-', '_', $rawLocale));
@@ -2787,6 +2791,9 @@ HTACCESS;
         }
         if ($locale === 'da' || $locale === 'da_dk') {
             return 'da_DK';
+        }
+        if ($locale === 'ru' || $locale === 'ru_ru') {
+            return 'ru_RU';
         }
         if ($locale === 'it' || $locale === 'it_it') {
             return 'it_IT';

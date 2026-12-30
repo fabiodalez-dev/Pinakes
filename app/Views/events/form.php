@@ -396,9 +396,10 @@ document.addEventListener('DOMContentLoaded', function() {
 
   // Initialize Flatpickr for date
   if (typeof flatpickr !== 'undefined') {
+    const pickerLocale = (window.flatpickrLocales || {})[<?= json_encode(substr(\App\Support\I18n::getLocale(), 0, 2), JSON_HEX_TAG) ?>] || 'default';
     flatpickr('.flatpickr-date', {
       dateFormat: 'Y-m-d',
-      locale: '<?= \App\Support\I18n::getLocale() === 'it_IT' ? 'it' : 'default' ?>',
+      locale: pickerLocale,
       altInput: true,
       altFormat: 'd/m/Y',
       altInputClass: 'block w-full rounded-xl border border-gray-300 focus:border-purple-500 focus:ring-purple-500 text-sm py-3 px-4 h-[46px] bg-white'
@@ -410,7 +411,7 @@ document.addEventListener('DOMContentLoaded', function() {
       noCalendar: true,
       dateFormat: 'H:i',
       time_24hr: true,
-      locale: '<?= \App\Support\I18n::getLocale() === 'it_IT' ? 'it' : 'default' ?>'
+      locale: pickerLocale
     });
   }
 
@@ -423,6 +424,7 @@ document.addEventListener('DOMContentLoaded', function() {
       convert_urls: false,
       base_url: <?= json_encode(assetUrl("tinymce"), JSON_HEX_TAG | JSON_HEX_AMP) ?>,
       suffix: '.min',
+      language: <?= json_encode(tinymce_language(), JSON_HEX_TAG) ?>,
       model: 'dom',
       license_key: 'gpl',
       height: 520,

@@ -404,7 +404,8 @@ PHP);
     $cover = $method($libri, 'handleCoverUrl');
     $check(str_contains($cover, 'SsrfGuard::fetchImage(') && !str_contains($cover, 'gethostbyname($host)') && !str_contains($cover, 'curl_init('), 'handleCoverUrl fetches through SsrfGuard::fetchImage only');
     $check(str_contains($cover, 'isValidImageMimeType($img)') && str_contains($cover, '2 * 1024 * 1024'), 'same 2 MB cap and image-type check');
-    $check(!str_contains($libri, 'strpos($safePath, $baseDir) === 0') && substr_count($libri, 'str_starts_with($safePath, $baseDir . DIRECTORY_SEPARATOR)') === 2, 'both cover unlinks compare with a trailing separator');
+    $check(!str_contains($libri, 'strpos($safePath, $baseDir) === 0') && substr_count($libri, 'unlink($safePath)') >= 1
+        && substr_count($libri, 'str_starts_with($safePath, $baseDir . DIRECTORY_SEPARATOR)') === substr_count($libri, 'unlink($safePath)'), 'every cover unlink compares with a trailing separator');
     // The export keeps the "'" prefix (safe in a spreadsheet); the import parser
     // takes it off again, so an export->import round-trip is byte-stable.
     $lt = new \App\Controllers\LibraryThingImportController();

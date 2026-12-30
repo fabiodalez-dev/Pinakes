@@ -902,7 +902,7 @@ function resolveCoverUrl(array $item, string $key = 'copertina_url'): string {
                   <span><?= format_date($review['created_at'] ?? '', false, '/'); ?></span>
                 </div>
               </div>
-              <div class="review-stars" aria-label="Valutazione: <?= (int)$review['stelle']; ?> su 5 stelle">
+              <div class="review-stars" aria-label="<?= htmlspecialchars(__('%d stelle su 5', (int) $review['stelle']), ENT_QUOTES, 'UTF-8') ?>">
                 <?php for ($i = 1; $i <= 5; $i++): ?>
                   <i class="<?= $i <= (int)$review['stelle'] ? 'fas' : 'far'; ?> fa-star" aria-hidden="true"></i>
                 <?php endfor; ?>
@@ -1112,7 +1112,7 @@ document.addEventListener('DOMContentLoaded', () => {
         Swal.fire({
           icon: 'success',
           title: __('Successo!'),
-          text: result.message || 'Recensione inviata con successo!',
+          text: result.message || __('Recensione inviata con successo!'),
           confirmButtonText: __('OK')
         }).then(() => {
           closeModal();

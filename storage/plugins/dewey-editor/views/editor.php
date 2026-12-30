@@ -383,7 +383,7 @@ unset($workspaceHeader);
             <div class="p-6">
                 <h3 class="text-lg font-semibold mb-4">${escapeHtml(<?= json_encode(__('Modifica'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>)} ${escapeHtml(node.code)}</h3>
                 <div class="mb-4">
-                    <label class="block text-sm font-medium text-gray-700 mb-1">${escapeHtml(<?= json_encode(__('Nome'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>)}</label>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">${escapeHtml(<?= json_encode(__('Nome [cosa]'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>)}</label>
                     <input type="text" id="edit-name" value="${escapeHtml(node.name)}"
                            class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500">
                 </div>
@@ -424,7 +424,7 @@ unset($workspaceHeader);
                     <p class="text-xs text-gray-500 mt-1">${escapeHtml(<?= json_encode(__('Deve iniziare con'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>)} ${baseCode}. (${escapeHtml(<?= json_encode(__('classe principale'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>)})</p>
                 </div>
                 <div class="mb-4">
-                    <label class="block text-sm font-medium text-gray-700 mb-1">${escapeHtml(<?= json_encode(__('Nome'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>)}</label>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">${escapeHtml(<?= json_encode(__('Nome [cosa]'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>)}</label>
                     <input type="text" id="add-name" placeholder="${escapeHtml(<?= json_encode(__('Nome della classificazione'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) ?>)}"
                            class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500">
                 </div>

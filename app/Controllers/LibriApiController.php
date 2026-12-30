@@ -58,7 +58,7 @@ class LibriApiController
             }
         }
         if ($search_isbn !== '') {
-            $isbn = \App\Support\ExactSearch::filterCondition(['l.isbn10', 'l.isbn13', 'l.ean'], $search_isbn);
+            $isbn = \App\Support\SharedIsbn::filterCondition($db, $search_isbn);
             if ($isbn !== null) {
                 $where .= ' AND ' . $isbn['sql'];
                 array_push($params, ...$isbn['params']);

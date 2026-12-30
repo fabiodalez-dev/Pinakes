@@ -63,6 +63,9 @@ $htmlLang = substr($currentLocale, 0, 2);
           if (typeof message !== 'string') {
             return '';
           }
+          // The table is already loaded (script above): scripts inside the page run
+          // before the full helper at the end of the body, and must be translated too.
+          message = (window.i18nTranslations || {})[message] || message;
           if (!args.length) {
             return message;
           }

@@ -25,7 +25,7 @@ $workspaceHeader['title'] = (string) ob_get_clean();
 ob_start();
 ?>
 
-      <p class="text-gray-600">Aggiorna i dettagli dell'autore: <strong><?php echo App\Support\HtmlHelper::e($autore['nome'] ?? 'N/A'); ?></strong></p>
+      <p class="text-gray-600"><?= __("Aggiorna i dettagli dell'autore: %s", '<strong>' . App\Support\HtmlHelper::e($autore['nome'] ?? 'N/A') . '</strong>') ?></p>
     <?php
 $workspaceHeader['context'] = (string) ob_get_clean();
 ob_start();
@@ -37,7 +37,7 @@ ob_start();
 
         <li>
           <a href="<?= htmlspecialchars(url('/admin/authors'), ENT_QUOTES, 'UTF-8') ?>">
-            Autori
+            <?= __("Autori") ?>
           </a>
         </li>
 

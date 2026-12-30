@@ -305,7 +305,7 @@ unset($workspaceHeader);
               <article class="group bg-white border border-gray-200 rounded-lg overflow-hidden hover:border-gray-300 hover:shadow-md transition-all duration-200">
                 <div class="relative h-52 bg-gray-100 overflow-hidden">
                   <img src="<?php echo htmlspecialchars($cover, ENT_QUOTES, 'UTF-8'); ?>"
-                       alt="Copertina <?php echo HtmlHelper::e($libro['titolo'] ?? ''); ?>"
+                       alt="<?= htmlspecialchars(__('Copertina'), ENT_QUOTES, 'UTF-8') ?> <?php echo HtmlHelper::e($libro['titolo'] ?? ''); ?>"
                        class="w-full h-full object-contain transition-transform duration-300"
                        data-pk-fallback-src="<?= htmlspecialchars(url('/uploads/copertine/placeholder.jpg'), ENT_QUOTES, 'UTF-8') ?>">
                 </div>
@@ -355,7 +355,7 @@ unset($workspaceHeader);
             <i class="fas fa-file-alt text-gray-600"></i>
             <?= __("Articoli") ?>
             <span class="status-badge bg-gray-100 text-gray-700">
-              <?= sprintf($articleCount === 1 ? __("%d articolo") : __("%d articoli"), $articleCount) ?>
+              <?= __n('%d articolo', '%d articoli', $articleCount) ?>
             </span>
           </h2>
           <?php if (!empty($isStaff)): ?>

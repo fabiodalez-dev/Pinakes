@@ -225,7 +225,7 @@ unset($workspaceHeader);
                             </div>
                             <div>
                                 <label for="libro_id" class="block text-lg font-bold text-gray-700 mb-4">
-                                    Libro da prenotare *
+                                    <?= __("Libro da prenotare") ?> *
                                 </label>
                                 <select name="libro_id" id="libro_id" required aria-required="true"
                                         class="w-full px-6 py-5 text-xl border-2 border-gray-300 rounded-2xl focus:ring-4 focus:ring-blue-500 focus:border-blue-500 bg-white shadow-lg transition-all">
@@ -252,7 +252,7 @@ unset($workspaceHeader);
                             </div>
                             <div>
                                 <label for="utente_id" class="block text-lg font-bold text-gray-700 mb-4">
-                                    Utente prenotante *
+                                    <?= __("Utente prenotante") ?> *
                                 </label>
                                 <select name="utente_id" id="utente_id" required aria-required="true"
                                         class="w-full px-6 py-5 text-xl border-2 border-gray-300 rounded-2xl focus:ring-4 focus:ring-green-500 focus:border-green-500 bg-white shadow-lg transition-all">
@@ -342,7 +342,7 @@ unset($workspaceHeader);
                     <div class="pk-form-actions flex items-center justify-between pt-12 border-t-2 border-gray-200">
                         <a href="<?= htmlspecialchars(url('/admin/reservations'), ENT_QUOTES, 'UTF-8') ?>"
                            class="inline-flex items-center px-8 py-4 text-lg border-2 border-gray-300 text-gray-700 rounded-2xl hover:bg-gray-50 transition-colors font-semibold shadow-md">
-                            <i class="fas fa-times mr-3"></i>Annulla
+                            <i class="fas fa-times mr-3"></i><?= __("Annulla") ?>
                         </a>
                         <button type="submit"
                                 class="inline-flex items-center px-12 py-4 text-lg bg-gray-900 text-white rounded-2xl hover:bg-gray-800 transition-colors font-semibold shadow-xl">

@@ -681,6 +681,7 @@ class ScrapeController
         }
 
         return [
+            'specialist' => ['soggetti' => $info['categories'] ?? []],
             'title' => $info['title'] ?? '',
             'subtitle' => $info['subtitle'] ?? '',
             'authors' => $authors,
@@ -753,6 +754,11 @@ class ScrapeController
 
         return [
             'title' => $title,
+            'specialist' => [
+                'soggetti' => $data['subjects'] ?? [],
+                'indice' => is_array($data['table_of_contents'] ?? null) ? implode("\n", array_column($data['table_of_contents'], 'title')) : '',
+                'legatura' => $data['physical_format'] ?? '',
+            ],
             'subtitle' => $data['subtitle'] ?? '',
             'authors' => $authors,
             'publisher' => $data['publishers'][0] ?? '',

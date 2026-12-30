@@ -216,19 +216,22 @@ test.describe('Sitemap', () => {
     expect(xml).not.toContain('feed.xml</loc>');
   });
 
-  test('sitemap includes event URLs when events exist', async ({ request }) => {
-    const resp = await request.get(`${BASE}/sitemap.xml`);
-    expect(resp.status()).toBe(200);
-    const xml = await resp.text();
+  test('sitemap lists an active event exactly once', async ({ request }) => {
+    // Translated routes answer in the session language, not the URL's, so the
+    // sitemap carries one URL per event (like the hreflang contract above),
+    // never one per language. The test makes its own event: with none in the
+    // database it would check nothing.
+    const slug = `e2e-sitemap-${Date.now().toString(36)}`;
+    dbExec(`INSERT INTO events (title, slug, content, event_date, is_active) VALUES ('${slug}', '${slug}', '<p>x</p>', CURDATE(), 1)`);
+    try {
+      const resp = await request.get(`${BASE}/sitemap.xml`);
+      expect(resp.status()).toBe(200);
+      const locs = [...(await resp.text()).matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => m[1]);
+      const enabled = dbQuery("SELECT setting_value FROM system_settings WHERE category='cms' AND setting_key='events_page_enabled'") !== '0';
 
-    // Events use the translated route: /eventi (IT) or /events (EN)
-    const hasItEvents = xml.includes('/eventi/');
-    const hasEnEvents = xml.includes('/events/');
-
-    // If events exist, both locale variants should be present
-    if (hasItEvents || hasEnEvents) {
-      expect(hasItEvents).toBe(true);
-      expect(hasEnEvents).toBe(true);
+      expect(locs.filter((l) => l.endsWith(`/${slug}`))).toHaveLength(enabled ? 1 : 0);
+    } finally {
+      dbExec(`DELETE FROM events WHERE slug='${slug}'`);
     }
   });
 

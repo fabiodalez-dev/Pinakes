@@ -2,6 +2,42 @@
 
 Full version-by-version history for Pinakes. The README shows only the last three releases; everything older lives here.
 
+## [1.0.0]
+
+The first 1.0 release. It brings a private reading journal, a shelf view, ISBNs shared by the volumes of a set, sign-in through OpenID Connect and a circulation desk, together with every fix since 0.9.9.
+
+### Catalogue and circulation
+
+- Browse an adjustable shelf with uncropped covers, search directories for authors, publishers and series, and follow related volumes. The catalogue accepts `series:`, `role:` and `branch:` filters. ISBN lookup also works before indexing.
+- Publish ordered reading lists with books, recordings and public periodical articles. Save a draft or withdraw a published list without changing the series or genre of any record.
+- Copy the current PDF page, audiobook minute or personal book club progress to the journal. Save explicitly to replace a bookmark.
+- Keep lists, saved searches, quotations and rereading sessions in the reader dashboard. Progress can use pages, minutes or a percentage. A page number works without a known total.
+- Share a set ISBN across volumes while keeping individual ISBNs unique (#427). Preserve volume labels such as “Special” and “12bis” when creating a parent work (#594). Asking for a parent work twice no longer makes a second one that contains the first (#603).
+- Open the desk from the dashboard to search by borrower card, inventory number or ISBN. Filter circulation and location queues by branch, filter copies by shelf, level and location prefix, compare related records for duplicate candidates, review missing descriptions and covers, and inspect system status as an administrator.
+- Preview and apply editable lending presets for home, school, associations and libraries. Values stay in the form until saved. Catalogue-only mode remains a separate explicit choice.
+- Count loans on handover, exclude unfulfilled requests and show twelve calendar months including empty months (#592, #593).
+- Suggest a location on a shelf that still has a free position (#598), and show the same position number that is filled in the form (#600). Two books can no longer take the same position (#602): a number typed by hand that another book has is refused, naming that book, and a suggested number taken in the meantime becomes the next free one. Books that already share a number can still be edited.
+- Edit specialist fields for eight material profiles and exchange them in the staff CSV. The public record omits serial numbers. Publishers can have a public description and logo.
+- Compare a series with Open Library, record staff decisions and prefill a wanted title when Desiderata is active. Coverage varies by series and edition. Missing matches require review.
+- Resume bulk enrichment after reloading the page and download a report. Manual and scheduled passes share a lock. Concurrent requests return HTTP 409. The separate staff cover sync endpoint now processes up to five lookups per request. Pass `next_after` as the `after` query parameter until it returns null, including after an empty batch. A lookup cannot replace data entered while the provider was responding. A client that never sends `after` goes on from where its previous call stopped.
+- Merging publishers keeps their public description and logo, and merging series keeps the decisions on missing volumes. A journal page left open no longer overwrites a newer private note.
+
+### Integrations and maintenance
+
+- Optional OpenID Connect sign-in (#98), Danish DBC lookup by ISBN with institutional access (#52), and SRU setup guidance for QNAP (#57). Search settings by section.
+- Add Russian: installer, routes, initial content, e-mails and the whole interface (#476). It starts from the dictionary contributed by [perchik08](https://github.com/perchik08/Pinakes/tree/bf6e21983c4261ce7ef12f77b68f4b4320a0dca8); the missing strings were translated and the existing ones revised with an AI model, and no native speaker has reviewed them yet. Corrections are welcome.
+- Include import and export fixes (#571, #588), author filtering (#572), session configuration cleanup (#573), scraper and cover changes (#574, #589), the selector parser update (#570), Carbon 3.17.0, PHPMailer 7.5.3 and html5 2.14.0, which fixes GHSA-qx53-78cf-2vg2 (#604).
+- GoodLib links to the Internet Archive instead of Anna's Archive, which has closed (#562). The new link is off until an administrator turns it on.
+- Archives 1.5.3: a MARCXML export imported again gives back the tree, the dates, the locations and the unpublished flag. Bulk exports no longer stop at 1000 units (#588).
+- The installer's list of requirements follows the chosen language. Counters agree with every number, and “Name” of a shelf, a genre or a publisher is no longer translated as a person's first name.
+- More of the interface follows the chosen language: the text editor, the tables in French, Danish and Russian, the date picker in Russian, the plugin descriptions (they were in Italian for everyone), the registration form, the roles and account states in the users list. Screen readers read the sorting and page buttons of the admin tables in that language (they were in English for everyone). About thirty labels that stayed in Italian now use the translations that already existed: statuses in the book list and the reader profile, values in the activity log, and texts in the author, genre, reservation, message and LibraryThing import pages. Loan calendars start the week on Monday except in English. BIBFRAME and UNIMARC exports recognise Russian. A Russian installation starts with the Russian public holidays.
+- The updates page works on hosts that disable `disk_free_space()` (#601).
+- The users list searches once the typing stops, like the books list: it sent one request per key and the results could take seconds (#606).
+
+### Upgrade
+
+Back up the database and uploads first. The updater applies `migrate_1.0.0.sql` for the set identifier, reading history, private items, media fields, publisher profiles, series decisions and enrichment checkpoints. Existing installations retain their language settings. Russian is initially inactive on upgrade. Configure external providers only if needed. Keep staff exports private as they can include serial numbers.
+
 ## [0.9.9]
 
 The Android app's staff book list gets the filters of the web books list. No migration.

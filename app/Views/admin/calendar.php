@@ -333,7 +333,7 @@ unset($workspaceHeader);
           <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>">
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label for="custom_name" class="form-label"><i class="fas fa-tag mr-1"></i><?= __("Nome") ?> *</label>
+              <label for="custom_name" class="form-label"><i class="fas fa-tag mr-1"></i><?= __('Nome [cosa]') ?> *</label>
               <input type="text" id="custom_name" name="nome" maxlength="255" required class="form-input"
                      placeholder="<?= htmlspecialchars(__('es. Santo patrono'), ENT_QUOTES, 'UTF-8') ?>" value="<?= $e($cv('nome')) ?>">
             </div>
@@ -490,7 +490,7 @@ unset($workspaceHeader);
             <table class="min-w-full divide-y divide-gray-200 pk-stack-table" id="custom-holidays">
               <thead class="bg-gray-50">
                 <tr>
-                  <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"><?= __("Nome") ?></th>
+                  <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"><?= __('Nome [cosa]') ?></th>
                   <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"><?= __("Ricorrenza") ?></th>
                   <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"><?= __("Prossime date") ?></th>
                   <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"><?= __("Sede") ?></th>
