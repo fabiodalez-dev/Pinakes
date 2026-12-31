@@ -173,11 +173,29 @@ final class StaffBooksController
                 ->withQueryParams(['isbn' => $query]);
             // No `scrape.http_entry` attribute: the in-process call keeps the
             // session open and runs the full normalised pipeline + hooks.
-            $scrape = (new \App\Controllers\ScrapeController())->byIsbn($mock, new SlimResponse());
-            $status = $scrape->getStatusCode();
-            $body = json_decode((string) $scrape->getBody(), true);
-            $body = is_array($body) ? $body : [];
+            $set = $reader->setByIdentifiers($codes);
+            $localMatch = $existing !== null || $set !== null;
+            try {
+                $scrape = (new \App\Controllers\ScrapeController())->byIsbn($mock, new SlimResponse());
+                $status = $scrape->getStatusCode();
+                $body = json_decode((string) $scrape->getBody(), true);
+                $body = is_array($body) ? $body : [];
+            } catch (\Throwable $e) {
+                if (!$localMatch) {
+                    throw $e;
+                }
+                SecureLogger::warning('[MobileApi] ISBN preview failed, returning local matches: ' . $e->getMessage());
+                $status = 503;
+                $body = [];
+            }
 
+            // The preview is optional. Its provider cannot invalidate a local match.
+            if ($localMatch && $status !== 200 && $status !== 404) {
+                return ResponseEnvelope::success($response, [
+                    'identifier' => $identifier, 'found' => false, 'existing' => $existing,
+                    'set' => $set, 'preview' => null, 'sources_checked' => [],
+                ]);
+            }
             if ($status === 503) {
                 return ResponseEnvelope::error(
                     $response,
@@ -207,7 +225,7 @@ final class StaffBooksController
                 'identifier'      => $identifier,
                 'found'           => $found,
                 'existing'        => $existing,
-                'set'             => $reader->setByIdentifiers($codes),
+                'set'             => $set,
                 'preview'         => $found ? self::mapPreview($body, $identifier) : null,
                 'sources_checked' => $sources,
             ]);

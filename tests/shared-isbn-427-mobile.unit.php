@@ -101,4 +101,31 @@ $t->check($status === 409 && ($body['error']['meta']['by_set'] ?? $body['meta'][
 $meta = $body['error']['meta'] ?? $body['meta'] ?? [];
 $t->check(array_key_exists('existing', $meta) && $meta['existing'] === null && ($meta['set_volume']['title'] ?? '') === $x->title('Only in set'), 'and is not in "existing", where a client would add copies to it', json_encode($meta));
 
+// No external source available. Exercise the endpoint, not just its reader.
+\App\Support\Hooks::init(new class($db) extends \App\Support\HookManager {
+    public function applyFilters(string $hookName, $value, array $args = [])
+    {
+        return $hookName === 'scrape.sources' ? [] : $value;
+    }
+});
+$three = $x->book('Third', ['isbn_set' => $code, 'numero_serie' => '3']);
+$four = $x->book('Fourth', ['isbn_set' => $code, 'numero_serie' => '4']);
+foreach ([$code, $x->isbn10(2), $x->isbn13(8), $x->isbn13(9), $x->isbn13(7)] as $raw) {
+    $request = (new ServerRequestFactory())->createServerRequest('GET', '/api/v1/staff/isbn/' . $raw);
+    $response = (new StaffBooksController($db))->isbnLookup($request, new \Slim\Psr7\Response(), $raw);
+    $data = json_decode((string) $response->getBody(), true)['data'] ?? [];
+    if ($raw === $x->isbn13(7)) {
+        $t->check($response->getStatusCode() === 503, 'no local match preserves the unavailable-source error');
+    } elseif ($raw === $x->isbn13(9)) {
+        $t->check(($data['existing']['id'] ?? null) === $alone && !isset($data['set']), 'a local duplicate survives a scraper outage');
+    } elseif ($raw === $x->isbn13(8)) {
+        $t->check(count($data['set']['volumes'] ?? []) === 1 && !isset($data['existing']), 'a set-only match is never a copy target');
+    } else {
+        $t->check($response->getStatusCode() === 200 && ($data['found'] ?? true) === false
+            && ($data['existing']['id'] ?? null) === $one && !isset($data['preview'])
+            && array_column($data['set']['volumes'] ?? [], 'id') === [$one, $two, $three, $four],
+            'four distinct volumes without external metadata, ' . strlen($raw) . ' digits');
+    }
+}
+
 $t->finish();
