@@ -267,7 +267,16 @@ class PluginController
         }
 
         $pluginInstance = $this->pluginManager->getPluginInstance($pluginId);
-        if ($pluginInstance === null || !is_callable([$pluginInstance, 'hasSettingsPage']) || !$pluginInstance->hasSettingsPage()) {
+        try {
+            $hasSettingsPage = $pluginInstance !== null
+                && is_callable([$pluginInstance, 'hasSettingsPage'])
+                && $pluginInstance->hasSettingsPage();
+        } catch (\BadMethodCallException) {
+            // A wrapper with __call() is callable for any name and throws when
+            // its plugin has no such method.
+            $hasSettingsPage = false;
+        }
+        if ($pluginInstance === null || !$hasSettingsPage) {
             return $response->withStatus(404);
         }
 

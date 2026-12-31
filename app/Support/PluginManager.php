@@ -144,6 +144,9 @@ class PluginManager
      * The same trap holds for a one-off repair of stored DATA that a release adds
      * to ensureSchema(): a plugin declares it with `needsDataRepair(): bool`, a
      * cheap read that is true while rows are still to be repaired.
+     *
+     * These methods are looked up with method_exists(): a wrapper must define
+     * them itself, because __call() alone hides them.
      */
     private function bundledSchemaIncomplete(object $instance): bool
     {
@@ -3056,9 +3059,10 @@ class PluginManager
                 'path'      => $pluginName,
                 'main_file' => $pluginMeta['main_file'] ?? 'wrapper.php',
             ], false);
-            // is_callable, not method_exists: most wrappers forward to the
-            // plugin class through __call.
-            $declared = is_callable([$schemaInstance, 'expectedTables']) ? $schemaInstance->expectedTables() : [];
+            // method_exists, not is_callable: a wrapper with __call() is callable
+            // for any name and throws when its plugin declares no tables (#611).
+            // The wrapper of a plugin with tables has the method itself.
+            $declared = method_exists($schemaInstance, 'expectedTables') ? $schemaInstance->expectedTables() : [];
             $tablesInstalled = is_array($declared) && $declared !== []
                 && !$this->expectedTablesMissing($schemaInstance);
             if ($tablesInstalled && is_callable([$schemaInstance, 'ensureSchema'])
