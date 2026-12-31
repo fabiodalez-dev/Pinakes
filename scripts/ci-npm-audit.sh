@@ -15,6 +15,7 @@
 # their waiver is in date and they stay out of the production dependencies
 # (scripts/npm-audit-filter.js decides).
 #
+# REQUIRE_NPM_AUDIT=1 makes missing results fatal before tagging.
 # Usage: ci-npm-audit.sh [dir]   (default: current directory)
 set -uo pipefail
 
@@ -23,7 +24,7 @@ dir="${1:-.}"
 cd "$dir" || { echo "ci-npm-audit: no such directory: $dir" >&2; exit 2; }
 
 for attempt in 1 2 3; do
-    out=$(npm audit --audit-level=high 2>&1)
+    out=$(npm audit --include=dev --package-lock-only --audit-level=high 2>&1)
     ec=$?
     printf '%s\n' "$out"
     if [ "$ec" -eq 0 ]; then
@@ -39,8 +40,8 @@ for attempt in 1 2 3; do
         # build-time dependency and only until its expiry date; anything
         # else, or any doubt reading the reports, still fails.
         full_json=$(mktemp) prod_json=$(mktemp)
-        npm audit --json >"$full_json" 2>/dev/null
-        npm audit --omit=dev --json >"$prod_json" 2>/dev/null
+        npm audit --json --include=dev --package-lock-only >"$full_json" 2>/dev/null
+        npm audit --omit=dev --json --package-lock-only >"$prod_json" 2>/dev/null
         node "$script_dir/npm-audit-filter.js" "$full_json" "$prod_json" "$script_dir/../.github/npm-audit-waivers.json"
         filter_ec=$?
         rm -f "$full_json" "$prod_json"
@@ -56,9 +57,13 @@ for attempt in 1 2 3; do
         exit 1
     fi
     echo "npm audit: non-advisory failure (endpoint/transport, attempt ${attempt}/3), retrying in 20s..."
-    sleep 20
+    if [ "$attempt" -lt 3 ]; then sleep 20; fi
 done
 
 echo "⚠ npm registry audit endpoint unavailable after 3 attempts — no advisory data retrievable."
+if [[ ${REQUIRE_NPM_AUDIT:-0} == 1 ]]; then
+    echo "  A release requires a completed npm audit." >&2
+    exit 2
+fi
 echo "  Treating as NEUTRAL (not a finding): known-CVE coverage continues via the dependency-diff policy and Trivy jobs."
 exit 0

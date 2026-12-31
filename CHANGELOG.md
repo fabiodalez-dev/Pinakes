@@ -32,6 +32,7 @@ The first 1.0 release. It brings a private reading journal, a shelf view, ISBNs 
 - The installer's list of requirements follows the chosen language. Counters agree with every number, and “Name” of a shelf, a genre or a publisher is no longer translated as a person's first name.
 - More of the interface follows the chosen language: the text editor, the tables in French, Danish and Russian, the date picker in Russian, the plugin descriptions (they were in Italian for everyone), the registration form, the roles and account states in the users list. Screen readers read the sorting and page buttons of the admin tables in that language (they were in English for everyone). About thirty labels that stayed in Italian now use the translations that already existed: statuses in the book list and the reader profile, values in the activity log, and texts in the author, genre, reservation, message and LibraryThing import pages. Loan calendars start the week on Monday except in English. BIBFRAME and UNIMARC exports recognise Russian. A Russian installation starts with the Russian public holidays.
 - The updates page works on hosts that disable `disk_free_space()` (#601).
+- js-yaml 4.3.3 and semver 6.3.2/7.8.6 fix GHSA-2xrw-5p2q-h55j and GHSA-rfgr-cjwv-66j6. Only the build tools use them: neither ships in the package. The release script now audits the dependencies before it creates the tag.
 - The users list searches once the typing stops, like the books list: it sent one request per key and the results could take seconds (#606).
 
 ### Upgrade

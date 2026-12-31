@@ -150,6 +150,17 @@ GH_TOKEN="$release_token" \
     bash scripts/ci-verify-release-source.sh
 unset release_token
 
+# The tag cannot be moved or deleted, and the workflow audits dependencies after
+# it exists: an advisory published since the last green CI run would burn the
+# version number, as happened to v1.0.0. Run the same audits first.
+info "Auditing dependencies before the tag exists"
+composer audit --locked --no-dev --abandoned=ignore \
+    || fail "composer lockfile audit failed; fix them before tagging ${TAG_NAME}"
+for audit_dir in . frontend; do
+    REQUIRE_NPM_AUDIT=1 bash scripts/ci-npm-audit.sh "$audit_dir" \
+        || fail "npm audit failed in '${audit_dir}'; fix them before tagging ${TAG_NAME}"
+done
+
 info "Running local release-policy and schema preflight"
 composer validate --strict
 npm run test:ci-policy
