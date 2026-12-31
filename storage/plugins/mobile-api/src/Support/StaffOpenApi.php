@@ -99,8 +99,8 @@ final class StaffOpenApi
                 '304' => ['description' => 'Not modified (If-None-Match).'],
             ])],
             '/staff/isbn/{isbn}' => ['get' => $op('staff', 'staffIsbnLookup', 'Look up an ISBN-10, ISBN-13 or EAN-13 through every scraping source', [
-                '200' => $ok('Lookup result; found=false when no source knows the code.', $ref('IsbnLookup')),
-                '503' => $err('`scrape_unavailable`: no scraping source is installed or reachable.'),
+                '200' => $ok('Lookup result; found=false when no source knows the code, or when the catalogue holds it (`existing` or `set`) and the sources could not answer: sources_checked is then empty.', $ref('IsbnLookup')),
+                '503' => $err('`scrape_unavailable`: no scraping source is installed or reachable, and the catalogue does not hold the code.'),
             ] + $invalid, ['parameters' => [[
                 'name' => 'isbn', 'in' => 'path', 'required' => true, 'description' => 'Scanned or typed code; dashes and spaces are ignored.',
                 'schema' => ['type' => 'string'],

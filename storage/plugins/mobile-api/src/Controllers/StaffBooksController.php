@@ -184,7 +184,7 @@ final class StaffBooksController
                 if (!$localMatch) {
                     throw $e;
                 }
-                SecureLogger::warning('[MobileApi] ISBN preview failed, returning local matches');
+                SecureLogger::warning('[MobileApi] ISBN preview failed, returning local matches: ' . $e->getMessage());
                 $status = 503;
                 $body = [];
             }
