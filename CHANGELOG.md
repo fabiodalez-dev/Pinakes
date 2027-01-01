@@ -2,6 +2,15 @@
 
 Full version-by-version history for Pinakes. The README shows only the last three releases; everything older lives here.
 
+## [1.0.1]
+
+Three fixes in the way Pinakes reads its bundled plugins. No migration.
+
+- Plugins that are switched off and have no tables of their own no longer log a failed schema sync, up to once every 15 minutes (#611). A sync that really fails is still logged.
+- FRBR/LRM 1.0.3: after an update from the admin page, the expressions of works deleted before 1.0.2 are now deleted with them and their books are detached (#612). The repair was there, but it never started.
+- The settings address of a plugin that has no settings page answers 404 instead of an error (#613).
+- The README mentions [Pinakes Desktop](https://github.com/fabiodalez-dev/pinakes-desktop) (#610).
+
 ## [1.0.0]
 
 The first 1.0 release. It brings a private reading journal, a shelf view, ISBNs shared by the volumes of a set, sign-in through OpenID Connect and a circulation desk, together with every fix since 0.9.9.

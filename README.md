@@ -28,13 +28,11 @@ Pinakes is a self-hosted, full-featured ILS for schools, municipalities, and pri
 [![Documentation](https://img.shields.io/badge/Documentazione-Docsify-4285f4?style=for-the-badge&logo=readthedocs&logoColor=white)](https://fabiodalez-dev.github.io/Pinakes/)
 [![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/fabiodalez)
 
-## What's New in v1.0.0
+## What's New in v1.0.1
 
-**Browse the shelves and keep a private reading journal.** Search by series, role or branch. Save a search, group titles in lists and keep quotations with your reading history. Mark a page even when the book has no page count.
+**Three fixes for the bundled plugins.** Switched-off plugins no longer fill the log with failures that did not happen ([#611](https://github.com/fabiodalez-dev/Pinakes/issues/611)). FRBR/LRM cleans up the expressions of deleted works after an update from the admin page ([#612](https://github.com/fabiodalez-dev/Pinakes/issues/612)). The settings address of a plugin without settings answers 404 ([#613](https://github.com/fabiodalez-dev/Pinakes/issues/613)).
 
-**For staff.** Catalogue a set with a shared ISBN, compare a series with Open Library and resume an interrupted metadata pass. Preview editable loan presets, find copies by shelf and compare possible duplicates. Loan statistics count handovers and show all twelve months. Readers can sign in through an OpenID Connect provider if you set one up.
-
-**Before you update.** Back up the database and uploaded files. The updater runs `migrate_1.0.0.sql`. See the [upgrade notes](CHANGELOG.md#100) for language and provider requirements.
+**Before you update.** Back up the database and uploaded files. There is no migration from 1.0.0. If you come from an older version, read the [1.0.0 upgrade notes](CHANGELOG.md#100) first.
 
 ---
 
@@ -70,13 +68,13 @@ For catalogue sources see [QNAP and SRU](storage/plugins/z39-server/README.md) a
 
 Highlights of the two releases before the current one are below; the README never lists more than the last three versions. The full version-by-version history lives in **[CHANGELOG.md](CHANGELOG.md)**.
 
+### v1.0.0
+
+**Browse the shelves and keep a private reading journal.** The first 1.0 release adds a shelf view with uncropped covers, a private journal with quotations and saved searches, one ISBN shared by the volumes of a set, a circulation desk, sign-in through OpenID Connect and the Russian interface. The updater runs `migrate_1.0.0.sql`.
+
 ### v0.9.9
 
 **Staff book filters on Android.** Mobile API 1.13.0 adds status and wanted-title filters and returns the status of each book. Pinakes Android 1.16.0 uses them alongside the supplier filter ([#567](https://github.com/fabiodalez-dev/Pinakes/pull/567)). No migration.
-
-### v0.9.8
-
-**Security updates, and a books list you can shape.** Guzzle, Slim and four other libraries fix the December advisories ([#563](https://github.com/fabiodalez-dev/Pinakes/pull/563)), receipts no longer let TCPDF fetch a remote logo itself, wanted titles get a badge and a filter in the admin books list with a Columns menu ([#558](https://github.com/fabiodalez-dev/Pinakes/issues/558)), and events on MariaDB save without a time ([#564](https://github.com/fabiodalez-dev/Pinakes/pull/564)). No migration; details in **[CHANGELOG.md](CHANGELOG.md)**.
 
 Older releases are in **[CHANGELOG.md](CHANGELOG.md)**.
 

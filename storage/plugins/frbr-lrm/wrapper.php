@@ -34,6 +34,12 @@ if (!class_exists('FrbrLrmPlugin', false)) {
             return $this->instance->expectedTables();
         }
 
+        /** PluginManager looks this up with method_exists(), which __call() does not satisfy. */
+        public function needsDataRepair(): bool
+        {
+            return $this->instance->needsDataRepair();
+        }
+
         public function onDeactivate(): void
         {
             $this->instance->onDeactivate();
